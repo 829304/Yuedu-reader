@@ -1,0 +1,243 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner image
+        type: choice
+        default: macos-26-arm64
+        options:
+          - macos-26-arm64
+          - macos-26
+          - macos-15-arm64
+          - macos-15
+      release:
+        description: Publish IPA to GitHub Releases
+        type: boolean
+        default: true
+      prerelease:
+        description: Mark GitHub Release as prerelease
+        type: boolean
+        default: true
+      release_tag:
+        description: Custom release tag (leave empty for free-v<version>-build.<run>)
+        type: string
+        required: false
+        default: ""
+      release_name:
+        description: Custom release title (leave empty for automatic title)
+        type: string
+        required: false
+        default: ""
+  push:
+    tags:
+      - "free-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-ipa:
+    name: Archive and package unsigned IPA
+    runs-on: ${{ inputs.runner || 'macos-26-arm64' }}
+    timeout-minutes: 60
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain info
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+
+      - name: Verify localizations
+        run: ruby scripts/check_localizations.rb
+
+      - name: Prepare release metadata
+        id: meta
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          VERSION="$(awk -F'= ' '/^MARKETING_VERSION/ { gsub(/[[:space:]]/, "", $2); print $2 }' xcconfig/Yuedu-reader_version.xcconfig)"
+          BUILD_NUMBER="$(awk -F'= ' '/^CURRENT_PROJECT_VERSION/ { gsub(/[[:space:]]/, "", $2); print $2 }' xcconfig/Yuedu-reader_version.xcconfig)"
+          VERSION="${VERSION:-0.0.0}"
+          BUILD_NUMBER="${BUILD_NUMBER:-1}"
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_RELEASE_TAG}" ]]; then
+            TAG="${INPUT_RELEASE_TAG}"
+          else
+            TAG="free-v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          fi
+
+          if [[ -n "${INPUT_RELEASE_NAME}" ]]; then
+            TITLE="${INPUT_RELEASE_NAME}"
+          else
+            TITLE="Yuedu Reader Free v${VERSION} (Build ${GITHUB_RUN_NUMBER})"
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            PUBLISH="true"
+            PRERELEASE="false"
+          else
+            PUBLISH="${INPUT_RELEASE:-true}"
+            PRERELEASE="${INPUT_PRERELEASE:-true}"
+          fi
+
+          IPA_NAME="YueduReader-${TAG}-unsigned.ipa"
+
+          {
+            echo "version=${VERSION}"
+            echo "build_number=${BUILD_NUMBER}"
+            echo "tag=${TAG}"
+            echo "title=${TITLE}"
+            echo "publish=${PUBLISH}"
+            echo "prerelease=${PRERELEASE}"
+            echo "ipa_name=${IPA_NAME}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create placeholder GoogleService-Info.plist
+        run: |
+          set -euo pipefail
+          if [[ ! -f GoogleService-Info.plist ]]; then
+            cat > GoogleService-Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>API_KEY</key>
+            <string>AIzaSyDisabledPlaceholderKey0000000000</string>
+            <key>GCM_SENDER_ID</key>
+            <string>000000000000</string>
+            <key>PLIST_VERSION</key>
+            <string>1</string>
+            <key>BUNDLE_ID</key>
+            <string>com.zhangruilin.yuedureader</string>
+            <key>PROJECT_ID</key>
+            <string>yuedu-local-placeholder</string>
+            <key>STORAGE_BUCKET</key>
+            <string>yuedu-local-placeholder.appspot.com</string>
+            <key>IS_ADS_ENABLED</key>
+            <false/>
+            <key>IS_ANALYTICS_ENABLED</key>
+            <false/>
+            <key>IS_APPINVITE_ENABLED</key>
+            <false/>
+            <key>IS_GCM_ENABLED</key>
+            <false/>
+            <key>IS_SIGNIN_ENABLED</key>
+            <false/>
+            <key>GOOGLE_APP_ID</key>
+            <string>1:000000000000:ios:0000000000000000000000</string>
+          </dict>
+          </plist>
+          PLIST
+          fi
+
+      - name: Archive unsigned iOS app
+        run: |
+          set -euo pipefail
+          rm -rf build/YueduReader.xcarchive
+          xcodebuild archive \
+            -project Yuedu-Reader.xcodeproj \
+            -scheme Yuedu-Reader \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/YueduReader.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package and verify unsigned IPA
+        id: package
+        env:
+          IPA_NAME: ${{ steps.meta.outputs.ipa_name }}
+        run: |
+          set -euo pipefail
+          APP_PATH="$PWD/build/YueduReader.xcarchive/Products/Applications/YueduReader.app"
+          test -d "$APP_PATH" || { echo "Missing archived app at $APP_PATH" >&2; exit 1; }
+
+          DIST_DIR="$PWD/build/dist"
+          rm -rf build/stage "$DIST_DIR"
+          mkdir -p build/stage/Payload "$DIST_DIR"
+          cp -R "$APP_PATH" build/stage/Payload/YueduReader.app
+
+          # Verify main app and embedded extensions before zipping.
+          test -f build/stage/Payload/YueduReader.app/Info.plist
+          test -f build/stage/Payload/YueduReader.app/YueduReader
+          test -d build/stage/Payload/YueduReader.app/PlugIns/yuedu_app_Widget.appex
+          test -d build/stage/Payload/YueduReader.app/PlugIns/yuedu_app_ShareExtension.appex
+
+          (cd build/stage && zip -qry "$DIST_DIR/${IPA_NAME}" Payload)
+          (cd "$DIST_DIR" && shasum -a 256 "${IPA_NAME}" > "${IPA_NAME}.sha256")
+
+          ls -lh build/dist
+          cat "build/dist/${IPA_NAME}.sha256"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.ipa_name }}
+          path: |
+            build/dist/${{ steps.meta.outputs.ipa_name }}
+            build/dist/${{ steps.meta.outputs.ipa_name }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ steps.meta.outputs.publish == 'true' }}
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          IPA_NAME: ${{ steps.meta.outputs.ipa_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          NOTES="$(cat <<EOF
+          Unsigned iOS IPA built from \`${GITHUB_SHA::7}\` (version \`${VERSION}\`, project build \`${BUILD_NUMBER}\`, CI run #${GITHUB_RUN_NUMBER}).
+
+          - All Pro features unlocked; upstream Firebase, account, and feedback services disabled.
+          - **Unsigned IPA**: re-sign with your own Apple ID / certificate (e.g. SideStore, AltStore, Sideloadly, or TrollStore) before installing on a device.
+          EOF
+          )"
+
+          FLAGS=()
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "build/dist/${IPA_NAME}" \
+              "build/dist/${IPA_NAME}.sha256" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "build/dist/${IPA_NAME}" \
+              "build/dist/${IPA_NAME}.sha256" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              "${FLAGS[@]}"
+          fi
