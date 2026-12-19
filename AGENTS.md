@@ -5,21 +5,26 @@ This file holds rules only; the evidence and history behind them live in `Techno
 
 ## Project
 
-Yuedu Reader — native iOS EPUB/TXT/RSS/web-novel reader. SwiftUI + CoreText (pages are drawn with CoreText, never a WebView), iOS 17.0+, Swift 6.0 language mode with strict concurrency `complete`, Xcode 16+.
+Yuedu Reader — native iOS EPUB/TXT/RSS/web-novel reader. SwiftUI + CoreText (pages are drawn with CoreText, never a WebView), iOS 17.0+, Swift 6.0 language mode with strict concurrency `complete`, Xcode 27.1+.
 
 - Swift sources live in `Modules/` and `Targets/` (file-system-synchronized groups: a file dropped into a folder joins the target, no `.pbxproj` edit). Everything compiles into the `yuedu app` target. The native macOS target `Yuedu Mac` (app shell in `Targets/YueduMac/`) compiles only the `Modules/` folders that `xcconfig/YueduMac.xcconfig` includes; porting a folder adds its patterns there. Resources (`*.lproj`, assets, entitlements) live in `Resources/`.
 - Targets: `yuedu app`, `yuedu appTests`, `yuedu appUITests`, `Yuedu-Reader Widget`, `yuedu app ShareExtension`, `Yuedu Mac`. The iOS scheme is `Yuedu-Reader` (not `yuedu app`); the macOS scheme is `Yuedu Mac`. Mac plan and progress: `Technotes/MacAppPlan-2026-12-14.md`.
-- Two engines lay out pages. EPUB chapters go through the HTML/CSS engine of the YueduCoreText package (our public package, sibling checkout `../YueduCoreText`, with its own `AGENTS.md`; app side in `Modules/Core/ReaderCore/BrowserLayout/`, chosen per chapter by `BrowserLayoutFeature`). Chapters it does not take use the app's own CoreText paginator (`Modules/Core/ReaderCore/CoreText/`).
+- Two engines lay out pages. EPUB chapters default to `BrowserLayoutFeature.mode = .browserAuto`, routing supported chapters through the HTML/CSS engine of the `YueduCoreText` package (our public package, sibling checkout `../YueduCoreText`, with its own `AGENTS.md`; app side in `Modules/Core/ReaderCore/BrowserLayout/`). Chapters it does not take — plus vertical writing, TXT, fixed-layout and online chapters — use the app's own CoreText paginator (`Modules/Core/ReaderCore/CoreText/`). (`Technotes/BrowserEngineParityGaps.md` records a historical 2026-09-08 rollback, not the current default.)
+- Sync and backup have two paths: iCloud (`ICloudSyncManager`, CloudKit record-level LWW via `CloudSyncRecord<T>` plus incremental `bookfile_<hash>` book/cover sync) and WebDAV/local backup (`WebDAVAutoSync`, `WebDAVManager`, `BackupPayload`, `LocalBackupArchive` sharing the same named JSON files under `/yuedu/` and in local ZIPs).
+- Backend services live in `functions/` (Firebase Cloud Functions: App Store subscription verification, TestFlight access, feedback/triage) and `gateway/` (finite-purpose HTTPS relay in front of the same Firebase project for networks where Google endpoints are unreachable).
 - The website is a separate repository, sibling checkout `../Yuedu-website`. Its claims about the app are recorded in its `docs/content-claims.md`: a change that removes or renames a user-visible feature is checked there.
 
 | Folder | Contents |
 |--------|----------|
-| `Modules/Core/` | Domain logic: `ReaderCore` (CoreText engine/paginator), `EPUB`/`TXT`/`Markdown`/`Comic` parsing, `BookSource`, `RuleEngine`, `Replace`, `TTS`, `Config` (`AppConfig` constants) |
-| `Modules/Services/` | `Network`, `RSS`, `OPDS`, `Online`, `LibraryStore`, `iCloud`/`WebDAV`/`Account`, `LanServer`, `Stats`, `Migration` |
+| `Modules/Core/` | Domain logic: `ReaderCore` (`BrowserLayout` + legacy `CoreText` engine/paginator), `EPUB`/`TXT`/`Markdown`/`MOBI`/`Aozora`/`Comic`/`PDF`/`Audio`/`Video` parsing, `BookSource`, `RuleEngine`, `Replace`, `TTS`, `AI`, `Platform`, `Config` (`AppConfig` constants) |
+| `Modules/Services/` | `LibraryStore`, `Works` (unified work index and home feed), `Online`, `RuleModules`, `Network`, `RSS`, `OPDS`, `Calibre`, `RemoteLibrary`, `PublicLibrary`, `iCloud`/`WebDAV`/`Backup`/`Account`, `AI`, `Offline`, `LanServer`, `Stats`, `Diagnostics`, `Feedback`, `Subscription`, `Migration` |
 | `Modules/Features/` | SwiftUI screens: `Bookshelf`, `Library`, `Explore`, `Search`, `Settings`, `Reader` (+`iPad`/`Manga`/`TTS`), `FixedPageReader`, `BookDetail`, `BookSource`, `ChangeSource`, `RSS`, `WebBrowser`, `AI`, `Stats`, `Feedback`, `Onboarding`, `Subscription` |
 | `Modules/SharedUI/` | `DesignSystem` (`DesignTokens.swift`), `Adaptive`, `Components`, `Extensions` |
 | `Targets/Yuedu/SharedApp/` | App entry (`yuedu_appApp.swift`, `ContentView.swift`), app delegate, DI, `GlobalSettings` |
 | `Targets/Yuedu/iPad/` | iPad-specific shell (e.g. `IPadAdaptiveRootTabStyle.swift`) |
+| `Targets/YueduMac/` | Native macOS 14+ app shell (`NavigationSplitView`, per-book `NSView` reader windows) |
+| `Widget/`, `ShareExtension/` | Home screen / Live Activity widget and share-sheet import extension |
+| `functions/`, `gateway/` | TypeScript Firebase Cloud Functions and HTTPS relay gateway (Node 22+) |
 
 Reader, online-reading and RSS pipelines: `Technotes/Architecture.md`. Unsure which module owns a flow: `.agents/skills/yuedu-tour/SKILL.md`.
 
@@ -35,6 +40,9 @@ scripts/xctest.sh -- -only-testing:'yuedu appTests/CoreTextWritingModeTests/vert
 xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'platform=macOS' build
 ```
 
+- iOS builds and `scripts/xctest.sh` require a `GoogleService-Info.plist` at the repo root (gitignored; copied into `yuedu app`, `Yuedu-Reader Widget` and `yuedu app ShareExtension` — see `README.md`). `Yuedu Mac` builds without it.
+- TypeScript backend checks (Node 22+): `cd functions && npm run build && npm test` and `cd gateway && npm run typecheck && npm test` (local gateway smoke: `npm run smoke`).
+
 - Run tests with `scripts/xctest.sh`, never bare `xcodebuild test`: xcodebuild idles for minutes after printing its verdict, and the script stops at the verdict. Only xcodebuild's own verdict (`** TEST SUCCEEDED **`, `** TEST FAILED **`, `** BUILD FAILED **`) means a run is done; `Test Suite 'All tests' passed` prints while Swift Testing is still running. Grep a log for the verdict before calling a run hung.
 - Every `xcodebuild test` passes `-parallel-testing-enabled NO` (`xctest.sh` does): the tests share state.
 - One test run per simulator: `xctest.sh` erases the simulator it tested on when the run ends, so anything a manual check needs inside the app (a theme pack, Pro) is set up again afterwards. When the default simulator is busy (another `xcodebuild` names it as its destination), create your own with `xcrun simctl create` on the same runtime under a different name, run with `YUEDU_DEST=id=<UDID> scripts/xctest.sh`, and delete it afterwards; never skip the verification instead. Runs in the same checkout still share one build database: start yours once the other run is past its build phase (its log shows `Test Suite … started`), or the build stops with `database is locked`.
@@ -47,7 +55,7 @@ xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'pla
 ## Conventions
 
 - Reading position is `(spineIndex, charOffset)`, never a global page index: pages shift when chapters load.
-- Every user-facing string goes through `localized("Key")`, and every key exists in all five `.lproj` (`zh-Hant`, `zh-Hans`, `en`, `ja`, `ko`), including `InfoPlist.strings` and `ShareExtension/*.lproj`. Checked by `ruby scripts/check_localizations.rb` (CI runs it on pull requests that change `.strings`).
+- Every user-facing string goes through `localized("Key")`, and every key exists in all five `.lproj` (`zh-Hant`, `zh-Hans`, `en`, `ja`, `ko`), including `InfoPlist.strings` and `ShareExtension/*.lproj`. Checked by `LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 ruby scripts/check_localizations.rb` (CI runs `scripts/check_localizations.rb` on pull requests that change `.strings`; explicit UTF-8 locale avoids `US-ASCII` errors in non-interactive shells).
 - UI follows `docs/design.md` (HIG-native, not web UI); load the `yuedu-ios-design` skill when touching UI.
 - Styling uses `DSColor` / `DSFont` / `DSSpacing`; never hardcode colors or fonts. `scripts/check_conventions.py` [hardcoded-style] catches RGB colors and system fonts in `Modules/Features/` and `Modules/SharedUI/`; everything else is on review.
 - Only the five tab roots get a large title, and only via `rootTabTitle(_:onScroll:)`: `HomeView`, `ExploreHome`, `LibraryTabRoot`, `SettingsView` and the 搜索 tab's `SearchView(isTabRoot: true)`; 探索, 資源庫, 設定 and 搜索 pass `.minimizesBar`. Every pushed page and modal sheet uses `.inline`. `check_conventions.py` [tab-root-title] limits `rootTabTitle(` to those five files, and [title-display-mode] rejects an explicit `.large` / `.automatic` / `.inlineLarge`; a missing `.inline` is on review.
@@ -82,5 +90,5 @@ xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'pla
 
 - `Technotes/Architecture.md` — architecture and pipelines; `docs/coretext/` — CoreText code map, content → pages flow, vertical-rl rules.
 - `.agents/skills/legado-compat/SKILL.md` — Legado source-pack compatibility (書源適配); its scripts make the decisions.
-- `Technotes/Dependencies.md` — package versions: YueduCoreText (layout engine), Readium (EPUB), SwiftSoup (HTML), vendored LNPopupUI (now-playing bar), optional GoogleSignIn, CryptoSwift, Zip.
+- `Technotes/Dependencies.md` — package versions: YueduCoreText (layout engine), Readium (EPUB), SwiftSoup (HTML), vendored LNPopupUI (now-playing bar), optional GoogleSignIn, CryptoSwift, Zip (`Package.resolved` is authoritative for exact pinned revisions).
 - `CONTRIBUTING.md` — contribution process and licensing.
