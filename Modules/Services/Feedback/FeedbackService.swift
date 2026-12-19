@@ -13,6 +13,7 @@ import UIKit
 /// first reply, functions/tools/feedback.ts — is unchanged.
 @MainActor
 final class FeedbackService {
+    nonisolated static let isFeedbackFeatureEnabled = false
     static let shared = FeedbackService()
 
     enum FeedbackError: LocalizedError {
@@ -250,6 +251,9 @@ final class FeedbackService {
     /// Files this device's APNs token under the inbox, keyed by the install id so a new
     /// token replaces the old one (`FeedbackPushRegistration` decides when).
     func registerPushDevice(token: String, environment: String) async throws {
+        guard Self.isFeedbackFeatureEnabled else {
+            throw GatewayAPIError.notConfigured
+        }
         let deviceID = CrashContext.installID.lowercased()
         try await client.sendVoid(
             try request("PUT", "/push-devices/\(deviceID)").jsonBody(PushDeviceBody(token: token, environment: environment))

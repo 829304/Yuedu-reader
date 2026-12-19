@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import FirebaseAuth
+import FirebaseCore
 import FirebaseFirestore
 import Foundation
 import os
@@ -20,7 +21,7 @@ final class FirestoreSyncManager: ObservableObject {
 
     @Published private(set) var state: SyncState = .idle
 
-    private let db = Firestore.firestore()
+    private let db: Firestore? = FirebaseApp.app() != nil ? Firestore.firestore() : nil
     private var cancellables = Set<AnyCancellable>()
     private var pushWorkItems: [String: Task<Void, Never>] = [:]
     private var pendingPositions: [String: SyncedReadingPosition] = [:]
@@ -246,7 +247,7 @@ final class FirestoreSyncManager: ObservableObject {
         // stamp of the one it replaces.
         payload["textVersion"] = position.textVersion.map { $0 as Any } ?? FieldValue.delete()
         payload["txtIndex"] = position.txtIndex.map { $0 as Any } ?? FieldValue.delete()
-        userDocument(uid).collection("readingPositions").document(bookId).setData(payload, merge: true, completion: nil)
+        userDocument(uid)?.collection("readingPositions").document(bookId).setData(payload, merge: true, completion: nil)
     }
 
     // MARK: - Account deletion
@@ -370,7 +371,7 @@ final class FirestoreSyncManager: ObservableObject {
         }
 
         // Data lives in iCloud; Firestore keeps only the account profile (above).
-        guard Self.dataSyncEnabled else {
+        guard Self.dataSyncEnabled, let userRef else {
             AppLogger.sync("pull: data sync disabled — profile only, leaving local data (iCloud is source of truth)", level: .notice)
             return
         }
@@ -501,43 +502,42 @@ final class FirestoreSyncManager: ObservableObject {
     }
 
     private func pushBooks() async throws {
-        guard let uid = FirebaseAuthManager.shared.uid, let bookStore else { return }
+        guard let uid = FirebaseAuthManager.shared.uid, let bookStore, let userRef = userDocument(uid) else { return }
         migrateBookShadowHashes(local: bookStore.syncedBooks)
         let stripped = bookStore.syncedBooks.map { $0.strippedForSync() }
         try await pushCollection(
             stripped,
             key: "books",
-            collection: userDocument(uid).collection("books"),
+            collection: userRef.collection("books"),
             id: { $0.id.uuidString },
             hash: { [weak self] in self?.stableHash($0) ?? "" }
         )
     }
 
     private func pushBookSources() async throws {
-        guard let uid = FirebaseAuthManager.shared.uid else { return }
+        guard let uid = FirebaseAuthManager.shared.uid, let userRef = userDocument(uid) else { return }
         try await pushCollection(
             await BookSourceStore.shared.loadedSnapshot().sources,
             key: "bookSources",
-            collection: userDocument(uid).collection("bookSources"),
+            collection: userRef.collection("bookSources"),
             id: { $0.id.uuidString },
             hash: { [weak self] in self?.stableHash($0) ?? "" }
         )
     }
 
     private func pushReplaceRules() async throws {
-        guard let uid = FirebaseAuthManager.shared.uid else { return }
+        guard let uid = FirebaseAuthManager.shared.uid, let userRef = userDocument(uid) else { return }
         try await pushCollection(
             ReplaceRuleStore.shared.rules,
             key: "replaceRules",
-            collection: userDocument(uid).collection("replaceRules"),
+            collection: userRef.collection("replaceRules"),
             id: { $0.id },
             hash: { [weak self] in self?.stableHash($0) ?? "" }
         )
     }
 
     private func pushRSS() async throws {
-        guard let uid = FirebaseAuthManager.shared.uid else { return }
-        let userRef = userDocument(uid)
+        guard let uid = FirebaseAuthManager.shared.uid, let userRef = userDocument(uid) else { return }
         try await pushCollection(
             RSSStore.shared.sources,
             key: "rssSources",
@@ -599,7 +599,7 @@ final class FirestoreSyncManager: ObservableObject {
     }
 
     private func commitInChunks(_ operations: [(DocumentReference, [String: Any])]) async throws {
-        guard !operations.isEmpty else { return }
+        guard !operations.isEmpty, let db else { return }
         let chunkSize = 450 // Firestore batch limit is 500
         var index = 0
         while index < operations.count {
@@ -641,8 +641,8 @@ final class FirestoreSyncManager: ObservableObject {
         return result
     }
 
-    private func userDocument(_ uid: String) -> DocumentReference {
-        db.collection("users").document(uid)
+    private func userDocument(_ uid: String) -> DocumentReference? {
+        db?.collection("users").document(uid)
     }
 
     private func markSynced() {

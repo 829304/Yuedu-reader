@@ -53,4 +53,17 @@ struct SubscriptionPublicationTests {
         #expect(auth.accountUser == nil)
         #expect(auth.activeRoute == nil)
     }
+
+    @Test func freeEditionDisablesFirebaseAndFeedbackFeatures() async {
+        #expect(!RSSAppNotificationDelegate.isFirebaseEnabled)
+        #expect(!FeedbackService.isFeedbackFeatureEnabled)
+        do {
+            try await FeedbackService.shared.registerPushDevice(token: "00", environment: "development")
+            Issue.record("expected registerPushDevice to fail when feedback is disabled")
+        } catch GatewayAPIError.notConfigured {
+            // Expected: disabled feedback never reaches the upstream Gateway.
+        } catch {
+            Issue.record("expected GatewayAPIError.notConfigured, got \(error)")
+        }
+    }
 }

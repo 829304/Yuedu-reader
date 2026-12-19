@@ -13,6 +13,7 @@ enum FeedbackNotificationPresenter {
     nonisolated static let threadKey = "feedbackThread"
 
     static func open(threadID: String) {
+        guard FeedbackService.isFeedbackFeatureEnabled else { return }
         Task {
             let thread: FeedbackThread?
             do {

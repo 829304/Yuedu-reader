@@ -252,16 +252,18 @@ struct SettingsView: View {
 
                     // ── 支援 ──
                     Section {
-                        // 回饋中心 replaced 診斷與回報 (2026-10-15): reports, replies, and the
-                        // diagnostic log viewer as its 診斷紀錄 row.
-                        NavigationLink {
-                            FeedbackCenterView()
-                        } label: {
-                            Label(localized("回饋中心"), systemImage: "exclamationmark.bubble")
-                                .foregroundColor(DSColor.textPrimary)
-                                .labelStyle(IconConsistentLabelStyle())
+                        if FeedbackService.isFeedbackFeatureEnabled {
+                            // 回饋中心 replaced 診斷與回報 (2026-10-15): reports, replies, and the
+                            // diagnostic log viewer as its 診斷紀錄 row.
+                            NavigationLink {
+                                FeedbackCenterView()
+                            } label: {
+                                Label(localized("回饋中心"), systemImage: "exclamationmark.bubble")
+                                    .foregroundColor(DSColor.textPrimary)
+                                    .labelStyle(IconConsistentLabelStyle())
+                            }
+                            .accessibilityIdentifier("settings_feedback_center")
                         }
-                        .accessibilityIdentifier("settings_feedback_center")
 
                         NavigationLink {
                             AboutSupportView(
@@ -310,7 +312,9 @@ struct SettingsView: View {
                 DiagnosticsView()
             }
             .navigationDestination(isPresented: $autoOpenFeedbackCenter) {
-                FeedbackCenterView()
+                if FeedbackService.isFeedbackFeatureEnabled {
+                    FeedbackCenterView()
+                }
             }
             .onAppear {
                 let arguments = ProcessInfo.processInfo.arguments

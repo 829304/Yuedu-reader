@@ -6,15 +6,19 @@ import UserNotifications
 /// launch-time setup, orientation, remote notifications and notification responses. The class
 /// keeps its first name, which the runtime lookup in `SpringBoardSceneExtensionLookupTests` uses.
 final class RSSAppNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static let isFirebaseEnabled = false
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        FirebaseApp.configure()
-        // Crash/diagnostics context must come up right after Firebase is configured,
-        // so launch-time crashes and MetricKit payloads carry breadcrumbs.
+        if Self.isFirebaseEnabled {
+            FirebaseApp.configure()
+            // Crash/diagnostics context must come up right after Firebase is configured,
+            // so launch-time crashes and MetricKit payloads carry breadcrumbs.
+            CrashContext.identifyInstall()
+        }
         MetricKitDiagnosticReporter.shared.start()
-        CrashContext.identifyInstall()
         // After Firebase: it reports a stall the previous run died in through Crashlytics.
         MainThreadMonitor.shared.start()
         CrashContext.breadcrumb("app launch (build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
@@ -58,7 +62,8 @@ final class RSSAppNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        if notification.request.content.userInfo[FeedbackNotificationPresenter.threadKey] is String {
+        if FeedbackService.isFeedbackFeatureEnabled,
+           notification.request.content.userInfo[FeedbackNotificationPresenter.threadKey] is String {
             // An open 我的回饋 or conversation shows the news now, not at its next poll.
             Task { @MainActor in FeedbackService.shared.refreshOpenStreams() }
         }
@@ -69,7 +74,8 @@ final class RSSAppNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        if let threadID = response.notification.request.content.userInfo[FeedbackNotificationPresenter.threadKey] as? String {
+        if FeedbackService.isFeedbackFeatureEnabled,
+           let threadID = response.notification.request.content.userInfo[FeedbackNotificationPresenter.threadKey] as? String {
             await MainActor.run { FeedbackNotificationPresenter.open(threadID: threadID) }
             return
         }

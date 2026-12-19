@@ -39,6 +39,7 @@ final class FeedbackPushRegistration {
     /// asked for notification permission (maintainer, 2026-10-19: after the first report) —
     /// unless they have answered already, which RSS's launch-time request usually means.
     func inboxInUse() {
+        guard FeedbackService.isFeedbackFeatureEnabled else { return }
         let firstTime = !defaults.bool(forKey: Keys.inboxInUse)
         defaults.set(true, forKey: Keys.inboxInUse)
         if token != nil {
@@ -67,6 +68,7 @@ final class FeedbackPushRegistration {
     }
 
     private func uploadIfNeeded() {
+        guard FeedbackService.isFeedbackFeatureEnabled else { return }
         guard defaults.bool(forKey: Keys.inboxInUse), let token, !uploading else { return }
         guard let environment = Self.apnsEnvironment else {
             AppLogger.anomaly("Feedback push: this build is not signed for push", category: .network)

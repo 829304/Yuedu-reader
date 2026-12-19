@@ -296,7 +296,9 @@ struct yuedu_appApp: App {
                     }
                     // Bind the book store before the auth listener fires, so the
                     // first post-launch sync (triggered by the listener) sees it.
-                    FirestoreSyncManager.shared.bind(bookStore: bookStore)
+                    if RSSAppNotificationDelegate.isFirebaseEnabled {
+                        FirestoreSyncManager.shared.bind(bookStore: bookStore)
+                    }
                     ICloudSyncManager.shared.bind(bookStore: bookStore)
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
                     WebDAVManager.shared.bind(bookStore: bookStore)

@@ -1,4 +1,5 @@
 import FirebaseAuth
+import FirebaseCore
 import Foundation
 import Testing
 import UIKit
@@ -44,6 +45,10 @@ struct FeedbackPushRegistrationTests {
     /// it to the `@UIApplicationDelegateAdaptor` dynamically — so with the proxy on, no
     /// device ever registered (10-19 to 10-25).
     @MainActor @Test func theAPNsTokenReachesTheAppWithFirebaseAuthRunning() throws {
+        if FirebaseApp.app() == nil,
+           Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+            FirebaseApp.configure()
+        }
         _ = Auth.auth() // installs Auth's proxy, as launch does through FirebaseAuthManager
         // Keeps the test token from going up to the Gateway.
         UserDefaults.standard.removeObject(forKey: "yd_feedback_push_inbox_in_use")

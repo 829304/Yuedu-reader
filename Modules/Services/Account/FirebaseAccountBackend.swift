@@ -13,8 +13,8 @@ import Foundation
 @MainActor
 final class FirebaseAccountBackend: AccountBackend {
     private let functionsRegion = "asia-east1"
-    private let db = Firestore.firestore()
-    private let storage = Storage.storage()
+    private let db: Firestore? = FirebaseApp.app() != nil ? Firestore.firestore() : nil
+    private let storage: Storage? = FirebaseApp.app() != nil ? Storage.storage() : nil
 
     /// Collections whose local shadow must be cleared when the account changes.
     static let shadowCollections = [
@@ -22,28 +22,33 @@ final class FirebaseAccountBackend: AccountBackend {
     ]
 
     func fetchProfile(uid: String) async throws -> UserProfile? {
-        let snapshot = try await userDocument(uid).getDocument()
+        guard let userDoc = userDocument(uid) else { throw AccountBackendError.invalidResponse }
+        let snapshot = try await userDoc.getDocument()
         guard snapshot.exists else { return nil }
         return try snapshot.data(as: UserProfile.self)
     }
 
     func upsertProfile(_ profile: UserProfile) async throws {
+        guard let userDoc = userDocument(profile.uid) else { throw AccountBackendError.invalidResponse }
         let data = try Firestore.Encoder().encode(profile)
         // Await the server acknowledgement; enqueueing a local Firestore write
         // is not confirmation that a pending nickname has reached the server.
-        try await userDocument(profile.uid).setData(data, merge: true)
+        try await userDoc.setData(data, merge: true)
     }
 
     func uploadAvatar(data: Data) async throws -> URL {
         guard let uid = FirebaseAuthManager.shared.uid else {
             throw AccountBackendError.notAuthenticated
         }
+        guard let storage, let userDoc = userDocument(uid) else {
+            throw AccountBackendError.invalidResponse
+        }
         let ref = storage.reference(withPath: "avatars/\(uid).jpg")
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
         _ = try await ref.putDataAsync(data, metadata: metadata)
         let url = try await ref.downloadURL()
-        try await userDocument(uid).setData([
+        try await userDoc.setData([
             "photoURL": url.absoluteString,
             "updatedAt": Timestamp(date: Date())
         ], merge: true)
@@ -55,6 +60,7 @@ final class FirebaseAccountBackend: AccountBackend {
         // defaulting to `isProActive` would hand the App Store entitlement to a
         // TestFlight build. Nothing to say beats saying the wrong thing.
         guard SubscriptionRuntimeEnvironment.isResolved else { return nil }
+        guard let db else { throw AccountBackendError.invalidResponse }
         // `.server`, not the default source: the default attempts the server
         // and silently falls back to Firestore's own offline cache, so an
         // unreachable backend answered with a stale pre-purchase document whose
@@ -117,9 +123,11 @@ final class FirebaseAccountBackend: AccountBackend {
     }
 
     func deleteRemoteData(uid: String) async throws {
-        let userRef = userDocument(uid)
+        guard let userRef = userDocument(uid), let db, let storage else {
+            throw AccountBackendError.invalidResponse
+        }
         for collection in Self.shadowCollections + ["readingPositions"] {
-            try await deleteCollection(userRef.collection(collection))
+            try await deleteCollection(userRef.collection(collection), in: db)
         }
         try? await storage.reference(withPath: "avatars/\(uid).jpg").delete()
         try await userRef.delete()
@@ -143,7 +151,7 @@ final class FirebaseAccountBackend: AccountBackend {
         )
     }
 
-    private func deleteCollection(_ collection: CollectionReference) async throws {
+    private func deleteCollection(_ collection: CollectionReference, in db: Firestore) async throws {
         let snapshot = try await collection.getDocuments()
         guard !snapshot.documents.isEmpty else { return }
         let batch = db.batch()
@@ -151,7 +159,7 @@ final class FirebaseAccountBackend: AccountBackend {
         try await batch.commit()
     }
 
-    private func userDocument(_ uid: String) -> DocumentReference {
-        db.collection("users").document(uid)
+    private func userDocument(_ uid: String) -> DocumentReference? {
+        db?.collection("users").document(uid)
     }
 }
