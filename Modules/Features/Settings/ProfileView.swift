@@ -21,7 +21,6 @@ struct SettingsView: View {
     @State private var showTTSSettings = false
     @State private var showNetworkSettings = false
     @State private var showAISettings = false
-    @State private var showAIPaywall = false
     #if DEBUG
     @State private var autoOpenDiagnostics = false
     @State private var autoOpenFeedbackCenter = false
@@ -31,7 +30,6 @@ struct SettingsView: View {
     private let telegramGroupURL = URL(string: "https://t.me/+ZWmmgMwwJ3JiN2Rl")
     private let privacyPolicyURL = URL(string: "https://yuedureader.com/privacy")
     private let userAgreementURL = URL(string: "https://yuedureader.com/terms")
-    private let paidTermsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
     private let sourceCodeURL = URL(string: "https://github.com/CHANG-JUI-LIN/Yuedu-reader/releases")
 
     private var feedbackMailURL: URL? {
@@ -65,15 +63,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $path) {
                 Form {
-                    Section {
-                        NavigationLink(destination: UserDetailView()) {
-                            AccountRowContent()
+                    if FirebaseAuthManager.isAccountFeatureEnabled {
+                        Section {
+                            NavigationLink(destination: UserDetailView()) {
+                                AccountRowContent()
+                            }
+                            .accessibilityIdentifier("settings_account_row")
+                            // The first row measures the form's scroll for the title's fade.
+                            .rootTabTitleScrollAnchor()
                         }
-                        .accessibilityIdentifier("settings_account_row")
-                        // The first row measures the form's scroll for the title's fade.
-                        .rootTabTitleScrollAnchor()
+                        .interfaceSectionSurface()
                     }
-                    .interfaceSectionSurface()
 
                     // Grouped by what each is for (maintainer, 2026-10-27): 一般, 資源, 閱讀, 資料, 支援.
 
@@ -91,6 +91,12 @@ struct SettingsView: View {
                                 Text(appearanceThemeName)
                                     .font(DSFont.caption)
                                     .foregroundColor(DSColor.textSecondary)
+                            }
+                        }
+                        .accessibilityIdentifier("settings_appearance_row")
+                        .background {
+                            if !FirebaseAuthManager.isAccountFeatureEnabled {
+                                Color.clear.rootTabTitleScrollAnchor()
                             }
                         }
 
@@ -175,11 +181,8 @@ struct SettingsView: View {
                             // Named for what it is — the reader's panel is also called
                             // 「AI 助手」, and someone looking for 人物卡 went here first.
                             title: localized("AI 助手設定"),
-                            detail: isAILocked ? localized("需要 Pro") : aiAssistantDetail,
-                            isLocked: isAILocked,
-                            action: {
-                                if isAILocked { showAIPaywall = true } else { showAISettings = true }
-                            }
+                            detail: aiAssistantDetail,
+                            action: { showAISettings = true }
                         )
 
                         DSSettingsRow(
@@ -269,7 +272,6 @@ struct SettingsView: View {
                                 telegramGroupURL: telegramGroupURL,
                                 privacyPolicyURL: privacyPolicyURL,
                                 userAgreementURL: userAgreementURL,
-                                paidTermsURL: paidTermsURL,
                                 sourceCodeURL: sourceCodeURL
                             )
                         } label: {
@@ -329,10 +331,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showAISettings) {
                 AISettingsView()
             }
-            .sheet(isPresented: $showAIPaywall) {
-                PaywallView(highlightedFeature: .aiReading)
-                    .environmentObject(subscriptionStore)
-            }
             .sheet(isPresented: $showReplaceRules) {
                 ReplaceRuleListView()
             }
@@ -356,11 +354,6 @@ struct SettingsView: View {
 
     private var downloadedBooksCount: Int {
         store.books.filter { $0.isOnline && $0.offlineDownloadState == .available }.count
-    }
-
-    /// AI is Pro, its settings included (`ReaderPremiumVisibilityPolicy.allowsAI`).
-    private var isAILocked: Bool {
-        !ReaderPremiumVisibilityPolicy(isProActive: subscriptionStore.isProActive).allowsAI
     }
 
     /// Says whether AI is usable at a glance. A reader who has not set it up should not have
@@ -390,7 +383,6 @@ struct SettingsView: View {
 }
 
 private struct AboutSupportView: View {
-    @EnvironmentObject private var subscriptionStore: SubscriptionStore
     @Environment(\.openURL) private var openURL
     @Environment(OnboardingState.self) private var onboarding: OnboardingState?
     @Bindable private var gs = GlobalSettings.shared
@@ -402,7 +394,6 @@ private struct AboutSupportView: View {
     let telegramGroupURL: URL?
     let privacyPolicyURL: URL?
     let userAgreementURL: URL?
-    let paidTermsURL: URL?
     let sourceCodeURL: URL?
 
     var body: some View {
@@ -455,25 +446,6 @@ private struct AboutSupportView: View {
                 }
             }
             .interfaceSectionSurface()
-
-            if gs.isLoggedIn && subscriptionStore.accountIsProActive {
-                Section(header: Text(localized("加入測試")).foregroundStyle(DSColor.textSecondary)) {
-                    NavigationLink {
-                        TestFlightApplyView()
-                    } label: {
-                        HStack {
-                            Label(localized("加入 TestFlight 測試版"), systemImage: "testtube.2")
-                                .foregroundColor(DSColor.textPrimary)
-                                .labelStyle(IconConsistentLabelStyle())
-                            Spacer(minLength: 12)
-                            Text(localized("測試版"))
-                                .font(DSFont.caption)
-                                .foregroundColor(DSColor.textSecondary)
-                        }
-                    }
-                }
-                .interfaceSectionSurface()
-            }
 
             Section(header: Text(localized("開放原始碼")).foregroundStyle(DSColor.textSecondary)) {
                 actionRow(
@@ -546,22 +518,11 @@ private struct AboutSupportView: View {
                         openURL(url)
                     }
                 }
-
-                actionRow(
-                    icon: "creditcard.fill",
-                    title: localized("付費服務條款"),
-                    detail: localized("未來付費功能、訂閱、退款與 Apple 付款規則"),
-                    trailingIcon: "arrow.up.right"
-                ) {
-                    if let url = paidTermsURL {
-                        openURL(url)
-                    }
-                }
             } header: {
                 Text(localized("政策與協議"))
                     .foregroundStyle(DSColor.textSecondary)
             } footer: {
-                Text(localized("使用來源配置、第三方服務與未來付費功能前，請先閱讀相關條款。"))
+                Text(localized("使用來源配置與第三方服務前，請先閱讀相關條款。"))
                     .dsSectionFooter()
             }
             .interfaceSectionSurface()

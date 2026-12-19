@@ -5,7 +5,6 @@ import UIKit
 struct UserDetailView: View {
     @Environment(\.dismiss) var dismiss
     @Bindable var gs = GlobalSettings.shared
-    @EnvironmentObject private var subscriptionStore: SubscriptionStore
     @StateObject private var firestoreSync = FirestoreSyncManager.shared
     @State private var showLogin = false
     @State private var avatarErrorMessage: String?
@@ -15,7 +14,6 @@ struct UserDetailView: View {
     @State private var isDeletingAccount = false
     @State private var deleteAccountErrorMessage: String?
     @State private var showReadingStats = false
-    @State private var showPaywall = false
     @State private var showRenameAlert = false
     @State private var draftDisplayName = ""
     @State private var showDeletePasswordAlert = false
@@ -108,38 +106,6 @@ struct UserDetailView: View {
                 // 毛玻璃／分組卡片／透明度 this one stayed flat white above them.
                 .interfaceSectionSurface()
             }
-
-            Section {
-                Button {
-                    // The one Pro page: the offer without Pro, the member page with it
-                    // (plan, subscription management, the lifetime upgrade, restore).
-                    showPaywall = true
-                } label: {
-                    HStack(spacing: DSSpacing.md) {
-                        // The app's own icon, as on the Pro page it opens: Pro is this app.
-                        AppIconImage(size: DSLayout.settingsRowIconSize)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(localized("閱讀Pro"))
-                                .foregroundStyle(DSColor.textPrimary)
-                            Text(proRowSubtitle)
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-                        Spacer(minLength: 0)
-                        if subscriptionStore.isProActive {
-                            Text(localized("已啟用"))
-                                .font(DSFont.caption.weight(.semibold))
-                                .foregroundStyle(DSColor.success)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(DSFont.fixed(size: 13, weight: .semibold))
-                            .foregroundStyle(DSColor.textSecondary.opacity(0.5))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityIdentifier("settings_pro_row")
-            }
-            .interfaceSectionSurface()
 
             Section(header: Text(localized("閱讀工具")).foregroundStyle(DSColor.textSecondary)) {
                 Button {
@@ -295,10 +261,6 @@ struct UserDetailView: View {
             AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
                 ReadingStatsView()
             }
-        }
-        .sheet(isPresented: $showPaywall) {
-            PaywallView()
-                .environmentObject(subscriptionStore)
         }
         .fullScreenCover(isPresented: $showLogin) {
             LoginView {
@@ -481,18 +443,6 @@ struct UserDetailView: View {
                 linkErrorMessage = AuthErrorReporter.describe(error)
             }
             isLinking = false
-        }
-    }
-
-    /// Under 閱讀Pro: what Pro unlocks, led by AI — or the plan they hold. Lifetime is not
-    /// a subscription, and Pro from the Yuedu account or the iCloud mirror names no plan
-    /// on this Apple Account, so each gets its own line.
-    private var proRowSubtitle: String {
-        guard subscriptionStore.isProActive else { return localized("解鎖 AI 閱讀助手與高級個人化") }
-        switch subscriptionStore.ownedPlan {
-        case .lifetime?: return localized("永久會員，感謝支持")
-        case .monthly?: return localized("已訂閱，感謝支持")
-        case nil: return localized("感謝你的支持")
         }
     }
 

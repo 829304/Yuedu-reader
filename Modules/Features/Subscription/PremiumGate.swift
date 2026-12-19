@@ -31,25 +31,27 @@ private struct PremiumGateModifier: ViewModifier {
     @State private var showPaywall = false
 
     func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .trailing) {
-                if !store.hasAccess(feature) {
+        if SubscriptionStore.isFreeEdition || store.hasAccess(feature) {
+            content
+        } else {
+            content
+                .overlay(alignment: .trailing) {
                     ProLockBadge()
                         .padding(.trailing, DSSpacing.md)
                         .allowsHitTesting(false)
                 }
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    if !store.hasAccess(feature) { showPaywall = true }
-                },
-                including: store.hasAccess(feature) ? .subviews : .all
-            )
-            .sheet(isPresented: $showPaywall) {
-                PaywallView(highlightedFeature: feature)
-                    .environmentObject(store)
-            }
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        showPaywall = true
+                    },
+                    including: .all
+                )
+                .sheet(isPresented: $showPaywall) {
+                    PaywallView(highlightedFeature: feature)
+                        .environmentObject(store)
+                }
+        }
     }
 }
 

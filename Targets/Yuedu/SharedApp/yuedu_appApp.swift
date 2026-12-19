@@ -311,7 +311,9 @@ struct yuedu_appApp: App {
                         CacheManagementService(coverOwner: bookStore, retentionOwner: bookStore)
                     )
                     CacheAutoCleaner.shared.requestCheck(reason: "launch")
-                    _ = FirebaseAuthManager.shared
+                    if FirebaseAuthManager.isAccountFeatureEnabled {
+                        _ = FirebaseAuthManager.shared
+                    }
                     Task {
                         await AppDependencies.live.offlineDownloadManager
                             .reconcileInterruptedDownloads(store: bookStore)
@@ -402,8 +404,10 @@ struct yuedu_appApp: App {
                 if newPhase != .active { bookStore.flushPendingMetadataSave() }
                 // Pick up sources shared while the app was backgrounded.
                 if newPhase == .active {
-                    Task { await subscriptionStore.refreshAllEntitlements() }
-                    Task { await subscriptionStore.reloadProductsIfStorefrontChanged() }
+                    if !SubscriptionStore.isFreeEdition {
+                        Task { await subscriptionStore.refreshAllEntitlements() }
+                        Task { await subscriptionStore.reloadProductsIfStorefrontChanged() }
+                    }
                     Task { await PublicLibraryAvailability.shared.refresh() }
                     Task { await SharedImportQueueDrainer.shared.drain() }
                     // A button tap while the app was suspended is waiting in the queue.

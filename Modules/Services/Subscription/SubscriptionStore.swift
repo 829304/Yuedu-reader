@@ -28,6 +28,10 @@ enum SubscriptionProductReloadPolicy {
 /// Apple Account entitlements with a verified Firebase account entitlement.
 @MainActor
 final class SubscriptionStore: ObservableObject {
+    /// Free edition switch: every feature is unlocked from launch and StoreKit /
+    /// Firebase / iCloud entitlement polling is disabled.
+    static let isFreeEdition = true
+
     static let shared = SubscriptionStore()
 
     private static let subscriptionLog = Logger(
@@ -220,7 +224,15 @@ final class SubscriptionStore: ObservableObject {
     private var permanentBindFailureProductIDs: Set<String> = []
 
     /// Tests can exercise publication without starting StoreKit/network observers.
-    init(observeTransactions: Bool = true) {
+    private let isFreeEdition: Bool
+
+    init(observeTransactions: Bool = true, isFreeEdition: Bool = SubscriptionStore.isFreeEdition) {
+        self.isFreeEdition = isFreeEdition
+        if isFreeEdition {
+            isProActive = true
+            hasResolvedEntitlements = true
+            return
+        }
         #if DEBUG
         // `-debug-force-pro`: a simulator launch has no StoreKit configuration, so this is
         // the only way to look at Pro-only screens there (e.g. Apple Books' action row with
@@ -259,7 +271,7 @@ final class SubscriptionStore: ObservableObject {
 
     /// The single entitlement gate. Coarse in v1: all features map to Pro.
     func hasAccess(_ feature: PremiumFeature) -> Bool {
-        isProActive
+        isFreeEdition ? true : isProActive
     }
 
     /// What the paywall shows right now: the offer, or its member page and whether
@@ -306,6 +318,7 @@ final class SubscriptionStore: ObservableObject {
     // MARK: - Product loading
 
     func loadProducts() async {
+        guard !isFreeEdition else { return }
         Self.subscriptionLog.notice("Products load requested")
         let storefront = await Storefront.current
         await loadProducts(forStorefrontID: storefront?.id, forceReload: false)
@@ -321,6 +334,7 @@ final class SubscriptionStore: ObservableObject {
     /// fed itself about 5,000 times a second until the system killed the app some 90
     /// seconds after launch, on every launch from Xcode.
     func reloadProductsIfStorefrontChanged() async {
+        guard !isFreeEdition else { return }
         // Never loaded: the paywall loads them, for the storefront current then.
         guard let loadedStorefrontID else { return }
         guard let currentID = await Storefront.current?.id,
@@ -410,7 +424,7 @@ final class SubscriptionStore: ObservableObject {
 
     @discardableResult
     private func purchase(_ product: Product, accountToken: UUID?) async -> Bool {
-        guard !isPurchasing else { return false }
+        guard !isFreeEdition, !isPurchasing else { return false }
         isPurchasing = true
         lastErrorMessage = nil
         defer { isPurchasing = false }
@@ -464,6 +478,7 @@ final class SubscriptionStore: ObservableObject {
     /// Presents Apple's offer-code sheet, then synchronizes any entitlement
     /// created by the redemption with StoreKit and the signed-in Yuedu account.
     func redeemOfferCode(in scene: UIWindowScene?) async {
+        guard !isFreeEdition else { return }
         switch SubscriptionOfferCodeRedemptionPolicy.action(
             isRedeeming: isRedeemingOfferCode,
             hasWindowScene: scene != nil
@@ -498,7 +513,7 @@ final class SubscriptionStore: ObservableObject {
 
     /// Restores by syncing with the App Store, then re-reading entitlements.
     func restore() async {
-        guard !isRestoring else { return }
+        guard !isFreeEdition, !isRestoring else { return }
         isRestoring = true
         lastErrorMessage = nil
         defer { isRestoring = false }
@@ -535,6 +550,7 @@ final class SubscriptionStore: ObservableObject {
 
     /// Recomputes the entitlement from `Transaction.currentEntitlements`.
     func refreshEntitlements() async {
+        guard !isFreeEdition else { return }
         // Every entitlement path funnels through here, including purchase and the
         // `Transaction.updates` listener. The environment must be resolved before
         // `mirrorToICloud` writes, or an unresolved suffix would file a TestFlight
@@ -580,6 +596,7 @@ final class SubscriptionStore: ObservableObject {
 
     /// Call only after Firebase has been configured (app active/auth callbacks).
     func refreshAllEntitlements() async {
+        guard !isFreeEdition else { return }
         await resolveRunningEnvironment()
         // Before the reads: the answer decides which slots they read.
         await refreshReviewStatus()
@@ -681,6 +698,7 @@ final class SubscriptionStore: ObservableObject {
     }
 
     func authenticationDidChange(isAuthenticated: Bool) async {
+        guard !isFreeEdition else { return }
         if !isAuthenticated {
             accountIsProActive = false
             accountProductIDs = nil
@@ -712,6 +730,7 @@ final class SubscriptionStore: ObservableObject {
     }
 
     func deleteCurrentAccountSubscriptionData() async throws {
+        guard !isFreeEdition else { return }
         try await accountService.deleteAccountData()
         accountIsProActive = false
         accountProductIDs = nil
@@ -771,6 +790,11 @@ final class SubscriptionStore: ObservableObject {
     }
 
     private func recomputeEntitlement() {
+        if isFreeEdition {
+            if !isProActive { isProActive = true }
+            if !hasResolvedEntitlements { hasResolvedEntitlements = true }
+            return
+        }
         let hasPurchase = ProProduct.allCases.contains { purchasedProductIDs.contains($0.rawValue) }
         if storeKitIsProActive != hasPurchase { storeKitIsProActive = hasPurchase }
         #if DEBUG

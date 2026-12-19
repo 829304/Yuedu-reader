@@ -13,6 +13,7 @@ import UIKit
 /// treat `FirebaseAuth.User` as the account model.
 @MainActor
 final class FirebaseAuthManager: ObservableObject {
+    static let isAccountFeatureEnabled = false
     static let shared = FirebaseAuthManager()
 
     /// Route-neutral account. Non-nil == signed in, on either route.
@@ -50,6 +51,11 @@ final class FirebaseAuthManager: ObservableObject {
     private let gatewayStore = GatewaySessionStore.shared
 
     private init() {
+        guard Self.isAccountFeatureEnabled else {
+            apply(nil, route: nil)
+            return
+        }
+
         currentUser = Auth.auth().currentUser
 
         if !GatewayConfiguration.isConfigured, gatewayStore.hasSession {
@@ -579,6 +585,9 @@ final class FirebaseAuthManager: ObservableObject {
         operation: AccountOperation,
         _ body: (AuthRoute) async throws -> AccountUser
     ) async throws -> AccountUser {
+        guard Self.isAccountFeatureEnabled else {
+            throw AuthFlowError.missingFirebaseUser
+        }
         #if DEBUG
         // A pinned integration build never falls back: switching routes after a
         // connectivity failure would let a direct success masquerade as a
