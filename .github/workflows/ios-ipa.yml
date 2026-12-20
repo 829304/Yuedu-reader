@@ -6,11 +6,10 @@ on:
       runner:
         description: macOS runner image
         type: choice
-        default: macos-26-arm64
+        default: xcode-27
         options:
-          - macos-26-arm64
+          - xcode-27
           - macos-26
-          - macos-15-arm64
           - macos-15
       release:
         description: Publish IPA to GitHub Releases
@@ -44,7 +43,7 @@ concurrency:
 jobs:
   build-ipa:
     name: Archive and package unsigned IPA
-    runs-on: ${{ inputs.runner || 'macos-26-arm64' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 60
     env:
       LANG: en_US.UTF-8
