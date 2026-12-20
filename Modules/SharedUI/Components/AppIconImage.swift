@@ -22,7 +22,7 @@ struct AppIconImage: View {
 #Preview("App icon") {
     HStack(spacing: DSSpacing.xl) {
         AppIconImage(size: DSLayout.settingsRowIconSize)
-        AppIconImage(size: DSLayout.paywallAppIconSize)
+        AppIconImage(size: DSLayout.onboardingAppIconSize)
     }
     .padding()
 }

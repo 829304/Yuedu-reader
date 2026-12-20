@@ -79,8 +79,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>FirebaseAppDelegateProxyEnabled</key>
-	<false/>
 	<key>GatewayBaseURL</key>
 	<string>$(GATEWAY_BASE_URL)</string>
 	<key>GitCommitSHA</key>

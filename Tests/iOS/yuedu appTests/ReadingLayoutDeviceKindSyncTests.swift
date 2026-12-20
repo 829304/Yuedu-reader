@@ -135,7 +135,7 @@ struct ReadingLayoutDeviceKindSyncTests {
     // MARK: - The cloud and the devices on it
 
     private struct Cloud {
-        var blobs: [String: [FirestoreSyncRecord<Row>]] = [:]
+        var blobs: [String: [SyncRecord<Row>]] = [:]
     }
 
     private typealias Shadows = [String: [String: SyncShadowEntry]]
@@ -162,7 +162,7 @@ struct ReadingLayoutDeviceKindSyncTests {
             )
             cloud.blobs[name] = ICloudSyncManager
                 .cloudSyncRecords(values: result.values, shadow: result.shadow, id: { $0.item })
-                .map { FirestoreSyncRecord(id: $0.id, value: $0.value, updatedAt: $0.updatedAt, deleted: $0.deleted) }
+                .map { SyncRecord(id: $0.id, value: $0.value, updatedAt: $0.updatedAt, deleted: $0.deleted) }
             if result.shouldApplyLocally { apply(result.values, partition) }
             shadows[key] = result.shadow
         }

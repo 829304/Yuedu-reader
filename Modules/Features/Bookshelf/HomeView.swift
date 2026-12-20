@@ -303,8 +303,6 @@ struct HomeView: View {
     @State private var groupRenameText = ""
     /// Pushed rather than presented: a sheet asked for from a menu action can be dropped on iOS 17.
     @State private var showBookshelfOrganizer = false
-    @State private var showAIPaywall = false
-    @ObservedObject private var subscription = SubscriptionStore.shared
     @AppStorage("bookLayoutIsGrid") private var isGridMode = false
     @AppStorage(BookSortOrder.storageKey) private var sortOrder = BookSortOrder.manual.rawValue
     /// 書籍類型 (feedback #190, #93): the kind of book every page lists; 全部類型 lists all.
@@ -802,10 +800,6 @@ struct HomeView: View {
             .navigationDestination(isPresented: $showBookshelfOrganizer) {
                 AIBookshelfOrganizerView().environmentObject(store)
             }
-            .sheet(isPresented: $showAIPaywall) {
-                PaywallView(highlightedFeature: .aiReading)
-                    .environmentObject(subscription)
-            }
             .navigationDestination(item: $shelfWork) { route in
                 // A book-source book's page leaves with the book when it is taken off the shelf.
                 WorkDetailView(route: route, onRemoveFromShelf: { shelfWork = nil })
@@ -951,24 +945,14 @@ struct HomeView: View {
         }
     }
 
-    /// Without Pro: marked, and opens the paywall. On iOS 17 a menu cannot open a sheet
-    /// (Technotes/iOS17MenuModalPresentation.md), so there it pushes the organizer, whose
-    /// 開始整理 opens the paywall instead.
+    /// Opens the organizer directly. On iOS 17 a menu cannot open a sheet
+    /// (Technotes/iOS17MenuModalPresentation.md), so it pushes the organizer page.
     private var organizerMenuItem: some View {
-        let locked = !ReaderPremiumVisibilityPolicy(isProActive: subscription.isProActive).allowsAI
-        return Button {
-            if locked, !MenuModalPresentationPolicy.requiresDismissalSequencedChooser {
-                showAIPaywall = true
-            } else {
-                showBookshelfOrganizer = true
-            }
+        Button {
+            showBookshelfOrganizer = true
         } label: {
-            // Two `Text`s: the second is the menu row's subtitle.
             Text(localized("AI 整理書架"))
-            if locked {
-                Text(localized("需要 Pro"))
-            }
-            Image(systemName: locked ? "lock.fill" : "sparkles")
+            Image(systemName: "sparkles")
         }
     }
 

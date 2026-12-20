@@ -20,7 +20,6 @@ struct AIRecommendationRow: View {
     @ObservedObject private var recommendations: AIRecommendationStore
     @ObservedObject private var service: AIRecommendationService
     @ObservedObject private var subscription = SubscriptionStore.shared
-    @State private var showsPaywall = false
     @State private var showsMoreChooser = false
     @State private var moreSequence = DismissalSequencedPresentation<MoreAction>()
 
@@ -90,10 +89,6 @@ struct AIRecommendationRow: View {
             if allowsAI, !cards.isEmpty {
                 HomeSectionCards(layout: section.layout, cards: cards, rowID: rowID, hasShowAll: false, open: open)
             }
-        }
-        .sheet(isPresented: $showsPaywall) {
-            PaywallView(highlightedFeature: .aiReading)
-                .environmentObject(subscription)
         }
         .task(id: coverFillList) {
             // A list saved before its covers were filled; the service asks each work once.
@@ -211,11 +206,7 @@ struct AIRecommendationRow: View {
     @ViewBuilder
     private var status: some View {
         if !allowsAI {
-            message(localized("需要 Pro"), systemImage: "lock.fill") {
-                Button(localized("升級")) { showsPaywall = true }
-                    .buttonStyle(.onAccentProminent)
-                    .accessibilityIdentifier("home.ai.upgrade")
-            }
+            message(localized("需要 Pro"), systemImage: "lock.fill") {}
         } else {
             switch service.state {
             case .generating:

@@ -23,7 +23,6 @@ struct SettingsView: View {
     @State private var showAISettings = false
     #if DEBUG
     @State private var autoOpenDiagnostics = false
-    @State private var autoOpenFeedbackCenter = false
     #endif
     private let feedbackEmail: String? = nil
     private let officialQQGroupID: String? = nil
@@ -64,18 +63,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $path) {
                 Form {
-                    if FirebaseAuthManager.isAccountFeatureEnabled {
-                        Section {
-                            NavigationLink(destination: UserDetailView()) {
-                                AccountRowContent()
-                            }
-                            .accessibilityIdentifier("settings_account_row")
-                            // The first row measures the form's scroll for the title's fade.
-                            .rootTabTitleScrollAnchor()
-                        }
-                        .interfaceSectionSurface()
-                    }
-
                     // Grouped by what each is for (maintainer, 2026-10-27): 一般, 資源, 閱讀, 資料, 支援.
 
                     // ── 一般 ──
@@ -95,11 +82,8 @@ struct SettingsView: View {
                             }
                         }
                         .accessibilityIdentifier("settings_appearance_row")
-                        .background {
-                            if !FirebaseAuthManager.isAccountFeatureEnabled {
-                                Color.clear.rootTabTitleScrollAnchor()
-                            }
-                        }
+                        // The first row measures the form's scroll for the title's fade.
+                        .rootTabTitleScrollAnchor()
 
                         DSSettingsRow(
                             icon: "globe",
@@ -253,18 +237,16 @@ struct SettingsView: View {
 
                     // ── 支援 ──
                     Section {
-                        if FeedbackService.isFeedbackFeatureEnabled {
-                            // 回饋中心 replaced 診斷與回報 (2026-10-15): reports, replies, and the
-                            // diagnostic log viewer as its 診斷紀錄 row.
-                            NavigationLink {
-                                FeedbackCenterView()
-                            } label: {
-                                Label(localized("回饋中心"), systemImage: "exclamationmark.bubble")
-                                    .foregroundColor(DSColor.textPrimary)
-                                    .labelStyle(IconConsistentLabelStyle())
-                            }
-                            .accessibilityIdentifier("settings_feedback_center")
+                        // The diagnostic log viewer; the feedback centre that used to own this
+                        // row is gone, so it opens from here directly.
+                        NavigationLink {
+                            DiagnosticsView()
+                        } label: {
+                            Label(localized("診斷紀錄"), systemImage: "waveform.path.ecg")
+                                .foregroundColor(DSColor.textPrimary)
+                                .labelStyle(IconConsistentLabelStyle())
                         }
+                        .accessibilityIdentifier("settings_diagnostics_row")
 
                         NavigationLink {
                             AboutSupportView(
@@ -304,25 +286,16 @@ struct SettingsView: View {
             // page, the one route that goes out to the browser, so this stack has no browser to open.
             .exploreRouteDestinations(openBrowser: { _ in })
             #if DEBUG
-            // Screenshot/driver hooks: `-open-diagnostics` pushes 診斷紀錄 and
-            // `-open-feedback-center` pushes 回饋中心 straight from launch, so their
+            // Screenshot/driver hooks: `-open-diagnostics` pushes 診斷紀錄 straight from launch, so its
             // appearance can be inspected without driving the tab bar. Same shape as the
             // `-browser-overlay` launch flags in `yuedu_appApp.init()`, and compiled out
             // of Release.
             .navigationDestination(isPresented: $autoOpenDiagnostics) {
                 DiagnosticsView()
             }
-            .navigationDestination(isPresented: $autoOpenFeedbackCenter) {
-                if FeedbackService.isFeedbackFeatureEnabled {
-                    FeedbackCenterView()
-                }
-            }
             .onAppear {
-                let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("-open-diagnostics") {
+                if ProcessInfo.processInfo.arguments.contains("-open-diagnostics") {
                     autoOpenDiagnostics = true
-                } else if arguments.contains("-open-feedback-center") {
-                    autoOpenFeedbackCenter = true
                 }
             }
             #endif
@@ -366,25 +339,6 @@ struct SettingsView: View {
     private var aiAssistantDetail: String {
         AIProviderStore.shared.hasConfiguredProfile ? localized("已啟用") : localized("未設定")
     }
-
-    @ViewBuilder func AccountRowContent() -> some View {
-        HStack(spacing: 15) {
-            AccountAvatarView(size: 50)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(gs.isLoggedIn ? (gs.accountDisplayName.isEmpty ? localized("已登入") : gs.accountDisplayName) : localized("尚未登入"))
-                    .font(DSFont.headline)
-                    .foregroundStyle(DSColor.textPrimary)
-                Text(gs.accountSubtitle)
-                    .font(DSFont.caption).foregroundStyle(DSColor.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer()
-        }
-    }
-
 }
 
 private struct AboutSupportView: View {

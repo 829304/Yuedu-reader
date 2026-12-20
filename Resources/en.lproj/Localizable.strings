@@ -76,9 +76,7 @@
 "刪除" = "Delete";
 "刪除書籍" = "Delete Book";
 "前往小說章節頁，點擊右下角即可轉碼閱讀" = "Go to a chapter page of the novel, then tap the button in the bottom-right corner to read it in the reader.";
-"加入 TestFlight" = "Join TestFlight";
 "加入 TestFlight 測試版" = "Join the TestFlight Beta";
-"加入 TestFlight 測試版，搶先體驗新功能並協助我們改善 Yuedu Reader。名額為永久會員專屬，申請後我們會寄邀請郵件到你填寫的郵箱。" = "Join the TestFlight beta to try new features early and help us improve Yuedu Reader. Spots are for lifetime members only. After you apply, we'll send an invitation to the email address you enter.";
 "加入中…" = "Adding…";
 "加入時間" = "Date Added";
 "加入書架" = "Add to Library";
@@ -141,7 +139,6 @@
 "已複製" = "Copied";
 "已複製來源配置 JSON" = "Source JSON copied.";
 "已解析 EPUB 結構，點擊下方按鈕匯入" = "EPUB structure loaded. Tap the button below to import.";
-"已解鎖 閱讀Pro" = "Yuedu Pro Unlocked";
 "開始使用" = "Get Started";
 "已讀取" = "Read";
 "已讀完" = "Finished";
@@ -272,16 +269,10 @@
 "檔案不是 UTF-8 編碼，無法讀取來源配置。" = "The file isn't UTF-8 text, so its sources can't be read. Save it as UTF-8 and import it again.";
 "無法讀取文件，請確認格式為 TXT / Markdown" = "Couldn't read the file. Make sure it's a TXT or Markdown file.";
 "無法讀取文件，請確認格式為 TXT / Markdown / JSON" = "Couldn't read the file. Make sure it's a TXT, Markdown, or JSON file.";
-"無法送出申請，請檢查網路後再試" = "Couldn't submit your application. Check your internet connection and try again.";
 "無法連線，請確認網址、帳號及密碼" = "Couldn't connect. Check the URL, account name, and password.";
 "版本" = "Version";
 "狀態" = "Status";
-"申請已送出" = "Request Submitted";
-"已申請過 TestFlight" = "Already Applied for TestFlight";
-"申請已記錄" = "Request Recorded";
 "每個郵箱只能申請一次；如果尚未收到邀請，請聯絡管理員。" = "Each email address can apply only once. If you haven't received an invitation, contact the administrator.";
-"每個 Pro 帳號只能申請一次；如果尚未收到邀請，請聯絡管理員。" = "Each Pro account can apply only once. If you haven't received an invitation, contact the administrator.";
-"申請已記錄，但邀請尚未完成，請聯絡管理員。" = "Your request was recorded, but the invitation wasn't completed. Contact the administrator.";
 "留空使用書籍頁 URL" = "Leave blank to use the book page URL";
 "當前速度" = "Current Speed";
 "登入成功" = "Signed In";
@@ -395,7 +386,6 @@
 "閱讀亮度" = "Brightness";
 "閱讀" = "Yuedu Reader";
 "閱讀字數" = "Characters Read";
-"閱讀工具" = "Reading Tools";
 "閱讀時長" = "Reading Time";
 "閱讀最多" = "Most Read";
 "閱讀模式" = "Reading Mode";
@@ -562,41 +552,22 @@
 "Legado 語音源段落文字" = "Legado voice engine paragraph text";
 "收起" = "Collapse";
 "展開" = "Expand";
-"歡迎回來" = "Welcome Back";
 "新用戶註冊將在驗證後自動創建帳號" = "New accounts are created automatically after verification.";
 "電子郵件或帳號" = "Email or Account Name";
-"請輸入您的 Email" = "Enter your email";
 "下一步" = "Next";
-"或使用以下方式" = "Or continue with";
-"使用 Google 帳號登錄" = "Continue with Google";
 "已有帳號？立即登錄" = "Already have an account? Sign In";
-"請輸入有效的 Email" = "Enter a valid email address.";
-"無法取得登入視窗" = "Couldn't open the sign-in window.";
 "Google 登入失敗" = "Couldn't sign in with Google.";
-"Apple 登入失敗" = "Couldn't sign in with Apple.";
 "Apple 使用者" = "Apple User";
 "yuedu app 反饋" = "yuedu app Feedback";
 "已登入帳號" = "Signed In";
 "同步狀態待設定" = "Sync Not Set Up";
 "尚未登入帳號" = "Not Signed In";
 "登入後可同步閱讀進度與偏好" = "Sign in to sync reading progress and preferences.";
-"登入 / 註冊" = "Sign In / Sign Up";
 "登出" = "Sign Out";
 "已登入" = "Signed In";
-"尚未登入" = "Not Signed In";
-"登入後可同步進度" = "Sign in to sync progress";
-"修改頭像" = "Change Photo";
-"無法讀取頭像圖片" = "Couldn't read the photo.";
 "iCloud 同步已開啟" = "iCloud sync is on";
 "尚未開啟同步" = "Sync is off";
-"登入後可跨設備同步書籍與進度" = "Sign in to sync books and progress across devices.";
-"退出當前帳號" = "Sign out of this account";
-"個人資料" = "Profile";
-"登出帳號" = "Sign Out";
 "解除 Google 授權並登出" = "Revoke Google Access and Sign Out";
-"登出後此裝置會停止使用目前帳號同步。" = "After you sign out, this device stops syncing with this account.";
-"刪除帳號" = "Delete Account";
-"永久刪除帳號" = "Delete Account Permanently";
 "刪除帳號將登出此裝置，並永久刪除已同步至 iCloud 的書庫、來源配置與替換規則資料。此操作無法復原。" = "Deleting your account signs you out on this device and permanently deletes your library, sources, and replacement rules synced to iCloud. This can't be undone.";
 "刪除帳號會移除您的登入資訊並清除已上傳至 iCloud 的同步資料，且無法復原。儲存在本機的書籍不會被刪除。" = "Deleting your account removes your sign-in information and erases the sync data uploaded to iCloud. This can't be undone. Books stored on this device aren't deleted.";
 "正在刪除 iCloud 同步資料…" = "Deleting iCloud sync data…";
@@ -605,13 +576,8 @@
 "刪除 iCloud 上的資料？" = "Delete Data in iCloud?";
 "會刪除 iCloud 上的書庫、來源配置、替換規則、書檔、閱讀設定、氣泡樣式與閱讀背景，並關閉這台裝置的自動同步。這台裝置上的資料不受影響；其他裝置開著自動同步時，會再上傳它們的資料。" = "This deletes your library, sources, replacement rules, book files, reading settings, bubble styles, and reading backgrounds from iCloud, and turns off Auto Sync on this device. Data on this device isn't affected. Other devices with Auto Sync on will upload their data again.";
 "這台裝置的自動同步已關閉。" = "Auto Sync is now off on this device.";
-"帳號資訊" = "Account Info";
-"用戶名" = "User Name";
 "未設定" = "Not Set";
-"修改用戶名" = "Change User Name";
 "這個名稱只會顯示在此裝置上。" = "This name is only shown on this device.";
-"透過 Apple 登入" = "Signed in with Apple";
-"透過 Google 登入" = "Signed in with Google";
 "目前沒有文章" = "No Articles";
 "重新載入" = "Reload";
 "RSS URL 無效" = "The RSS URL isn't valid.";
@@ -741,12 +707,6 @@
 "訂閱" = "Subscriptions";
 "Fixed-layout EPUB detected" = "Fixed-layout EPUB detected (in development)";
 "  這是一段測試文字，用來測試字體大小和行距、字距、段落間距，以及不同主題下的閱讀舒適度。調整設定時，可以觀察文字密度、換行節奏與背景對比是否符合你的閱讀習慣。" = "  This is sample text for checking font size, line spacing, character spacing, paragraph spacing, and how comfortable reading is with each theme. As you adjust settings, see whether the text density, line rhythm, and background contrast suit the way you read.";
-"已取消 Apple 登錄" = "Sign in with Apple was canceled.";
-"Apple 登錄失敗，請稍後再試" = "Couldn't sign in with Apple. Try again later.";
-"Apple 登錄回應無效" = "Sign in with Apple returned an invalid response.";
-"Apple 登錄未完成，請重試" = "Sign in with Apple didn't finish. Try again.";
-"無法完成 Apple 登錄，請確認已開啟 Sign in with Apple 並使用支援的 Apple ID" = "Couldn't complete Sign in with Apple. Make sure Sign in with Apple is turned on and you're using a supported Apple Account.";
-"Apple 登錄失敗" = "Couldn't sign in with Apple.";
 "iCloud 同步" = "iCloud Sync";
 "此裝置尚未登入 iCloud" = "This device isn't signed in to iCloud.";
 "此裝置的 iCloud 使用受限" = "iCloud is restricted on this device.";
@@ -864,7 +824,6 @@
 "OPDS 書目匯入即將推出，敬請期待。" = "OPDS catalog import is coming soon.";
 
 "目錄網址格式無效" = "The catalog URL isn't valid.";
-"搶先體驗新功能" = "Try New Features Early";
 "僅支援 http / https 網址" = "Only http and https URLs are supported.";
 "認證失敗，請確認帳號和密碼" = "Couldn't authenticate. Check your account name and password.";
 "連線失敗（HTTP %d）" = "Couldn't connect (HTTP %d).";
@@ -875,7 +834,6 @@
 "新增 OPDS 目錄" = "Add OPDS Catalog";
 "加入範例：" = "Add example: ";
 "目錄資訊" = "Catalog Info";
-"請輸入有效的郵箱地址" = "Enter a valid email address.";
 "目錄名稱（選填）" = "Catalog Name (optional)";
 "OPDS 目錄網址" = "OPDS Catalog URL";
 "認證（選填）" = "Authentication (Optional)";
@@ -936,42 +894,11 @@
 "第 %d 章" = "Chapter %d";
 "第 %d / %d 頁" = "Page %d of %d";
 "%d / %d 頁 · 全書 %d%%" = "%d / %d · %d%% of book";
-"使用帳號同步書庫、進度與偏好" = "Sync your library, progress, and preferences with an account.";
 "帳號模式" = "Account Mode";
 "登入" = "Sign In";
-"註冊" = "Sign Up";
-"請輸入密碼" = "Password";
-"密碼至少需要 6 個字元" = "Your password must be at least 6 characters.";
-"Google 登入缺少身份憑證" = "Google sign-in is missing an identity token.";
-"Apple 登入安全驗證失敗" = "Sign in with Apple failed a security check.";
-"Apple 登入缺少身份憑證" = "Sign in with Apple is missing an identity token.";
-"目前沒有已登入的帳號" = "No account is signed in.";
 "為了保護帳號安全，請重新登入後再刪除帳號" = "To protect your account, sign in again before deleting it.";
-"等待同步" = "Waiting to sync";
-"正在同步" = "Syncing…";
-"已同步" = "Synced";
-"同步失敗" = "Couldn't sync";
-"輸入你的郵箱" = "Enter your email";
-"刪除帳號將登出此裝置，並永久刪除已同步的書庫、來源配置、替換規則、RSS 與頭像資料。此操作無法復原。" = "Deleting your account signs you out on this device and permanently deletes your synced library, sources, replacement rules, RSS, and profile photo. This can't be undone.";
 "刪除帳號會移除您的登入資訊並清除已上傳的同步資料，且無法復原。儲存在本機的內容檔不會被刪除。" = "Deleting your account removes your sign-in information and erases your uploaded sync data. This can't be undone. Content files stored on this device aren't deleted.";
-"還沒有帳號？立即註冊" = "Don't have an account? Sign Up";
-"已經有帳號了？前往登入" = "Already have an account? Sign In";
-"確認刪除帳號" = "Delete Account?";
-"請輸入密碼以確認刪除帳號" = "Enter your password to delete your account.";
-"此登入方式尚未在 Firebase 啟用，請在 Console 開啟對應的登入提供者" = "This sign-in method isn't enabled in Firebase. Turn on the matching sign-in provider in the Firebase console.";
-"連結登入方式" = "Linked Sign-In Methods";
-"連結後可用任一方式登入同一個帳號" = "After linking, you can sign in to the same account with any of these methods.";
-"已連結" = "Linked";
-"連結" = "Link";
-"連結電子郵件" = "Link Email";
-"此登入方式已綁定其他帳號，無法連結" = "This sign-in method is already linked to another account, so it can't be linked here.";
-"解除連結" = "Unlink";
-"連結後可用任一方式登入同一個帳號，並且至少要保留一種。" = "After linking, you can sign in to the same account with any of these methods. At least one must remain.";
-"改用該帳號登入" = "Sign In to That Account Instead";
 "解除後就不能再用這個方式登入此帳號，帳號本身與已同步的資料不受影響。" = "After you unlink, you can't sign in to this account with this method. The account and its synced data aren't affected.";
-"此登入方式屬於另一個帳號。你可以改用它登入那個帳號，或先在那個帳號解除連結。" = "This sign-in method belongs to another account. You can use it to sign in to that account instead, or unlink it from that account first.";
-"這是唯一的登入方式，解除後就無法再登入，請先連結另一種方式" = "This is your only sign-in method. Link another method before unlinking this one, or you won't be able to sign in.";
-"連結資訊已失效，請重新操作" = "The link request expired. Try again.";
 "正在同步書籍檔案…" = "Syncing book files…";
 "立即閱讀" = "Read";
 "繼續閱讀" = "Resume";
@@ -1079,31 +1006,11 @@
 "自訂底部 Tab 頁面、大小與圖標" = "Customize bottom tab pages, size, and icons";
 "自訂應用配色、閱讀配色與頁面背景" = "Customize app colors, reading colors, and page backgrounds";
 "切換預置的桌面圖標" = "Switch between built-in app icons";
-"無法載入訂閱項目，請稍後再試" = "Couldn't load subscription options. Try again later.";
-"購買待確認，完成後將自動解鎖" = "Your purchase is pending. Pro will unlock automatically when it's complete.";
-"購買失敗，請稍後再試" = "Couldn't complete the purchase. Try again later.";
-"沒有找到可恢復的訂閱" = "No purchases to restore.";
-"感謝你的支持，所有 Pro 功能現在都已啟用" = "Thanks for your support. All Pro features are now unlocked.";
-"最超值" = "Best Value";
-"閱讀Pro" = "Yuedu Pro";
-"永久會員" = "Lifetime";
-"月會員" = "Monthly";
-"訂閱 閱讀Pro" = "Subscribe to Yuedu Pro";
-"購買 閱讀Pro" = "Buy Yuedu Pro";
-"一次性購買，永久有效" = "One-time purchase, never expires";
-"兌換優惠碼" = "Redeem Offer Code";
-"目前無法開啟優惠碼兌換，請稍後再試" = "Offer code redemption isn't available right now. Try again later.";
-"恢復購買" = "Restore Purchases";
-"使用條款 (EULA)" = "Terms of Use (EULA)";
-"每月自動續訂，可隨時取消" = "Auto-renews monthly. Cancel anytime.";
-"隱私政策" = "Privacy Policy";
 "已訂閱，感謝支持" = "Subscribed. Thanks for your support!";
 "解鎖 AI 閱讀助手與高級個人化" = "Unlock the AI Reading Assistant and premium personalization";
 "永久會員，感謝支持" = "Lifetime member. Thanks for your support!";
 "感謝你的支持" = "Thanks for your support!";
-"已解鎖" = "Unlocked";
 "需要 Pro" = "Requires Pro";
-"管理訂閱" = "Manage Subscription";
 "跟隨系統" = "Use System Setting";
 "主題包" = "Theme Packs";
 "純色主題" = "Solid Color Themes";
@@ -1156,7 +1063,6 @@
 "系統已開啟「降低透明度」，浮動元素目前一律使用不透明底色。" = "Reduce Transparency is turned on in Settings, so floating elements currently use an opaque background.";
 "分組卡片" = "Grouped Cards";
 "設定、統計、書籍詳情等頁面的卡片也改用玻璃材質，跟隨上方的透明度。系統設計建議玻璃只用於浮動控制項，因此預設關閉。" = "Cards on pages like Settings, Stats, and Book Details also use the glass material and follow the transparency above. Off by default, because Apple's design guidelines reserve glass for floating controls.";
-"主題自定義" = "Customize Theme";
 "自訂主題" = "Custom Theme";
 "名稱" = "Name";
 "匯入排版參數" = "Import Layout Settings";
@@ -1174,7 +1080,6 @@
 "標題下距" = "Space Below Title";
 "底部 Tab" = "Tab Bar";
 "Tab 圖標" = "Tab Icons";
-"底部 Tab 自定義需要 Pro" = "Tab Bar Customization Requires Pro";
 "自定義" = "Custom";
 "顯示頁面" = "Visible Tabs";
 "至少保留一個內容頁，設定固定顯示，避免無法恢復頁面。" = "Keep at least one content tab. Settings is always shown so you can restore tabs.";
@@ -1203,7 +1108,6 @@
 "刪除主題" = "Delete Theme";
 "刪除「%@」" = "Delete \"%@\"";
 "刪除後，使用此主題的外觀會回到預設。" = "Anything using this theme will switch back to the default.";
-"自訂應用配色、閱讀配色與頁面背景需開通會員。" = "Customizing app colors, reading colors, and page backgrounds requires Pro.";
 "內建氣泡" = "Built-in Bubble";
 "自訂 SVG" = "Custom SVG";
 "閱讀裝飾" = "Reading Decorations";
@@ -1260,7 +1164,6 @@
 "縮小字體" = "Decrease Font Size";
 "放大字體" = "Increase Font Size";
 "主題模式" = "Theme Mode";
-"我們會將 TestFlight 邀請寄到你的郵箱，請留意收件匣。" = "We'll send the TestFlight invitation to your email. Keep an eye on your inbox.";
 "Light" = "Light";
 "測試版" = "Beta";
 "Dark" = "Dark";
@@ -1585,16 +1488,6 @@
 "JSON 格式錯誤" = "Invalid JSON.";
 
 // Account-linked purchases
-"選擇購買方式" = "Choose How to Buy";
-"TestFlight 版不支援購買" = "Purchases Aren't Available in TestFlight";
-"請到 App Store 版購買。已在 App Store 購買的會員，登入閱讀帳號或開啟 iCloud 後會自動認得。" = "Buy in the App Store version. If you already bought there, sign in to your Yuedu account or turn on iCloud, and your membership is recognized automatically.";
-"登入後購買" = "Sign In and Buy";
-"直接購買" = "Buy Without Signing In";
-"未登入時，會員只會跟隨本次購買使用的 Apple 帳號。登入後購買可綁定 Yuedu 帳號，切換 App Store 帳號後仍可使用。" = "If you don't sign in, Pro is tied only to the Apple Account used for this purchase. Sign in before buying to link Pro to your Yuedu account, so you keep it even if you switch App Store accounts.";
-"請先登入後再綁定會員" = "Sign in before linking Pro.";
-"購買成功，但未能綁定帳號，請稍後使用恢復購買重試" = "Your purchase went through, but it couldn't be linked to your account. Try again later with Restore Purchases.";
-"無法將購買綁定到此帳號" = "Couldn't link the purchase to this account.";
-"購買成功，帳號服務暫時無法連線，恢復連線後會自動綁定" = "Purchase complete. The account service can't be reached right now. Your purchase will be linked automatically when the connection is restored.";
 
 /* Advanced CSS title */
 "高級 CSS 樣式" = "Advanced CSS";
@@ -1663,12 +1556,6 @@
 
 /* Paragraph review (段評) source-JS actions */
 "找不到這則段評所屬的來源配置，可能已被刪除。" = "The source for this paragraph comment couldn't be found. It may have been deleted.";
-"此郵箱已在 TestFlight" = "This Email Is Already in TestFlight";
-"此郵箱已經在 TestFlight；如果尚未看到測試版，請確認 Apple 帳號與 TestFlight App。" = "This email is already in TestFlight. If you don't see the beta yet, check your Apple Account and the TestFlight app.";
-"TestFlight 名額已使用" = "TestFlight Spot Already Used";
-"這個 Pro 帳號已經申請過一個郵箱，不能再邀請第二個。" = "This Pro account has already requested an invitation for one email address and can't invite another.";
-"需要永久會員" = "Lifetime Membership Required";
-"TestFlight 名額只開放給永久會員。月會員可以在「閱讀Pro」升級為永久會員後申請。" = "TestFlight spots are for lifetime members only. Monthly members can apply after upgrading to Lifetime in Yuedu Pro.";
 "「%@」沒有回應這則段評，可能需要先在來源配置設定填寫 Token。" = "\"%@\" didn't respond to this paragraph comment. You may need to enter a token in its source settings first.";
 
 /* Now-playing mini player accessibility */
@@ -1811,15 +1698,7 @@
 "快取操作失敗" = "Couldn't Clear Cache";
 "尚未設定伺服器" = "No Server Set";
 "已設定，尚未同步" = "Set, Not Synced Yet";
-"你已經是 閱讀Pro" = "You Have Yuedu Pro";
-"所有 Pro 功能都已啟用" = "All Pro features are unlocked.";
-"目前方案" = "Current Plan";
 "升級" = "Upgrade";
-"升級為永久會員" = "Upgrade to Lifetime";
-"升級後請記得取消月訂閱，否則會繼續扣款" = "After upgrading, remember to cancel your monthly subscription, or you'll continue to be charged.";
-"請取消月訂閱" = "Cancel Your Monthly Subscription";
-"你已擁有永久會員，月訂閱不會自動停止，需要你手動取消才不會繼續扣款。" = "You now have the lifetime plan. Your monthly subscription won't end on its own — cancel it to stop being charged.";
-"前往取消訂閱" = "Cancel Subscription…";
 
 "顯示閱讀工具列" = "Shows the reading toolbar.";
 
@@ -2183,7 +2062,6 @@
 "這些是 app 沒有照自己的規則運作的地方。匯出後傳給開發者，就能知道發生了什麼。" = "These are places where the app didn't follow its own rules. Export the log and send it to the developer to find out what happened.";
 "提示以上" = "Notice and Above";
 "只看異常" = "Anomalies Only";
-"匯出並回報" = "Export and Report";
 "上次未正常結束" = "Last Session Ended Unexpectedly";
 "App 在使用中結束，而不是被系統回收。詳細的崩潰內容會在下次啟動後由系統送達，出現在下方紀錄裡。" = "The app quit while in use, rather than being closed by the system. iOS delivers the detailed crash report after the next launch, and it will appear in the log below.";
 "嚴重程度" = "Severity";
@@ -2255,7 +2133,6 @@
 "朗讀在章節結束處取不到下一章文字" = "Read aloud couldn't get the next chapter's text at the end of the chapter";
 "段落筆記" = "Paragraph Notes";
 "在劃線的段落上寫筆記，隨時回頭查看" = "Write notes on highlighted paragraphs and come back to them anytime";
-"訂閱 Pro 繼續編輯筆記" = "Subscribe to Pro to Keep Editing Notes";
 
 /* Settings — default cover */
 "預設封面" = "Default Cover";
@@ -2616,11 +2493,6 @@
 "Calibre 網頁進度回傳失敗：%@" = "Couldn't send progress to the Calibre web reader: %@";
 "Calibre 桌面獨立閱讀器與 Calibre-Web 不支援此續讀方式。" = "The Calibre desktop viewer and Calibre-Web don't support this way of continuing to read.";
 "連線方式會在下次登入時生效。中轉服務透過自有伺服器連接原本的 Firebase 帳號。" = "The connection method takes effect the next time you sign in. The relay service connects to your existing Firebase account through our own server.";
-"此版本未設定中轉服務" = "This version doesn't have a relay service set up.";
-"目前無法連線中轉服務，請檢查網路後再試" = "Can't connect to the relay service right now. Check your internet connection and try again.";
-"中轉服務回應格式不正確" = "The relay service returned an unexpected response.";
-"登入失敗，請稍後再試" = "Couldn't sign in. Try again later.";
-"為了保護帳號安全，請重新登入後再試" = "To keep your account secure, sign in again and then try again.";
 "多角色朗讀" = "Multi-Voice Read Aloud";
 "本章角色" = "Characters in This Chapter";
 "其他已指派的角色" = "Other Assigned Characters";
@@ -2817,7 +2689,6 @@
 "App 在使用中結束，不是被系統回收。詳細內容下次啟動後才會送達。" = "The app quit while in use, rather than being closed by the system. Details arrive after the next launch.";
 "記下每一次翻頁與解析步驟。關閉時仍會記錄錯誤。" = "Records every page turn and parsing step. Errors are still recorded when this is off.";
 "只影響自動生成的封面，你匯入的封面圖不受影響。" = "Only affects generated covers. Cover images you imported aren't affected.";
-"無法復原。本機的內容檔不會被刪除。" = "This can't be undone. Content files on this device won't be deleted.";
 "記下每一次請求與回應。規則比對量太大，預設不收。" = "Records every request and response. Rule matches are too numerous, so they're excluded by default.";
 "自定義規則排在內置規則之後，可以覆蓋它們。" = "Custom rules are applied after built-in rules and can override them.";
 "只取用顏色、邊距與皮膚圖，文字仍照閱讀字級排版。" = "Only colors, spacing, and skin images are used; text still uses your reading font size.";
@@ -2843,7 +2714,6 @@
 
 "人物卡依目前範圍整理；全書及舊版未驗證卡片不會用於安全模式的別名或朗讀。" = "Character cards are built for the current scope. Whole-book cards and unverified cards from earlier versions aren't used for aliases or reading aloud in safe mode.";
 
-
 "使用全書模式" = "Use Whole-Book Mode";
 
 "來源已變更或尚無可驗證的排版定位，請先開啟該章並重新整理引用。" = "The source has changed, or there's no verifiable layout position yet. Open the chapter first and refresh the citation.";
@@ -2866,7 +2736,6 @@
 
 "匯出檢索原文" = "Export Retrieved Passages";
 
-
 "尚未下載" = "Not Downloaded";
 
 "尚未實作" = "Not Implemented";
@@ -2877,21 +2746,17 @@
 
 "已索引章節" = "Indexed Chapters";
 
-
 "引用 %d 筆原文" = "Cites %d passages";
 
 "引用定位未驗證" = "Citation Position Not Verified";
 
 "最近已讀片段提要" = "Recap of Recently Read Passages";
 
-
 "未提供可核對引用" = "No verifiable citations";
 
 "本機可用正文" = "Text Available on This Device";
 
 "格式不支援正文抽取" = "Text extraction isn't supported for this format";
-
-
 
 "檢索索引" = "Search Index";
 
@@ -2900,7 +2765,6 @@
 "正文已取得" = "Text Available";
 
 "正文抽取失敗" = "Couldn't Extract Text";
-
 
 "目前可用、已讀範圍內的檢索結果不足以確認。" = "The search results from the available text you've read aren't enough to confirm this.";
 
@@ -2911,18 +2775,6 @@
 "說話人候選" = "Speaker Candidates";
 
 "部分卡片來源或範圍未驗證，已在安全模式隱藏；自訂設定仍保留。" = "Some cards with unverified sources or scope are hidden in safe mode. Your custom settings are kept.";
-
-
-
-
-
-
-
-
-
-
-
-
 
 "診斷請求" = "Diagnostic Request";
 
@@ -3194,10 +3046,7 @@
 
 "設為預設" = "Set as Default";
 
-
 "引用超出目前閱讀範圍。" = "This citation is outside your current reading scope.";
-
-"名稱會先儲存在此裝置，並同步至帳號；同步失敗時仍會保留。" = "Your name is saved on this device first and then synced to your account. It's kept even if syncing fails.";
 
 "AI 查詞" = "AI Look Up";
 "讀音" = "Pronunciation";
@@ -3242,16 +3091,7 @@
 "整章翻譯" = "Chapter Translation";
 "AI 閱讀助手" = "AI Reading Assistant";
 "問書、整章翻譯、查詞與整理書架" = "Ask about books, translate chapters, look up words, and organize your library";
-"AI 讀懂一本書" = "Understand Books with AI";
-"讀得更舒服" = "Read More Comfortably";
-"照你的習慣讀" = "Read Your Way";
-"AI 功能用你自己的 AI 服務金鑰，支援 DeepSeek、OpenAI、Claude、Gemini 等。" = "AI features use your own AI service key. DeepSeek, OpenAI, Claude, Gemini, and more are supported.";
-"問書助手" = "Ask the Book";
-"看不懂就問，答案附原文出處，只根據你讀過的部分回答" = "Ask about anything you don't understand. Answers cite the original text and are based only on what you've read";
-"整章排成雙語對照，或只看譯文" = "Show whole chapters side by side with the original, or the translation only";
-"選一個詞，看它在這一句裡的意思" = "Select a word to see what it means in that sentence";
 "在劃線旁寫下想法，筆記跟著原文走" = "Write your thoughts next to highlights; notes stay with the passage";
-"幫整架書分好組，你確認了才套用" = "Sorts your whole library into groups, applied only after you confirm";
 "App 與閱讀配色、頁面背景，都能自己調" = "Customize app and reading colors and page backgrounds";
 "用自己的圖片當書頁背景" = "Use your own pictures as page backgrounds";
 "字體匯入" = "Import Fonts";
@@ -3265,50 +3105,11 @@
 "底部分頁" = "Bottom Tabs";
 "自訂底部 Tab 的頁面、大小與圖示" = "Customize the bottom tabs' pages, size, and icons";
 "換上你自己的開屏畫面" = "Use your own launch screen";
-"讀不懂的地方，問 AI 就好" = "Stuck on a passage? Just ask AI";
-"問書、整章翻譯、查詞都附原文出處，只根據你讀過的部分回答。" = "Ask the Book, Chapter Translation, and AI Look Up all cite the original text and answer only from what you've read.";
-"在劃線旁寫下你的想法" = "Write your thoughts next to your highlights";
-"筆記跟著原文段落走，隨時翻回來都看得到。" = "Notes stay with their passage, so they're there whenever you come back.";
-"用你喜歡的字體讀書" = "Read in the font you love";
-"匯入字體檔，閱讀正文和 App 介面都能換上。" = "Import a font file to use it for both book text and the app interface.";
-"翻頁照你的手感" = "Turn pages your way";
-"把畫面分成 3×3 區塊，每一格點了做什麼由你決定。" = "Split the screen into a 3×3 grid and decide what each tap does.";
-"對白和重點一眼就看到" = "See dialogue and key lines at a glance";
-"對話排成聊天氣泡，關鍵字依規則自動上色。" = "Dialogue appears as chat bubbles, and keywords are colored automatically by your rules.";
 "段評氣泡、本章說與作者說卡片，換成你的樣式" = "Your own style for paragraph comment bubbles, chapter comments and author's notes";
-"段評和評論卡片，照你的樣子畫" = "Comments and comment cards, drawn your way";
-"段評氣泡、本章說、作者說和神評論卡片換上自己的樣式，評論列表的外觀也能調。" = "Give paragraph comment bubbles and the chapter comment, author's note and top comment cards your own style, and adjust how the comment list looks.";
-"整套排版一鍵帶走" = "Take your whole layout with one tap";
-"字級、行距、標題樣式與高亮一起匯出匯入，也能讀 Legado 的設定檔。" = "Export and import font size, line spacing, title styles, and highlights together. Legado settings files work too.";
-"把喜歡的圖片變成書頁" = "Turn a favorite picture into your page";
-"匯入圖片當閱讀背景。" = "Import a picture as your reading background.";
-"底部分頁照你的順序" = "Bottom tabs in your order";
-"自訂底部 Tab 的頁面、大小與圖示。" = "Customize the bottom tabs' pages, size, and icons.";
-"整個 App 換成你的顏色" = "Make the whole app your colors";
-"自訂 App 與閱讀配色，還有每一頁的背景。" = "Customize app and reading colors, plus every page's background.";
-"打開 App，先看到你的畫面" = "See your own picture when the app opens";
-"換上自己的開屏圖片。" = "Use your own launch image.";
-"每一本書，都讀得更懂、更舒服" = "Understand every book better, and read in comfort";
-"AI 讀書助手、外觀與字體、你的閱讀習慣、第三方模組，一次解鎖。" = "Unlock the AI reading assistant, appearance and fonts, reading your way, and third-party modules — all at once.";
-"接上更多內容" = "Bring In More to Read";
-"官方模組、已安裝的模組和它們的更新，不需要 Pro。" = "Official modules, modules you already installed, and their updates don't need Pro.";
 "從網址、檔案或剪貼簿加入第三方模組" = "Add third-party modules from a URL, a file, or the clipboard";
-"訂閱一個倉庫，裡面的模組選了就裝" = "Subscribe to a repository and install the modules you pick";
-"書單、搜尋與評論" = "Lists, Search & Reviews";
-"模組把榜單、搜尋結果和讀者評論帶進探索與詳情頁" = "Modules bring charts, search results, and reader reviews into Explore and book pages";
-"用模組接上更多內容" = "Bring In More with Modules";
-"從網址、檔案或模組倉庫加入第三方模組，榜單、搜尋和評論跟著進來。" = "Add third-party modules from a URL, a file, or a module repository — charts, search, and reviews come with them.";
 "這段在說什麼？" = "What's this passage about?";
-"原文出處" = "Citation";
-"一次付清・約 %@ 個月的月費" = "One-time payment · about %@ months of the monthly price";
-"升級為永久會員・%@" = "Upgrade to Lifetime · %@";
-"永久解鎖・%@" = "Unlock Forever · %@";
-"訂閱・%@／月" = "Subscribe · %@/month";
-"一次付清，永久使用全部 Pro 功能" = "Pay once and keep every Pro feature forever";
-"透過 Apple 付款，可隨時在帳號設定取消" = "Billed through Apple. Cancel anytime in your account settings";
 "自訂閱讀背景" = "Custom Reading Backgrounds";
 "%1$@ · %2$d 個來源配置" = "%1$@ · %2$d sources";
-"%@／月" = "%@/month";
 "%d 個來源配置" = "%d sources";
 "%d 個項目匯入失敗" = "%d items couldn't be imported";
 "%d 分鐘前" = "%d minutes ago";
@@ -3372,7 +3173,6 @@
 "刪除來源配置" = "Delete Source";
 "確定要刪除來源配置「%@」嗎？" = "Delete the source “%@”?";
 
-
 /* MARK: - 匯入確認清單 */
 "沒有可匯入的內容" = "Nothing to Import";
 "這個檔案裡沒有可以解析的來源。" = "This file doesn't contain any sources that can be parsed.";
@@ -3427,14 +3227,6 @@
 "在想記住的那一頁向下滑動，或點一下右上角的書籤按鈕。" = "Swipe down on a page you want to remember, or tap the bookmark button in the top-right corner.";
 
 // TestFlight membership verification
-"正在驗證測試資格" = "Verifying beta access…";
-"測試版每次啟動或回到前景都需要連線驗證。本機書籍與閱讀進度會保留。" = "The beta needs to verify online every time it opens or returns to the foreground. Your books and reading progress on this device are kept.";
-"切換帳號" = "Switch Account";
-"開啟 App Store 正式版" = "Open App Store Version";
-"TestFlight 使用資格" = "TestFlight Access";
-"請登入持有正式版永久會員的閱讀帳號，以使用測試版。" = "To use the beta, sign in with the Yuedu account that has a lifetime membership for the App Store version.";
-"此帳號沒有有效的正式版永久會員，已暫停測試版使用資格。若已退款，測試資格會一併取消。" = "This account doesn't have an active lifetime membership for the App Store version, so beta access is suspended. If the purchase was refunded, beta access is also revoked.";
-"目前無法連線驗證測試資格，請確認網路後重試。" = "Couldn't verify beta access. Check your internet connection and try again.";
 
 // Theme pack import: reading setup bound to the theme
 "排版" = "Layout";
@@ -3489,7 +3281,6 @@
 "跟隨主題：每個主題各記一套，主題沒有的項目用全域那套；跟隨全域：所有主題共用一套。沒有單獨設定的項目照「預設」。" = "Follow Theme: each theme keeps its own set, using the global set for anything the theme doesn't have. Follow Global: all themes share one set. Settings that aren't set individually use Default.";
 "跟隨全域" = "Follow Global";
 "這些設定屬於主題「%@」，選這個主題時套用，其他主題照舊。" = "These settings belong to the theme “%@” and apply when that theme is selected. Other themes are unchanged.";
-"配色" = "Colors";
 "重設排版" = "Reset Layout";
 "重設排版？" = "Reset Layout?";
 "跟隨主題文字顏色" = "Use Theme Text Color";
@@ -3566,7 +3357,6 @@
 
 "公有書庫" = "Public Libraries";
 
-
 "Project Gutenberg" = "Project Gutenberg";
 
 "日本語" = "日本語";
@@ -3596,8 +3386,6 @@
 "青空文庫下載網址無效" = "The Aozora Bunko download URL isn't valid.";
 
 "正在加入書架" = "Adding to library…";
-
-
 
 "書誌資料：青空文庫（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）" = "Bibliographic data: Aozora Bunko ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))";
 
@@ -3633,8 +3421,6 @@
 
 "編者" = "Editor";
 
-
-
 // Explore first-import guide
 
 "中文書籍" = "Chinese Books";
@@ -3651,19 +3437,6 @@
 "出版社" = "Publisher";
 
 /* Diagnostics: send report to developer */
-"傳送給開發者" = "Send to Developer";
-"傳送中…" = "Sending…";
-"傳送診斷紀錄給開發者？" = "Send Diagnostic Log to Developer?";
-"會傳送這次啟動的完整紀錄（含書名與來源配置網址；帳號、密碼與網址參數已移除）、裝置型號、系統與 App 版本，以及書架、來源配置的數量。不包含書的內容。" = "This sends the complete log for this launch (including book titles and source URLs, with accounts, passwords, and URL parameters removed), your device model, system and app versions, and the number of books and sources you have. Book content isn't included.";
-"簡單描述發生了什麼（選填）" = "Briefly describe what happened (optional)";
-"傳送" = "Send";
-"已傳送" = "Sent";
-"回報編號：%@。把這個編號告訴開發者，就能找到你的紀錄。" = "Report ID: %@. Give this ID to the developer so they can find your log.";
-"複製編號" = "Copy ID";
-"傳送失敗" = "Couldn't Send";
-"%@\n可以改用「匯出紀錄」把檔案分享給開發者。" = "%@\nYou can use Export Log to share the file with the developer instead.";
-"回報服務目前無法使用。" = "The report service isn't available right now.";
-"紀錄無法壓縮。" = "The log couldn't be compressed.";
 
 "播放影片" = "Play Video";
 "播放影片：%@" = "Play Video: %@";
@@ -3843,9 +3616,7 @@
 "高亮與螢幕" = "Highlight & Screen";
 "%@ 章" = "%@ chapters";
 "全選(%1$d/%2$d)" = "Select All (%1$d/%2$d)";
-"上次同步 %@" = "Last Synced %@";
 "%@ 解除連結" = "Unlink %@";
-"%@ 連結" = "Link %@";
 "%d 未讀" = "%d Unread";
 "失敗類型：" = "Failure Type:";
 "已選取 %d 個書籤" = "%d Bookmarks Selected";
@@ -4004,81 +3775,11 @@
 "依你最近讀的 30 本書推薦作品；會把書名、作者和分類送到你設定的 AI 服務。" = "Recommends works from the last 30 books you read. Their titles, authors and categories are sent to the AI service you set up.";
 
 /* 回饋中心 (Feedback Center) */
-"%@\n可以改用「在其他應用程式中開啟」把紀錄分享給開發者。" = "%@\nYou can use “Open in Another App” to share the log with the developer instead.";
-"%d 則未讀回覆" = "%d unread replies";
-"〔附件〕" = "[Attachment]";
-"以這張截圖開啟回饋與改進" = "Opens Feedback & Improvements with this screenshot";
-"僅上傳日誌" = "Upload Log Only";
-"全部已讀" = "Mark All Read";
-"反饋數據已準備就緒" = "Feedback data is ready";
-"可以在「我的回饋」查看處理進度與回覆。" = "You can follow its progress and replies in My Feedback.";
-"可用磁碟空間" = "Available Storage";
-"問題回報" = "Bug Report";
-"問題已經解決了嗎？" = "Has the problem been solved?";
-"問題描述" = "Description";
-"回報使用問題，與支援團隊溝通" = "Report a problem and talk with the support team";
-"回覆此回饋…" = "Reply to this feedback…";
-"回饋" = "Feedback";
-"回饋 #%@" = "Feedback #%@";
-"回饋中心" = "Feedback Center";
-"回饋與改進" = "Feedback & Improvements";
-"圖片或影片（可選，最多 %d 個）" = "Images or Videos (optional, up to %d)";
-"在其他應用程式中開啟" = "Open in Another App";
-"已充滿" = "Full";
-"已完成" = "Done";
-"已截圖。可以回報這個畫面的問題。" = "Screenshot taken. You can report a problem with this screen.";
-"已提交" = "Sent";
-"已收到，排隊處理中" = "Received, in the queue";
 "影片" = "Video";
-"影片超過 50 MB，請剪短後再試。" = "The video is over 50 MB. Trim it and try again.";
-"待補充" = "Needs Info";
-"應用版本" = "App Version";
 "我" = "Me";
-"我的回饋" = "My Feedback";
-"截圖後顯示意見回饋入口" = "Offer Feedback After Screenshots";
 "排序" = "Sort";
-"排隊中" = "Queued";
-"提交反饋" = "Send Feedback";
-"提交時會一併上傳以上資訊與這次啟動的診斷紀錄（含書名與來源配置網址，帳號、密碼與網址參數已移除）。" = "Sending also uploads the details above and this launch’s diagnostic log (with book titles and source configuration addresses; accounts, passwords and URL parameters are removed).";
-"改進建議" = "Suggestion";
-"新增圖片或影片" = "Add Images or Videos";
-"最新的在前" = "Newest First";
-"最早的在前" = "Oldest First";
-"有新回覆" = "New reply";
-"未充電" = "Not Charging";
-"標記已解決" = "Mark as Solved";
-"正在上傳日誌…" = "Uploading log…";
-"正在上傳附件 %1$d／%2$d…" = "Uploading attachment %1$d of %2$d…";
-"正在準備反饋數據…" = "Preparing feedback data…";
-"正在處理附件" = "Processing attachment";
 "此分組暫無意見回報" = "No feedback in this group";
-"無法標記為已讀" = "Couldn’t Mark as Read";
-"無法讀取這個附件。" = "This attachment can’t be read.";
-"無法載入回饋" = "Couldn’t Load Feedback";
-"無法載入對話" = "Couldn’t Load Conversation";
-"無法載入附件" = "Couldn’t Load Attachment";
-"移除影片" = "Remove Video";
-"系統名稱" = "System Name";
-"系統版本" = "System Version";
-"總記憶體" = "Total Memory";
-"處理中" = "In Progress";
-"裝置名稱" = "Device Name";
-"設備型號" = "Device Model";
-"設備資訊" = "Device Information";
-"診斷" = "Diagnostics";
-"請先描述問題或建議。" = "Describe the problem or suggestion first.";
-"請描述希望新增或改進的功能，以及想在什麼情境下使用…" = "Describe the feature you’d like added or improved, and when you’d use it…";
-"請描述遇到的問題：在哪個頁面、做了什麼操作、看到了什麼…" = "Describe the problem: which screen, what you did, what you saw…";
-"開發者" = "Developer";
-"開發者處理中" = "Developer is on it";
-"電池狀態" = "Battery State";
-"電池電量" = "Battery Level";
-"需要你補充資訊" = "Needs more info from you";
-"點兩下以檢視" = "Double-tap to view";
 "設定 → 回饋中心 → 診斷紀錄 顯示的日誌與崩潰記錄" = "Logs and crash records shown in Settings → Feedback Center → Diagnostic Log";
-"無法連線到回報服務，請檢查網路後再試。" = "Couldn’t reach the feedback service. Check your connection and try again.";
-"回報服務暫時出了問題，請稍後再試。" = "The feedback service ran into a problem. Please try again later.";
-"目前：%@" = "Current: %@";
 
 "匯入的模組" = "Imported Modules";
 "依你最近讀的書推薦作品" = "Works picked from what you've been reading";
@@ -4373,22 +4074,6 @@
 "請檢查拼字或嘗試新的搜尋。" = "Check the spelling or try a new search.";
 
 /* Account: Gateway errors, re-verification before linking, Apple revocation on deletion */
-"登入資訊不正確，請再試一次" = "The sign-in details are incorrect. Please try again.";
-"請用這個帳號已連結的 Apple 或 Google 帳號驗證" = "Verify with the Apple or Google account already linked to this account.";
-"這個電子郵件已被其他帳號使用" = "This email address is already used by another account.";
-"這個帳號已被停用" = "This account has been disabled.";
-"這個帳號已不存在" = "This account no longer exists.";
-"登入狀態已失效，請重新登入" = "You've been signed out. Please sign in again.";
-"這個帳號已經連結過此登入方式" = "This sign-in method is already linked to this account.";
-"嘗試次數過多，請稍後再試" = "Too many attempts. Please try again later.";
-"服務暫時無法使用，請稍後再試" = "The service is temporarily unavailable. Please try again later.";
-"無法撤銷 Apple 授權，帳號沒有被刪除，請稍後再試" = "Apple access couldn't be revoked, so your account wasn't deleted. Please try again later.";
-"帳號資料沒有刪除完成，帳號仍保留，請再試一次" = "Your account data wasn't fully deleted and the account still exists. Please try again.";
-"電子郵件格式不正確" = "The email address isn't valid.";
-"伺服器無法完成這個請求（%@）" = "The server couldn't complete this request (%@).";
-"請輸入目前的密碼以繼續" = "Enter your current password to continue.";
-"輸入目前的密碼" = "Enter Current Password";
-"連結新的登入方式前，請先輸入這個帳號的密碼。" = "Before linking a new sign-in method, enter this account's password.";
 
 /* MOBI / AZW3 import (2026-11-02): import failure reasons, format lists, bookmarks of another converted text. */
 "這個 Kindle 檔案有 DRM 保護，無法開啟" = "This Kindle file is DRM-protected and can't be opened.";
@@ -4657,8 +4342,6 @@
 /* 閱讀樣式 */
 "閱讀樣式" = "Reading Styles";
 "內建多套排版，也能把自己的設定存成樣式" = "Built-in page styles, and your own setup saved as a style";
-"一鍵換上整套排版" = "A whole page style in one tap";
-"依語言調好的內建樣式，還能把你調好的設定存成自己的樣式。" = "Built-in styles tuned for each language, and your own setup saved as a style.";
 "ReadingStyle.Current" = "Current Style";
 "ReadingStyle.None" = "None";
 "ReadingStyle.Modified" = "Modified";

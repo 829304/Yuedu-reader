@@ -23,7 +23,6 @@ struct RuleModuleManagerView: View {
     @ObservedObject private var availability = PublicLibraryAvailability.shared
     @Environment(\.ruleModuleAddFlow) private var addFlow
     @AppStorage(ReaderChapterCommentDecorator.enabledKey) private var showsModuleComments = true
-    @ObservedObject private var subscriptions = SubscriptionStore.shared
     /// Once per visit: back from a repository's page, the indexes are not read again.
     @State private var hasLoaded = false
     @State private var pendingUnsubscription: RuleModuleRepositoryModel.Repository?
@@ -127,18 +126,7 @@ struct RuleModuleManagerView: View {
     /// (`Technotes/iOS17MenuModalPresentation.md`).
     @ViewBuilder
     private var addControl: some View {
-        if let addFlow, !subscriptions.hasAccess(.moduleImport) {
-            // 閱讀Pro's (`PremiumFeature.moduleImport`): the paywall at once, not a menu of
-            // routes that each open it.
-            Button {
-                addFlow.showsPaywall = true
-            } label: {
-                Image(systemName: "lock.doc").accessibilityHidden(true)
-            }
-            .accessibilityLabel(localized("新增模組"))
-            .accessibilityHint(localized("需要 Pro"))
-            .accessibilityIdentifier("modules.add")
-        } else if MenuModalPresentationPolicy.requiresDismissalSequencedChooser {
+        if MenuModalPresentationPolicy.requiresDismissalSequencedChooser {
             Button {
                 addSequence.cancel()
                 showsAddChooser = true

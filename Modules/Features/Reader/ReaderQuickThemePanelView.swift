@@ -55,16 +55,12 @@ struct ReaderQuickThemePanelView: View {
     /// once running, the footer pill is the single route to the speed and the exit.
     let onStartAutoRead: () -> Void
     let onCustomize: () -> Void
-    /// A locked control asked for the paywall. The reader closes this sheet and presents
-    /// it from its own `onDismiss`, as it does for 自訂 — never a sheet on top of this one.
-    var onOpenPaywall: ((PremiumFeature) -> Void)? = nil
     /// Whether this book's face is the reader's to choose: 字體 shows in the panel.
     var allowsUserSelectedReaderFont = true
     /// An EPUB: with no face chosen it is drawn in the book's own, not the system's.
     var usesPublicationFontDefault = false
 
     @Bindable private var settings = GlobalSettings.shared
-    @ObservedObject private var subscriptionStore = SubscriptionStore.shared
     @Environment(\.colorScheme) private var colorScheme
     /// The saved-background page pushed in this panel's own navigation.
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
@@ -136,8 +132,7 @@ struct ReaderQuickThemePanelView: View {
                         }
                         backgroundEditor = nil
                     },
-                    onDelete: { backgroundEditor = nil },
-                    onRequestPaywall: { onOpenPaywall?($0) }
+                    onDelete: { backgroundEditor = nil }
                 )
             }
         }
@@ -217,10 +212,7 @@ struct ReaderQuickThemePanelView: View {
     /// face the reader may choose.
     private var styleAndFontRow: some View {
         HStack(spacing: DSSpacing.md) {
-            ReadingStyleMenu(
-                isProActive: subscriptionStore.hasAccess(.readingStyles),
-                onOpenPaywall: { onOpenPaywall?($0) }
-            )
+            ReadingStyleMenu()
             if allowsUserSelectedReaderFont {
                 ReaderFontMenu(defaultName: localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體"))
             }

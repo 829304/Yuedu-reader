@@ -11,20 +11,19 @@ Yuedu Reader — native iOS EPUB/TXT/RSS/web-novel reader. SwiftUI + CoreText (p
 - Targets: `yuedu app`, `yuedu appTests`, `yuedu appUITests`, `Yuedu-Reader Widget`, `yuedu app ShareExtension`, `Yuedu Mac`. The iOS scheme is `Yuedu-Reader` (not `yuedu app`); the macOS scheme is `Yuedu Mac`. Mac plan and progress: `Technotes/MacAppPlan-2026-12-14.md`.
 - Two engines lay out pages. EPUB chapters default to `BrowserLayoutFeature.mode = .browserAuto`, routing supported chapters through the HTML/CSS engine of the `YueduCoreText` package (our public package, sibling checkout `../YueduCoreText`, with its own `AGENTS.md`; app side in `Modules/Core/ReaderCore/BrowserLayout/`). Chapters it does not take — plus vertical writing, TXT, fixed-layout and online chapters — use the app's own CoreText paginator (`Modules/Core/ReaderCore/CoreText/`). (`Technotes/BrowserEngineParityGaps.md` records a historical 2026-09-08 rollback, not the current default.)
 - Sync and backup have two paths: iCloud (`ICloudSyncManager`, CloudKit record-level LWW via `CloudSyncRecord<T>` plus incremental `bookfile_<hash>` book/cover sync) and WebDAV/local backup (`WebDAVAutoSync`, `WebDAVManager`, `BackupPayload`, `LocalBackupArchive` sharing the same named JSON files under `/yuedu/` and in local ZIPs).
-- Backend services live in `functions/` (Firebase Cloud Functions: App Store subscription verification, TestFlight access, feedback/triage) and `gateway/` (finite-purpose HTTPS relay in front of the same Firebase project for networks where Google endpoints are unreachable).
+- This fork is a free, independent edition: every feature is unlocked, and the upstream Firebase, account gateway, paywall, TestFlight and feedback-centre code and backend (`functions/`, `gateway/`) have been removed. Sync is iCloud and WebDAV/local backup only.
 - The website is a separate repository, sibling checkout `../Yuedu-website`. Its claims about the app are recorded in its `docs/content-claims.md`: a change that removes or renames a user-visible feature is checked there.
 
 | Folder | Contents |
 |--------|----------|
 | `Modules/Core/` | Domain logic: `ReaderCore` (`BrowserLayout` + legacy `CoreText` engine/paginator), `EPUB`/`TXT`/`Markdown`/`MOBI`/`Aozora`/`Comic`/`PDF`/`Audio`/`Video` parsing, `BookSource`, `RuleEngine`, `Replace`, `TTS`, `AI`, `Platform`, `Config` (`AppConfig` constants) |
-| `Modules/Services/` | `LibraryStore`, `Works` (unified work index and home feed), `Online`, `RuleModules`, `Network`, `RSS`, `OPDS`, `Calibre`, `RemoteLibrary`, `PublicLibrary`, `iCloud`/`WebDAV`/`Backup`/`Account`, `AI`, `Offline`, `LanServer`, `Stats`, `Diagnostics`, `Feedback`, `Subscription`, `Migration` |
-| `Modules/Features/` | SwiftUI screens: `Bookshelf`, `Library`, `Explore`, `Search`, `Settings`, `Reader` (+`iPad`/`Manga`/`TTS`), `FixedPageReader`, `BookDetail`, `BookSource`, `ChangeSource`, `RSS`, `WebBrowser`, `AI`, `Stats`, `Feedback`, `Onboarding`, `Subscription` |
+| `Modules/Services/` | `LibraryStore`, `Works` (unified work index and home feed), `Online`, `RuleModules`, `Network`, `RSS`, `OPDS`, `Calibre`, `RemoteLibrary`, `PublicLibrary`, `iCloud`/`WebDAV`/`Backup`, `AI`, `Offline`, `LanServer`, `Stats`, `Diagnostics`, `Migration` |
+| `Modules/Features/` | SwiftUI screens: `Bookshelf`, `Library`, `Explore`, `Search`, `Settings`, `Reader` (+`iPad`/`Manga`/`TTS`), `FixedPageReader`, `BookDetail`, `BookSource`, `ChangeSource`, `RSS`, `WebBrowser`, `AI`, `Stats`, `Onboarding` |
 | `Modules/SharedUI/` | `DesignSystem` (`DesignTokens.swift`), `Adaptive`, `Components`, `Extensions` |
 | `Targets/Yuedu/SharedApp/` | App entry (`yuedu_appApp.swift`, `ContentView.swift`), app delegate, DI, `GlobalSettings` |
 | `Targets/Yuedu/iPad/` | iPad-specific shell (e.g. `IPadAdaptiveRootTabStyle.swift`) |
 | `Targets/YueduMac/` | Native macOS 14+ app shell (`NavigationSplitView`, per-book `NSView` reader windows) |
 | `Widget/`, `ShareExtension/` | Home screen / Live Activity widget and share-sheet import extension |
-| `functions/`, `gateway/` | TypeScript Firebase Cloud Functions and HTTPS relay gateway (Node 22+) |
 
 Reader, online-reading and RSS pipelines: `Technotes/Architecture.md`. Unsure which module owns a flow: `.agents/skills/yuedu-tour/SKILL.md`.
 
@@ -40,8 +39,7 @@ scripts/xctest.sh -- -only-testing:'yuedu appTests/CoreTextWritingModeTests/vert
 xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'platform=macOS' build
 ```
 
-- iOS builds and `scripts/xctest.sh` require a `GoogleService-Info.plist` at the repo root (gitignored; copied into `yuedu app`, `Yuedu-Reader Widget` and `yuedu app ShareExtension` — see `README.md`). `Yuedu Mac` builds without it.
-- TypeScript backend checks (Node 22+): `cd functions && npm run build && npm test` and `cd gateway && npm run typecheck && npm test` (local gateway smoke: `npm run smoke`).
+- iOS builds and `scripts/xctest.sh` need no Firebase configuration; a leftover `GoogleService-Info.plist` at the repo root is unused and can be deleted.
 
 - Run tests with `scripts/xctest.sh`, never bare `xcodebuild test`: xcodebuild idles for minutes after printing its verdict, and the script stops at the verdict. Only xcodebuild's own verdict (`** TEST SUCCEEDED **`, `** TEST FAILED **`, `** BUILD FAILED **`) means a run is done; `Test Suite 'All tests' passed` prints while Swift Testing is still running. Grep a log for the verdict before calling a run hung.
 - Every `xcodebuild test` passes `-parallel-testing-enabled NO` (`xctest.sh` does): the tests share state.
@@ -83,12 +81,11 @@ xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'pla
 ## Commits
 
 - Before committing Swift changes, `python3 scripts/check_conventions.py` passes (it scans `Modules/` and `Targets/`, not `Tests/`). Debt only goes down: never raise the baseline; after fixing debt, lock it in with `--update-baseline`.
-- A fix for a triage item (Firestore `triage/{docId}`) ends its message with a `Triage: <docId>` trailer per item, in the same last paragraph as `Co-Authored-By`; a 回饋中心 fix also ends its subject with `(FB-N)`, never `(#N)`. Then set the item `fixed` with the hash in `fixCommits`. Lifecycle and Firestore calls: `.claude/skills/triage/SKILL.md`.
 - For coordinated Reader/YueduCoreText changes, "commit" includes publishing the package (its `AGENTS.md`, Releases: the `CHANGELOG.md` entry and a bare semver tag pushed), raising the app's requirement in `Yuedu-Reader.xcodeproj` and the pin in its `Package.resolved`, and testing the app against the published version before committing and pushing the app side. Until the package is published, `YUEDU_WORKSPACE=<workspace that overrides the package with the local checkout> scripts/xctest.sh` tests against the local checkout. Follow a narrower instruction (for example, no publishing) when one is given.
 
 ## Where to look
 
 - `Technotes/Architecture.md` — architecture and pipelines; `docs/coretext/` — CoreText code map, content → pages flow, vertical-rl rules.
 - `.agents/skills/legado-compat/SKILL.md` — Legado source-pack compatibility (書源適配); its scripts make the decisions.
-- `Technotes/Dependencies.md` — package versions: YueduCoreText (layout engine), Readium (EPUB), SwiftSoup (HTML), vendored LNPopupUI (now-playing bar), optional GoogleSignIn, CryptoSwift, Zip (`Package.resolved` is authoritative for exact pinned revisions).
+- `Technotes/Dependencies.md` — package versions: YueduCoreText (layout engine), Readium (EPUB), SwiftSoup (HTML), vendored LNPopupUI (now-playing bar), CryptoSwift, Zip (`Package.resolved` is authoritative for exact pinned revisions).
 - `CONTRIBUTING.md` — contribution process and licensing.

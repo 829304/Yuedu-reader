@@ -584,19 +584,6 @@ enum DSLayout {
     static let ttsPanelCoverHeight: CGFloat = 56
     /// 語音朗讀's play / pause: the one large target in its transport row.
     static let ttsPanelPlayButtonSize: CGFloat = 64
-    /// The paywall's picture of a pillar (`PaywallShowcase`).
-    static let paywallShowcaseHeight: CGFloat = 150
-    /// One reading page in the showcase's fan of themes.
-    static let paywallShowcasePageWidth: CGFloat = 96
-    /// The tap-zone grid in the showcase.
-    static let paywallShowcaseGridWidth: CGFloat = 136
-    /// How far the outer pages of the fan lean.
-    static let paywallShowcaseTiltDegrees: Double = 6
-    /// Symbol column of a paywall benefit row, so the titles line up.
-    static let paywallBenefitIconWidth: CGFloat = 24
-    /// The app icon heading the Pro member page; the unlock celebration's rings start
-    /// from its outline.
-    static let paywallAppIconSize: CGFloat = 96
     /// An icon leading a settings row, as `IconConsistentLabelStyle` sizes its symbols.
     static let settingsRowIconSize: CGFloat = 28
     /// Corner radius over side length of the home-screen icon mask; with `.continuous`

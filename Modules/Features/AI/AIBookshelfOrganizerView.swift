@@ -7,7 +7,6 @@ struct AIBookshelfOrganizerView: View {
     @StateObject private var model: AIBookshelfOrganizerModel
     @ObservedObject private var subscription = SubscriptionStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var showsPaywall = false
     @State private var scope: AIBookshelfOrganizer.Scope = .ungrouped
     @State private var shelf: [AIBookshelfOrganizer.Book]?
 
@@ -45,28 +44,18 @@ struct AIBookshelfOrganizerView: View {
         }
         .task { if shelf == nil { shelf = await AIBookshelfOrganizerModel.shelfBooks(store: store) } }
         .onDisappear { model.cancel() }
-        .sheet(isPresented: $showsPaywall) {
-            PaywallView(highlightedFeature: .aiReading)
-                .environmentObject(subscription)
-        }
     }
 
     // MARK: - Setup
 
     @ViewBuilder private var setup: some View {
         if !ReaderPremiumVisibilityPolicy(isProActive: subscription.isProActive).allowsAI {
-            // Reached without Pro only on iOS 17, where the bookshelf menu pushes this page
-            // instead of opening the paywall straight from the menu. No service details and
-            // no way into AI 助手設定, which is Pro as well.
+            // Unreachable in the free edition: every feature is unlocked from launch.
             ContentUnavailableView {
                 UnavailableLabel(localized("需要 Pro"), systemImage: "lock.fill")
             } description: {
                 Text(localized("問書、整章翻譯、查詞與整理書架")).font(DSFont.unavailableDescription).foregroundStyle(DSColor.textSecondary)
             } actions: {
-                UnavailableActions {
-                    Button(localized("升級")) { showsPaywall = true }
-                        .buttonStyle(.onAccentProminent)
-                }
             }
             .listRowBackground(Color.clear)
         } else {

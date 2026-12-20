@@ -27,7 +27,7 @@ struct CloudSyncRecord<T: Codable>: Codable {
 }
 
 private struct CloudSyncDownload<T: Codable> {
-    let records: [FirestoreSyncRecord<T>]
+    let records: [SyncRecord<T>]
     let payloadHash: String?
 }
 
@@ -363,7 +363,7 @@ final class ICloudSyncManager: ObservableObject {
     // MARK: - Auto + smart-merge sync
 
     /// Seamless, mergeable iCloud sync. Pulls the cloud copy, merges it with this
-    /// device (last-write-wins per item + tombstones, reusing `FirestoreSyncMerge`),
+    /// device (last-write-wins per item + tombstones, reusing `SyncMerge`),
     /// writes the result back locally and to the cloud, then syncs the book files
     /// (EPUB/cover). Safe to call automatically (launch/foreground/background) and
     /// manually; concurrent calls are coalesced (`joinOrStartSync`). Unlike the old
@@ -1387,7 +1387,7 @@ final class ICloudSyncManager: ObservableObject {
     ///   wins uploaded it over the place read on every device (FB-179).
     nonisolated static func resolveMerge<T>(
         local allLocal: [T],
-        remote: [FirestoreSyncRecord<T>],
+        remote: [SyncRecord<T>],
         shadow loadedShadow: [String: SyncShadowEntry],
         id: (T) -> String,
         hash: (T) -> String,
@@ -1443,7 +1443,7 @@ final class ICloudSyncManager: ObservableObject {
                 shadow[key] = SyncShadowEntry(updatedAt: edited, hash: entry.hash, deleted: false)
             }
         }
-        let result = FirestoreSyncMerge.merge(
+        let result = SyncMerge.merge(
             local: local, remote: remote, shadow: shadow,
             id: id, hash: hash, fallbackUpdatedAt: fallbackUpdatedAt
         )
@@ -1492,7 +1492,7 @@ final class ICloudSyncManager: ObservableObject {
         recordName: String,
         id: (T) -> String,
         fallbackUpdatedAt: (T) -> Date
-    ) throws -> (records: [FirestoreSyncRecord<T>], payloadHash: String?) {
+    ) throws -> (records: [SyncRecord<T>], payloadHash: String?) {
         let decoder = JSONDecoder()
         let records: [CloudSyncRecord<T>]
         do {
@@ -1501,7 +1501,7 @@ final class ICloudSyncManager: ObservableObject {
             do {
                 let plain = try decoder.decode([T].self, from: data)
                 return (plain.map {
-                    FirestoreSyncRecord(id: id($0), value: $0, updatedAt: fallbackUpdatedAt($0), deleted: false)
+                    SyncRecord(id: id($0), value: $0, updatedAt: fallbackUpdatedAt($0), deleted: false)
                 }, nil)
             } catch {
                 AppLogger.sync(
@@ -1512,7 +1512,7 @@ final class ICloudSyncManager: ObservableObject {
             }
         }
         return (records.map {
-            FirestoreSyncRecord(id: $0.id, value: $0.value, updatedAt: $0.updatedAt, deleted: $0.deleted)
+            SyncRecord(id: $0.id, value: $0.value, updatedAt: $0.updatedAt, deleted: $0.deleted)
         }, try Self.cloudSyncPayloadHash(records))
     }
 
@@ -1887,9 +1887,7 @@ final class ICloudSyncManager: ObservableObject {
         try await downloadMissingBookFiles()
 
         // Reload the in-memory stores from the just-restored files so the bookshelf
-        // and sources update live. This also keeps Firestore (account sync) from
-        // re-deleting the restored data via stale tombstones on the next launch.
-        await FirestoreSyncManager.shared.adoptRestoredLocalData()
+        // and sources update live.
 
         // The text readers' positions, by the sync's own merge. Without them a restored shelf
         // showed 44% and the book opened at chapter 1 (FB-179). After the shelf, as in `sync`.

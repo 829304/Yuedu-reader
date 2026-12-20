@@ -63,7 +63,7 @@ struct ExploreHomeSyncTests {
         id: (T) -> String, now: Date, leavesAlone: ([T]) -> Bool = { _ in false }, apply: ([T]) throws -> Bool
     ) throws -> Bool {
         let hash: (T) -> String = { ICloudSyncManager.stableHash($0) }
-        let remote: (records: [FirestoreSyncRecord<T>], payloadHash: String?) = try blob.map {
+        let remote: (records: [SyncRecord<T>], payloadHash: String?) = try blob.map {
             try ICloudSyncManager.decodeCloudSyncBlob($0, recordName: "test", id: id, fallbackUpdatedAt: { _ in .distantPast })
         } ?? ([], nil)
         if leavesAlone(remote.records.compactMap(\.value)) { return false }

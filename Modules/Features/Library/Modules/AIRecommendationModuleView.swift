@@ -8,7 +8,6 @@ struct AIRecommendationModuleView: View {
     @ObservedObject private var recommendations: AIRecommendationStore
     @ObservedObject private var subscription = SubscriptionStore.shared
     @ObservedObject private var pageStore = HomePageStore.shared
-    @State private var showsPaywall = false
 
     /// - Parameter service: the shared one; a preview passes its own, with its own store.
     init(service: AIRecommendationService? = nil) {
@@ -32,11 +31,6 @@ struct AIRecommendationModuleView: View {
                     UnavailableLabel(localized("需要 Pro"), systemImage: "lock.fill")
                 } description: {
                     Text(localized("依你最近讀的書推薦作品")).font(DSFont.unavailableDescription).foregroundStyle(DSColor.textSecondary)
-                } actions: {
-                    UnavailableActions {
-                        Button(localized("升級")) { showsPaywall = true }
-                            .buttonStyle(.onAccentProminent)
-                    }
                 }
                 .listRowBackground(Color.clear)
             }
@@ -46,10 +40,6 @@ struct AIRecommendationModuleView: View {
         .navigationTitle(localized("AI 推薦"))
         .toolbarTitleDisplayMode(.inline)
         .themedAppSurface(for: .settings)
-        .sheet(isPresented: $showsPaywall) {
-            PaywallView(highlightedFeature: .aiReading)
-                .environmentObject(subscription)
-        }
     }
 
     // MARK: Sections

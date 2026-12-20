@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct RootTabCustomizationView: View {
     @Bindable private var settings = GlobalSettings.shared
     @EnvironmentObject private var subscriptionStore: SubscriptionStore
-    @State private var showPaywall = false
     @State private var iconImportError: RootTabIconImportError?
     /// Drives the reorder handles of the 顯示頁面 rows (#92); the other sections have no
     /// `onMove`, so edit mode changes nothing there.
@@ -20,17 +19,6 @@ struct RootTabCustomizationView: View {
 
     var body: some View {
         Form {
-            if !canCustomize {
-                Section {
-                    Button {
-                        showPaywall = true
-                    } label: {
-                        Label(localized("底部 Tab 自定義需要 Pro"), systemImage: "lock.fill")
-                    }
-                }
-                .interfaceSectionSurface()
-            }
-
             visibleTabsSection
             tabPresentationSection
 
@@ -58,10 +46,6 @@ struct RootTabCustomizationView: View {
                 message: Text(error.message),
                 dismissButton: .default(Text(localized("確定")))
             )
-        }
-        .sheet(isPresented: $showPaywall) {
-            PaywallView(highlightedFeature: .bottomBarCustomization)
-                .environmentObject(subscriptionStore)
         }
     }
 
@@ -241,10 +225,6 @@ struct RootTabCustomizationView: View {
         Binding(
             get: { settings.rootTabHidesLabels },
             set: { value in
-                guard canCustomize else {
-                    showPaywall = true
-                    return
-                }
                 settings.rootTabHidesLabels = value
             }
         )
@@ -265,10 +245,6 @@ struct RootTabCustomizationView: View {
                     : GlobalSettings.initialCustomRootTabIconSize
             },
             set: { value in
-                guard canCustomize else {
-                    showPaywall = true
-                    return
-                }
                 settings.rootTabIconSize = value
             }
         )
@@ -278,10 +254,6 @@ struct RootTabCustomizationView: View {
         Binding(
             get: { settings.usesCustomRootTabIconSize },
             set: { value in
-                guard canCustomize else {
-                    showPaywall = true
-                    return
-                }
                 settings.rootTabIconSize = value
                     ? GlobalSettings.initialCustomRootTabIconSize
                     : GlobalSettings.defaultRootTabIconSize
@@ -290,18 +262,10 @@ struct RootTabCustomizationView: View {
     }
 
     private func moveTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
-        guard canCustomize else {
-            showPaywall = true
-            return
-        }
         settings.moveRootTabs(fromOffsets: source, toOffset: destination)
     }
 
     private func moveTab(_ tab: RootTabItem, by step: Int) {
-        guard canCustomize else {
-            showPaywall = true
-            return
-        }
         settings.moveRootTab(tab, by: step)
     }
 
@@ -309,10 +273,6 @@ struct RootTabCustomizationView: View {
         Binding(
             get: { settings.isRootTabVisible(tab) },
             set: { value in
-                guard canCustomize else {
-                    showPaywall = true
-                    return
-                }
                 settings.setRootTab(tab, visible: value)
             }
         )
@@ -323,10 +283,6 @@ struct RootTabCustomizationView: View {
         tab: RootTabItem,
         slot: RootTabIconSlot
     ) {
-        guard canCustomize else {
-            showPaywall = true
-            return
-        }
         do {
             switch result {
             case .success(.data(let data)):

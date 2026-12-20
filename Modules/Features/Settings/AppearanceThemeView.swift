@@ -17,9 +17,6 @@ struct AppearanceThemeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(RecentReadingSelection.isShownStorageKey) private var searchShowsRecentReading = true
-    /// The paywall, opened on the feature the locked control belongs to.
-    @State private var paywallFeature: PremiumFeature?
-
     /// 新建's name prompt, and the name typed into it.
     @State private var showNewThemeAlert = false
     @State private var newThemeName = ""
@@ -103,10 +100,6 @@ struct AppearanceThemeView: View {
         .navigationTitle(localized("外觀主題"))
         .toolbarTitleDisplayMode(.inline)
         .tint(activeTheme.isClassic ? nil : activeTheme.accentColor)
-        .sheet(item: $paywallFeature) { feature in
-            PaywallView(highlightedFeature: feature)
-                .environmentObject(subscriptionStore)
-        }
         .sheet(item: $importProgress) { progress in
             CustomizationImportOverviewView(progress: progress) {
                 importProgress = nil
@@ -134,17 +127,9 @@ struct AppearanceThemeView: View {
     private var themeSelectionSection: some View {
         Section {
             themeSelectionCard
-            if !subscriptionStore.hasAccess(.readerThemePacks) {
-                customizationRow
-            }
         } header: {
             Text(localized("主題"))
                 .foregroundStyle(DSColor.textSecondary)
-        } footer: {
-            if !subscriptionStore.hasAccess(.readerThemePacks) {
-                Text(localized("自訂應用配色、閱讀配色與頁面背景需開通會員。"))
-                    .dsSectionFooter()
-            }
         }
         .interfaceSectionSurface()
     }
@@ -212,7 +197,6 @@ struct AppearanceThemeView: View {
             } label: {
                 SettingsRowLabel(localized("閱讀界面"), systemImage: "menubar.rectangle")
             }
-            // In view without Pro too, locked (2026-09-27).
             rootTabRow
             Picker(selection: $settings.bookshelfGridColumnCount) {
                 ForEach(GlobalSettings.bookshelfGridColumnCountOptions, id: \.self) { columnCount in
@@ -253,16 +237,10 @@ struct AppearanceThemeView: View {
                     value: settings.globalFontDisplayName
                 )
             }
-            if subscriptionStore.hasAccess(.readerThemePacks) {
-                NavigationLink {
-                    AppearancePageBackgroundView()
-                } label: {
-                    SettingsRowLabel(localized("頁面背景"), systemImage: "photo.on.rectangle")
-                }
-            } else {
-                SettingsLockedRow(title: localized("頁面背景"), systemImage: "photo.on.rectangle") {
-                    paywallFeature = .readerThemePacks
-                }
+            NavigationLink {
+                AppearancePageBackgroundView()
+            } label: {
+                SettingsRowLabel(localized("頁面背景"), systemImage: "photo.on.rectangle")
             }
             NavigationLink {
                 AppearanceInterfaceEffectsView()
@@ -417,19 +395,14 @@ struct AppearanceThemeView: View {
     }
 
     private func themeOption(_ preset: AppearanceThemePreset) -> some View {
-        let locked = preset.requiresPro && !subscriptionStore.hasAccess(.readerThemePacks)
         // Ring marks the theme actually in effect (not a stored-but-locked pick).
         let selected = selectedTheme.id == preset.id
         // Only the user's own themes can be renamed or deleted.
-        let editable = preset.isCustom && !locked
+        let editable = preset.isCustom
         // Preview in the appearance being edited: the dark slot shows this
         // theme's dark palette, which is what selecting it will apply.
         let displayed = preset.palette(for: editingScheme)
         return Button {
-            guard !locked else {
-                paywallFeature = .readerThemePacks
-                return
-            }
             settings.setAppearanceTheme(
                 preset,
                 for: editingScheme,
@@ -443,12 +416,12 @@ struct AppearanceThemeView: View {
                 ThemePreviewTile(
                     preset: displayed,
                     isSelected: selected,
-                    isLocked: locked,
+                    isLocked: false,
                     colorScheme: editingScheme
                 )
                 Text(preset.localizedName)
                     .font(DSFont.caption)
-                    .foregroundStyle(locked ? DSColor.textDisabled : DSColor.textPrimary)
+                    .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.72)
@@ -477,10 +450,6 @@ struct AppearanceThemeView: View {
 
     private var newThemeButton: some View {
         Button {
-            guard subscriptionStore.hasAccess(.readerThemePacks) else {
-                paywallFeature = .readerThemePacks
-                return
-            }
             newThemeName = ""
             showNewThemeAlert = true
         } label: {
@@ -488,7 +457,7 @@ struct AppearanceThemeView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                         .fill(DSColor.textSecondary.opacity(0.2))
-                    Image(systemName: subscriptionStore.hasAccess(.readerThemePacks) ? "plus" : "lock.fill")
+                    Image(systemName: "plus")
                         .font(DSFont.fixed(size: 24, weight: .semibold))
                         .foregroundStyle(selectedTheme.palette(for: editingScheme).accentColor)
                 }
@@ -496,7 +465,7 @@ struct AppearanceThemeView: View {
                 .frame(height: 58)
                 Text(localized("新建"))
                     .font(DSFont.caption)
-                    .foregroundStyle(subscriptionStore.hasAccess(.readerThemePacks) ? DSColor.textPrimary : DSColor.textDisabled)
+                    .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.76)
                     .frame(minHeight: 32, alignment: .top)
@@ -566,38 +535,23 @@ struct AppearanceThemeView: View {
         return parts.formatted(.list(type: .and, width: .narrow))
     }
 
-    /// Pro pushes the settings page; without Pro the row is the paywall.
-    @ViewBuilder
     private var launchImageRow: some View {
-        if subscriptionStore.hasAccess(.launchScreen) {
-            NavigationLink {
-                LaunchImageSettingsView()
-            } label: {
-                SettingsValueLabel(
-                    title: localized("啟動圖"),
-                    systemImage: "iphone",
-                    value: localized(settings.launchImageEnabled ? "已開啟" : "已關閉")
-                )
-            }
-        } else {
-            SettingsLockedRow(title: localized("啟動圖"), systemImage: "iphone") {
-                paywallFeature = .launchScreen
-            }
+        NavigationLink {
+            LaunchImageSettingsView()
+        } label: {
+            SettingsValueLabel(
+                title: localized("啟動圖"),
+                systemImage: "iphone",
+                value: localized(settings.launchImageEnabled ? "已開啟" : "已關閉")
+            )
         }
     }
 
-    @ViewBuilder
     private var rootTabRow: some View {
-        if ReaderPremiumVisibilityPolicy(isProActive: subscriptionStore.isProActive).showsBottomTabCustomization {
-            NavigationLink {
-                RootTabCustomizationView()
-            } label: {
-                SettingsRowLabel(localized("底部 Tab"), systemImage: "square.grid.2x2")
-            }
-        } else {
-            SettingsLockedRow(title: localized("底部 Tab"), systemImage: "square.grid.2x2") {
-                paywallFeature = .bottomBarCustomization
-            }
+        NavigationLink {
+            RootTabCustomizationView()
+        } label: {
+            SettingsRowLabel(localized("底部 Tab"), systemImage: "square.grid.2x2")
         }
     }
 
@@ -757,25 +711,6 @@ struct AppearanceThemeView: View {
 
     private func showImportFailure(_ message: String) {
         screenAlert = ThemeScreenAlert(title: localized("匯入失敗"), message: message)
-    }
-
-    /// Free-user upsell row; hidden entirely once Pro is active.
-    private var customizationRow: some View {
-        Button {
-            paywallFeature = .readerThemePacks
-        } label: {
-            HStack(spacing: DSSpacing.md) {
-                // Pro is marked with the app's own icon, as on the 閱讀Pro row and page.
-                AppIconImage(size: DSLayout.settingsRowIconSize)
-                Text(localized("主題自定義"))
-                    .font(DSFont.body)
-                    .foregroundStyle(DSColor.textPrimary)
-                Spacer(minLength: 0)
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(DSColor.textSecondary)
-                    .accessibilityHidden(true)
-            }
-        }
     }
 }
 

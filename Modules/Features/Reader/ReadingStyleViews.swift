@@ -11,19 +11,10 @@ struct ReadingStyleChoice: Identifiable, Equatable {
     let name: String
 }
 
-/// The one place a reading style's tap is answered: Pro is asked here, where the reader
-/// asks for the style, and nowhere in the code that wears a stored setup.
+/// The one place a reading style's tap is answered.
 @MainActor
 enum ReadingStyleActions {
-    static func apply(
-        styleID: String,
-        isProActive: Bool,
-        onOpenPaywall: (PremiumFeature) -> Void
-    ) {
-        guard isProActive else {
-            onOpenPaywall(.readingStyles)
-            return
-        }
+    static func apply(styleID: String) {
         let settings = GlobalSettings.shared
         do {
             if let builtIn = ReadingStyleLibrary.builtIn(id: styleID) {
@@ -111,8 +102,6 @@ private struct QuickPanelMenuLabel: View {
 /// 閱讀樣式 in the Aa panel: a menu of names — the reader's own, then the built-in ones by
 /// language with the interface language's first.
 struct ReadingStyleMenu: View {
-    let isProActive: Bool
-    let onOpenPaywall: (PremiumFeature) -> Void
 
     @Bindable private var settings = GlobalSettings.shared
 
@@ -139,7 +128,7 @@ struct ReadingStyleMenu: View {
             QuickPanelMenuLabel(title: localized("閱讀樣式"), value: currentName)
         }
         .accessibilityLabel(localized("閱讀樣式"))
-        .accessibilityValue(isProActive ? currentName : localized("需要 Pro"))
+        .accessibilityValue(currentName)
     }
 
     private var currentName: String {
@@ -153,14 +142,9 @@ struct ReadingStyleMenu: View {
     private func items(_ styles: [ReadingStyleChoice]) -> some View {
         ForEach(styles) { style in
             Button {
-                ReadingStyleActions.apply(styleID: style.id, isProActive: isProActive, onOpenPaywall: onOpenPaywall)
+                ReadingStyleActions.apply(styleID: style.id)
             } label: {
-                if !isProActive {
-                    // Locked: the second `Text` is the menu row's subtitle.
-                    Text(style.name)
-                    Text(localized("需要 Pro"))
-                    Image(systemName: "lock.fill")
-                } else if settings.readerReadingStyleID == style.id {
+                if settings.readerReadingStyleID == style.id {
                     Label(style.name, systemImage: "checkmark")
                 } else {
                     Text(style.name)
@@ -223,8 +207,6 @@ struct ReaderFontMenu: View {
 /// 閱讀樣式 in 閱讀設定: which style is worn, the reader's own styles, every built-in one by
 /// language, 只套用到這本書, and which rows are left on 自動.
 struct ReadingStylesView: View {
-    let isProActive: Bool
-    let onOpenPaywall: (PremiumFeature) -> Void
 
     @Bindable private var settings = GlobalSettings.shared
     @State private var showingSavePrompt = false
@@ -258,18 +240,16 @@ struct ReadingStylesView: View {
         }
     }
 
-    /// A style by name: a checkmark on the one in use, a lock without Pro.
+    /// A style by name: a checkmark on the one in use.
     private func styleRow(_ style: ReadingStyleChoice) -> some View {
         let isSelected = settings.readerReadingStyleID == style.id
         return Button {
-            ReadingStyleActions.apply(styleID: style.id, isProActive: isProActive, onOpenPaywall: onOpenPaywall)
+            ReadingStyleActions.apply(styleID: style.id)
         } label: {
             HStack {
                 Text(style.name).foregroundStyle(DSColor.textPrimary)
                 Spacer()
-                if !isProActive {
-                    ProLockBadge()
-                } else if isSelected {
+                if isSelected {
                     Image(systemName: "checkmark")
                         .foregroundStyle(DSColor.accent)
                         .accessibilityHidden(true)
@@ -333,18 +313,12 @@ struct ReadingStylesView: View {
                     }
                 }
             }
-            if isProActive {
-                Button {
-                    renamingStyleID = nil
-                    styleName = ""
-                    showingSavePrompt = true
-                } label: {
-                    SettingsRowLabel(localized("ReadingStyle.SaveNew"), systemImage: "plus")
-                }
-            } else {
-                SettingsLockedRow(title: localized("ReadingStyle.SaveNew"), systemImage: "plus") {
-                    onOpenPaywall(.readingStyles)
-                }
+            Button {
+                renamingStyleID = nil
+                styleName = ""
+                showingSavePrompt = true
+            } label: {
+                SettingsRowLabel(localized("ReadingStyle.SaveNew"), systemImage: "plus")
             }
         } header: {
             Text(localized("ReadingStyle.Mine")).foregroundStyle(DSColor.textSecondary)
@@ -356,17 +330,11 @@ struct ReadingStylesView: View {
 
     private var thisBookSection: some View {
         Section {
-            if isProActive {
-                Toggle(isOn: Binding(
-                    get: { settings.bookReadingOverride != nil },
-                    set: { settings.setReadingSetupIsThisBooksOwn($0) }
-                )) {
-                    SettingsRowLabel(localized("ReadingStyle.ThisBookOnly"), systemImage: "book.closed")
-                }
-            } else {
-                SettingsLockedRow(title: localized("ReadingStyle.ThisBookOnly"), systemImage: "book.closed") {
-                    onOpenPaywall(.readingStyles)
-                }
+            Toggle(isOn: Binding(
+                get: { settings.bookReadingOverride != nil },
+                set: { settings.setReadingSetupIsThisBooksOwn($0) }
+            )) {
+                SettingsRowLabel(localized("ReadingStyle.ThisBookOnly"), systemImage: "book.closed")
             }
         } footer: {
             Text(localized("ReadingStyle.ThisBookOnly.Footer")).dsSectionFooter()
@@ -404,8 +372,7 @@ struct ReadingStylesView: View {
 
     private func restoreAppliedStyle() {
         guard let id = settings.readerReadingStyleID else { return }
-        // Applying a style again, so asked like any other: without Pro it opens the paywall.
-        ReadingStyleActions.apply(styleID: id, isProActive: isProActive, onOpenPaywall: onOpenPaywall)
+        ReadingStyleActions.apply(styleID: id)
     }
 
     private func commitName() {
@@ -422,13 +389,13 @@ struct ReadingStylesView: View {
 
 #Preview("閱讀樣式") {
     NavigationStack {
-        ReadingStylesView(isProActive: true, onOpenPaywall: { _ in })
+        ReadingStylesView()
     }
 }
 
 #Preview("Aa 面板選單") {
     HStack {
-        ReadingStyleMenu(isProActive: false, onOpenPaywall: { _ in })
+        ReadingStyleMenu()
         ReaderFontMenu(defaultName: localized("系統字體"))
     }
     .padding()

@@ -1,38 +1,8 @@
 import YueduCoreText
 import Foundation
 
-struct UserProfile: Codable, Equatable {
-    var uid: String
-    var displayName: String
-    var email: String
-    var provider: String
-    var photoURL: String?
-    var createdAt: Date
-    var updatedAt: Date
-    var preferences: ReaderPreferences
-
-    @MainActor
-    init(
-        uid: String,
-        displayName: String,
-        email: String,
-        provider: String,
-        photoURL: String? = nil,
-        createdAt: Date = Date(),
-        updatedAt: Date = Date(),
-        preferences: ReaderPreferences = .current()
-    ) {
-        self.uid = uid
-        self.displayName = displayName
-        self.email = email
-        self.provider = provider
-        self.photoURL = photoURL
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.preferences = preferences
-    }
-}
-
+/// A Codable snapshot of the reader's global settings, used to compare two
+/// settings states and to publish 簡繁轉換 back into the settings batch.
 struct ReaderPreferences: Codable, Equatable {
     var readerFontSize: Double
     var theme: String
@@ -84,17 +54,12 @@ struct ReaderPreferences: Codable, Equatable {
         )
     }
 
-    /// What a profile pulled at sign-in — and at every launch that restores the session —
-    /// sets here: 簡繁轉換 only.
+    /// Applies the snapshot's 簡繁轉換 to the settings through `SettingsUpdateBatch`.
     ///
-    /// The reading setup is not taken from the profile. iCloud syncs it row by row with a
-    /// merge clock (`ReadingSettingsSync`), worn through 排版生效範圍; the profile has no
-    /// clock and holds whatever was on screen at its last upload — a theme's own values
-    /// included. Written here, it overwrote the reader's newer settings on every relaunch
-    /// and was recorded into 全域 as an edit, so the next re-wear kept it: FB-166 (11-08,
-    /// 行距／段距 back to the theme's after a trip to another app), and feedback #25 and
-    /// #22 before it (margins reset on every sign-in). `current()` still uploads the
-    /// fields, which the account gateway's schema carries.
+    /// The reading setup is not written here: iCloud syncs it row by row with a
+    /// merge clock (`ReadingSettingsSync`), worn through 排版生效範圍. Writing a
+    /// snapshot without a clock overwrote the reader's newer settings on every
+    /// relaunch (FB-166, feedback #25 and #22).
     @MainActor
     func apply(to settings: GlobalSettings = .shared) {
         var updates = SettingsUpdateBatch(settings, reason: "readerPreferences")

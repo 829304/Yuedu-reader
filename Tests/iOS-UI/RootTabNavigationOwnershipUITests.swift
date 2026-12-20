@@ -36,12 +36,11 @@ final class RootTabNavigationOwnershipUITests: XCTestCase {
         XCTAssertFalse(Self.tab("探索", in: app).exists, "探索 is still on the tab bar")
 
         // 设置 was rebuilt with the tab set: its root or the page left open, not a blank bar.
-        let settingsAccountRow = app.buttons["settings_account_row"].firstMatch
         let settingsAppearanceRow = app.buttons["settings_appearance_row"].firstMatch
         let tabsPage = app.switches["搜索"].firstMatch
         let drawn = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                settingsAccountRow.exists || settingsAppearanceRow.exists || tabsPage.exists
+                settingsAppearanceRow.exists || tabsPage.exists
             }, object: nil
         )
         XCTAssertEqual(XCTWaiter().wait(for: [drawn], timeout: 10), .completed,

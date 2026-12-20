@@ -72,9 +72,8 @@ Storage (local-first) · Sync (iCloud / WebDAV)
 | `Tests/` | Unit tests (`Tests/iOS`), UI tests (`Tests/iOS-UI`), and their fixtures |
 | `docs/` | User guides, CoreText docs, release notes, and the layout corpora the tests read |
 | `Technotes/` | Design notes and post-mortems |
-| `functions/`, `gateway/` | Firebase Cloud Functions and the account gateway; Firestore and Storage rules sit at the root |
 | `scripts/` | Simulator, test, localization, and catalog tooling |
-| `xcconfig/`, `Configuration/`, `ci_scripts/` | Build settings, the StoreKit test configuration, and the Xcode Cloud script |
+| `xcconfig/`, `Configuration/` | Build settings and the StoreKit test configuration |
 
 ## Build
 
@@ -86,13 +85,9 @@ cd Yuedu-reader
 open Yuedu-Reader.xcodeproj
 ```
 
-The project expects a `GoogleService-Info.plist` at the repository root. It is not in the repository (it is gitignored), and the build stops without it: add an iOS app to your own Firebase project and put its plist there.
+This fork is a free, independent edition: every feature is unlocked, and no Firebase configuration, account or network backend is needed.
 
 Then select a simulator (or your device) and run. Self-built versions need their own signing configuration and bundle identifier. Publicly redistributed forks must use distinct app names, icons, and branding and must not imply official endorsement.
-
-## Official App Store build
-
-The source code is open source. The App Store version is the official build maintained, signed, reviewed, distributed, and supported by the project owner. Its purchase price supports ongoing development and release maintenance.
 
 ## Documentation
 

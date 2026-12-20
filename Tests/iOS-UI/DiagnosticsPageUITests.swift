@@ -1,6 +1,6 @@
 import XCTest
 
-/// Drives 設定 → 回饋中心 → 診斷紀錄 on a real simulator and captures what it looks like.
+/// Drives 設定 → 診斷紀錄 on a real simulator and captures what it looks like.
 ///
 /// This exists because the page's appearance is the part unit tests cannot reach:
 /// `themedAppSurface` and `interfaceSectionSurface` resolve against
@@ -31,18 +31,14 @@ final class DiagnosticsPageUITests: XCTestCase {
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 20), "settings tab should exist")
         settingsTab.tap()
 
-        let feedbackCenter = app.buttons["settings_feedback_center"].firstMatch
+        let diagnosticsRow = app.buttons["settings_diagnostics_row"].firstMatch
         // SwiftUI does not expose a Form row to XCTest until it is near the
         // viewport, so scroll before asserting that this bottom-row entry exists.
-        for _ in 0..<8 where !feedbackCenter.exists {
+        for _ in 0..<8 where !diagnosticsRow.exists {
             app.swipeUp()
         }
-        XCTAssertTrue(feedbackCenter.waitForExistence(timeout: 5), "the feedback center row should be reachable")
-        feedbackCenter.tap()
-
-        let target = app.buttons["Diagnostic Log"].firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 10), "the diagnostics row should be in 回饋中心")
-        target.tap()
+        XCTAssertTrue(diagnosticsRow.waitForExistence(timeout: 5), "the diagnostics row should be reachable")
+        diagnosticsRow.tap()
 
         let exportControl = app.descendants(matching: .any)["diagnostics_export_button"]
         XCTAssertTrue(

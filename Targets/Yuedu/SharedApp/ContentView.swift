@@ -249,7 +249,6 @@ struct ContentView: View {
         }
         .onAppear {
             selectedRootTab = gs.fallbackRootTab(for: selectedRootTab)
-            FeedbackScreenshotPrompt.shared.start()
             #if DEBUG
             // Pairs with `-open-diagnostics` / `-open-feedback-center` in `SettingsView`:
             // land on 設定 so the pushed page can be screenshotted straight from launch.
@@ -271,7 +270,6 @@ struct ContentView: View {
         // Cold-launch splash: sits above every tab/overlay and fades out.
         .overlay {
             LaunchImageSplashOverlay(onFinished: {
-                guard TestFlightAccessController.shared.state.allowsUse else { return }
                 autoResume.resumeAtLaunch(
                     isEnabled: gs.readerAutoResume,
                     bookExists: { store.readingBook(id: $0) != nil }

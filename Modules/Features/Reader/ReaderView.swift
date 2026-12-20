@@ -8,8 +8,6 @@ private enum ReaderSettingsDeferredPresentationRoute {
     /// 匯入字體 / 匯入閱讀設定 / 匯入正則高亮 — the settings sheet's document pickers,
     /// handed to this first-level presenter because they live inside that sheet.
     case styleImporter(ReaderStyleImportRoute)
-    /// A locked control inside settings (匯入字體 without Pro) asked for the paywall.
-    case paywall(PremiumFeature)
 }
 
 // MARK: - Main Reader View
@@ -133,12 +131,10 @@ struct ReaderView: View {
     @State var noteEditorRoute: ReaderNoteEditorRoute?
     /// 待確認的筆記刪除（alert 由這個值驅動）。
     @State var noteDeleteRoute: ReaderNoteDeleteRoute?
-    /// 在筆記編輯頁裡按了刪除／續訂：alert 與付費牆都要等編輯頁真的關掉才彈，否則 iOS 17
+    /// 在筆記編輯頁裡按了刪除：alert 要等編輯頁真的關掉才彈，否則 iOS 17
     /// 會在 sheet 還在收的時候把它吃掉（Technotes/iOS17MenuModalPresentation.md 的同一類問題）。
     @State private var noteEditorFollowUp =
         DismissalSequencedPresentation<ReaderNoteEditorFollowUp>()
-    /// 開著的付費牆；`nil` 表示沒開。
-    @State var paywallFeature: PremiumFeature?
     @State var showTouchZoneEditor = false
     @State var readerOverlaySVGAssetStore: ReaderOverlaySVGAssetStore?
     @State var readerOverlaySVGAssetStoreIsPersistent = false
@@ -2852,8 +2848,7 @@ struct ReaderView: View {
                         setReaderChromeVisible(false)
                         showTouchZoneEditor = true
                     },
-                    onOpenStyleImporter: requestFirstLevelReaderStyleImporter,
-                    onOpenPaywall: readerSettingsPaywallAction
+                    onOpenStyleImporter: requestFirstLevelReaderStyleImporter
                 )
             }
         }
@@ -2881,10 +2876,6 @@ struct ReaderView: View {
                 },
                 onCustomize: {
                     quickPanelDeferredRoute = .settings
-                    showQuickThemePanel = false
-                },
-                onOpenPaywall: { feature in
-                    quickPanelDeferredRoute = .paywall(feature)
                     showQuickThemePanel = false
                 },
                 allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
@@ -3013,7 +3004,6 @@ struct ReaderView: View {
             onDismiss: {
                 switch noteEditorFollowUp.consumeAfterDismissal() {
                 case .confirmDelete(let route): noteDeleteRoute = route
-                case .paywall: paywallFeature = .paragraphNote
                 case nil: break
                 }
             }
@@ -3023,7 +3013,6 @@ struct ReaderView: View {
                 note: route.note,
                 date: route.date,
                 showsDelete: !route.note.isEmpty,
-                isEditable: route.isEditable,
                 onSave: { saveNote($0, for: route) },
                 onDelete: {
                     noteEditorFollowUp.select(
@@ -3038,21 +3027,11 @@ struct ReaderView: View {
                     )
                     noteEditorRoute = nil
                 },
-                onUpgrade: {
-                    noteEditorFollowUp.select(.paywall)
-                    noteEditorRoute = nil
-                },
                 onClose: { noteEditorRoute = nil }
             )
             // App UI, so the app's accent rather than the reader's ink (`body`): its prominent
             // button was filled with the ink, 黑色's D9D9D9 under white text.
             .tint(DSColor.accent)
-        }
-        .sheet(item: $paywallFeature) { feature in
-            PaywallView(highlightedFeature: feature)
-                .environmentObject(subscriptionStore)
-                // The app's accent, not the reader's ink, as the note editor above.
-                .tint(DSColor.accent)
         }
         .alert(
             localized("刪除筆記"),
@@ -3277,17 +3256,6 @@ struct ReaderView: View {
         )
     }
 
-    /// Settings' paywall route, taken over by the reader only where it must present first-level.
-    private var readerSettingsPaywallAction: ((PremiumFeature) -> Void)? {
-        let openPaywall: (PremiumFeature) -> Void = requestFirstLevelReaderPaywall
-        return ReaderSettingsPresentationPolicy.requiresFirstLevelImporter ? openPaywall : nil
-    }
-
-    private func requestFirstLevelReaderPaywall(_ feature: PremiumFeature) {
-        readerSettingsDeferredPresentation.select(.paywall(feature))
-        showSettings = false
-    }
-
     private func requestFirstLevelReaderStyleImporter(_ route: ReaderStyleImportRoute) {
         guard ReaderSettingsPresentationPolicy.requiresFirstLevelImporter else {
             readerStyleImportRoute = route
@@ -3304,8 +3272,6 @@ struct ReaderView: View {
         switch route {
         case .settings:
             showSettings = true
-        case .paywall(let feature):
-            paywallFeature = feature
         }
     }
 
@@ -3316,8 +3282,6 @@ struct ReaderView: View {
         switch route {
         case .styleImporter(let styleRoute):
             readerStyleImportRoute = styleRoute
-        case .paywall(let feature):
-            paywallFeature = feature
         }
     }
 

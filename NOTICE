@@ -55,7 +55,6 @@ Technotes/Dependencies.md. Their licences:
            ReadiumZIPFoundation, ReadiumFuzi)
                            — BSD 3-Clause
   SwiftSoup                — MIT
-  GoogleSignIn             — Apache License 2.0
   CryptoSwift              — zlib/libpng
   Zip                      — MIT
   Lexbor (Packages/CLexbor) — see Packages/CLexbor/NOTICE

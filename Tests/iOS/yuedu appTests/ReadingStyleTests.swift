@@ -439,33 +439,6 @@ struct ReadingStyleTests {
         #expect(BookReaderSettingsStore(fileURL: url).readingOverride(for: book) == nil)
     }
 
-    // MARK: - Pro
-
-    @Test func readingStylesAreSoldUnderComfortWithTheirOwnHeadline() {
-        #expect(PremiumFeature.marketedFeatures().contains(.readingStyles))
-        #expect(PremiumPillar.pillar(for: .readingStyles) == .comfort)
-        #expect(PremiumPitch.pitch(for: .readingStyles) != PremiumPitch.pitch(for: nil))
-    }
-
-    /// Asked where the style is picked: without Pro the paywall opens and nothing is worn.
-    @Test func withoutProPickingAStyleOpensThePaywall() throws {
-        let fixture = Fixture()
-        defer { fixture.restore() }
-        fixture.reset()
-        let settings = GlobalSettings.shared
-        let style = try #require(ReadingStyleLibrary.builtIn(id: "builtin.en.modern"))
-        var asked: PremiumFeature?
-
-        ReadingStyleActions.apply(styleID: style.id, isProActive: false) { asked = $0 }
-        #expect(asked == .readingStyles)
-        #expect(settings.readerReadingStyleID == nil)
-
-        asked = nil
-        ReadingStyleActions.apply(styleID: style.id, isProActive: true) { asked = $0 }
-        #expect(asked == nil)
-        #expect(settings.readerReadingStyleID == style.id)
-    }
-
     // MARK: - Fixture
 
     /// The live settings, the stores, the saved styles and the open book's setup as they

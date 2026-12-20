@@ -54,7 +54,7 @@ description: User Agreement for Yuedu Reader.
 
 ## 8. 其他條款
 
-如果本協議任何條款被認定無效，其餘條款仍繼續有效。付費功能另適用[付費服務條款]({{ site.baseurl }}/paid-terms.html)；個人資料處理另適用[隱私權政策]({{ site.baseurl }}/privacy.html)。
+如果本協議任何條款被認定無效，其餘條款仍繼續有效。個人資料處理另適用[隱私權政策]({{ site.baseurl }}/privacy.html)。
 
 ## 9. 聯絡我們
 
@@ -111,7 +111,7 @@ We may update this agreement. Updates will change the "Last updated" date on thi
 
 ## 8. Other Terms
 
-If any provision is found invalid, the remaining provisions remain effective. Paid features are also governed by the [Paid Service Terms]({{ site.baseurl }}/paid-terms.html); personal data handling is governed by the [Privacy Policy]({{ site.baseurl }}/privacy.html).
+If any provision is found invalid, the remaining provisions remain effective. personal data handling is governed by the [Privacy Policy]({{ site.baseurl }}/privacy.html).
 
 ## 9. Contact
 

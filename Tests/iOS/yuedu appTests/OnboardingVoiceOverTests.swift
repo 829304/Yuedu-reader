@@ -130,7 +130,7 @@ struct OnboardingVoiceOverTests {
         setAutomationEnabled(true)
         defer { setAutomationEnabled(wasEnabled) }
 
-        let root = UIHostingController(rootView: view.environmentObject(SubscriptionStore(observeTransactions: false)))
+        let root = UIHostingController(rootView: view.environmentObject(SubscriptionStore()))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = root

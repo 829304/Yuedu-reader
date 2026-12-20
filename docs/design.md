@@ -194,7 +194,7 @@ iPad 是同一個 iOS app 的原生自適應版，不是另一個 app root。共
 
 設定頁一律 **iOS Settings 風格**（`Form` / `List` `.insetGrouped` 分組 + section header），不要做成網頁表單。
 
-**設定列一律用 `SettingsRows`**（`Modules/SharedUI/Components/SettingsRows.swift`）：`SettingsRowLabel`（圖示＋標題，與「設定」主頁 `DSSettingsRow` 同一個 `IconConsistentLabelStyle`）、`SettingsValueLabel`（推頁列＋右側目前值）、`SettingsSliderRow`（標題與值一行、滑桿在下）、`SettingsLockedRow`（Pro 鎖定列）。原生控制項照用，只把 label 換成這些，同一頁的每一列才會是同一個圖示大小、顏色與對齊。
+**設定列一律用 `SettingsRows`**（`Modules/SharedUI/Components/SettingsRows.swift`）：`SettingsRowLabel`（圖示＋標題，與「設定」主頁 `DSSettingsRow` 同一個 `IconConsistentLabelStyle`）、`SettingsValueLabel`（推頁列＋右側目前值）、`SettingsSliderRow`（標題與值一行、滑桿在下）。原生控制項照用，只把 label 換成這些，同一頁的每一列才會是同一個圖示大小、顏色與對齊。
 
 - 同一頁要嘛每列都有圖示，要嘛都沒有；同一個設定在不同頁（例如閱讀設定與排版生效範圍）用同一個 SF Symbol。
 - 列圖示避開 SF Symbols 會換成在地化字形的符號：`textformat` 在中文會變成「格式」兩個字、`textformat.size`、`character.textbox` 等同理（CoreGlyphs 裡有 `.zh` 變體的都是）。`a.magnify` 也會把 a 換成「字」。字體用 `f.cursive`、字級用 `plus.magnifyingglass`。
@@ -373,17 +373,13 @@ Text("\(localized("當前速度"))：\(speechRateText)")
 - `DisclosureGroup` 只用在 `List`/`Form` 裡。放在一般 `VStack` 時，展開內容的多行 `Text` 會置中排列成倒三角形。
 - **AI 批次工作先確認再送出**：「整理已讀人物」「全書與分卷摘要」這類會分批傳送正文的功能，開始前一律列出服務、模型與預計模型呼叫次數讓讀者確認；只處理已讀且本機有正文的章節；離開頁面或退到背景就暫停，已完成的部分保留；用完確認的次數就停下，再次確認才繼續。
 - **AI 入口的位置**：經典閱讀器頂部的三橫線選單放「AI 助手」「AI 翻譯」，線上書再加「書籍詳情」；經典底部的圓鈕只留刷新／換源／下載／聽書。Apple Books 的「AI 助手」是選單的第五排（目錄、書籤、搜尋、主題與設定之後），「AI 翻譯」留在下方按鈕列；該列一次最多四顆，超過改成橫向捲動，從尾端（聽書）開始顯示。現代介面維持在書卡裡。
-- **AI 全部屬於閱讀Pro**（`PremiumFeature.aiReading`，是否可用一律問 `ReaderPremiumVisibilityPolicy.allowsAI`）。沒有 Pro 時只留上面這些頂部入口、書架選單的「AI 整理書架」和設定的「AI 助手設定」：選單列換成鎖頭並加副標「需要 Pro」，Apple Books 那一排用 `ProLockBadge`，設定列是「需要 Pro」＋列尾鎖頭（`DSSettingsRow(isLocked:)`，同外觀的「啟動圖」），點了都開付費頁；選字選單不放 AI 項目，Apple Books 下方列不放 AI 翻譯。會開 sheet 的選單項目在 iOS 17 走 `DismissalSequencedActionChooser`（見 `Technotes/iOS17MenuModalPresentation.md`）。
+- **AI 功能全部解鎖**：這個免費版移除了付費牆，`PremiumFeature.aiReading` 的入口不再上鎖；Apple Books 下方列仍不放 AI 翻譯。會開 sheet 的選單項目在 iOS 17 走 `DismissalSequencedActionChooser`（見 `Technotes/iOS17MenuModalPresentation.md`）。
 - **AI 設定類頁面只往下一層**：「書中人物」是入口頁，底下的「整理已讀人物」「人物卡與朗讀別稱」不再互相連結，也不連回「AI 狀態與診斷」（它在 AI 面板的「更多」裡）。批次數、UTF-16、token 這類帳面數字收進「詳細資料」`DisclosureGroup`；互斥的查看範圍用一個 `Picker`，不用兩個 `Toggle`。
 
-### 10.2 付費頁與 Pro 入口
+### 10.2 免費版（無付費頁）
 
-- **Pro 功能沒 Pro 也看得到，上鎖**：在會用到它的地方照常顯示，列尾「需要 Pro」＋鎖頭，選單列用鎖頭圖示＋副標「需要 Pro」（按鈕 label 直接放兩個 `Text`），點了開付費頁並帶上對應的 `PremiumFeature`。不要整塊藏起來——沒看過的功能沒人會買。唯一例外是選字選單：不放 AI 項目，免得每次劃線都看到付費項目。已產生的資料（字體、筆記、主題）過期後照常可用，只鎖入口。
-- **付費頁由上而下**：情境標題（從哪個功能點進來就講哪個，`PremiumPitch`）＋那一類的示意圖（`PaywallShowcase`）→ 方案 → 三大類好處（`PremiumPillar`，點進來的那類排第一）→ 恢復購買與條款；購買按鈕用 `safeAreaInset` 固定在底部，按鈕上寫價格，下面一行回答那個方案最常見的顧慮。
-- **誠實**：沒有真實數據就不放評價、使用人數；不寫「開發中、敬請期待」；AI 那一類註明要用自己的 AI 服務金鑰。永久會員的划算用月費換算（`PaywallPricing`），不虛構原價。
-- 付費頁從 sheet 裡的控制項開啟時，iOS 17 交給第一層呈現者（先關 sheet，從它的 `onDismiss` 開）；從選單開啟則等選單真的消失。見 `Technotes/iOS17MenuModalPresentation.md`。
-- **閱讀Pro 只有一頁**：設定的「閱讀Pro」列永遠開付費頁；那一列用 App 圖示（`AppIconImage`），副標沒 Pro 講「解鎖 AI 閱讀助手與高級個人化」，有 Pro 依方案說「永久會員／已訂閱」——永久不是訂閱。沒 Pro 看到方案；有 Pro 就是它的會員頁（`PaywallMemberPage`）：目前方案、月費用戶的「升級為永久會員」與管理訂閱、恢復購買，三大類用同一套卡片標成已解鎖（`PaywallPlanCard`、`PaywallPillarList` 兩邊共用）。不要另做狀態頁——買完點進去換成另一種長相的頁面，看起來像兩個產品。
-- **購買成功是最該記住的一刻**：同一個會員頁當謝謝頁——頁首是 App 自己的圖示（`AppIconImage`，素材 `YueduAppIcon` 深色模式用黑底版；Pro 的識別一律用 App 圖示，不用皇冠之類的 SF Symbol），圖示彈出＋兩圈同形狀的光圈＋一陣彩紙約 2 秒（時間軸隨最後一片結束）、成功觸覺、VoiceOver 播報「已解鎖 閱讀Pro」；方案卡附價格當收據；底部固定「開始使用」，關掉回到原處，剛才點的功能已經解鎖。只在付費頁開著時剛解鎖才出現（購買、延後核准、兌換碼、恢復購買、月費升級永久都算）；減少動態效果時只淡入、不灑彩紙。月費升級永久一定要提醒取消月訂閱。
+- 這個分支是免費版：Firebase、帳號、TestFlight、回饋中心與付費牆的程式碼都已移除，所有功能直接可用。
+- `SubscriptionStore` 只剩免費版閘門（`isFreeEdition = true`、`isProActive = true`），保留 `PremiumFeature` 供既有呼叫端編譯；不要重新加入鎖頭、「需要 Pro」副標或付費頁入口。
 
 ---
 

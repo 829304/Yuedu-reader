@@ -1,6 +1,5 @@
 import YueduCoreText
 import SwiftUI
-import GoogleSignIn
 
 @main
 struct yuedu_appApp: App {
@@ -220,7 +219,7 @@ struct yuedu_appApp: App {
     /// down naturally instead of fighting a separate `isPresented` flag.
     private var bookSourceImportSheetBinding: Binding<Bool> {
         Binding(
-            get: { TestFlightAccessController.shared.state.allowsUse && bookSourceDeepLinkHandler.phase != .idle },
+            get: { bookSourceDeepLinkHandler.phase != .idle },
             set: { presented in
                 if !presented, bookSourceDeepLinkHandler.phase != .idle {
                     bookSourceDeepLinkHandler.finish()
@@ -257,19 +256,10 @@ struct yuedu_appApp: App {
                 #endif
                 .onOpenURL { incomingURL in
                     if incomingURL.isFileURL {
-                        guard TestFlightAccessController.shared.state.allowsUse else { return }
                         let importer = SharedImportQueueDrainer.shared
                         // A cold-launch URL may arrive before onAppear binds stores.
                         importer.bind(bookStore: bookStore)
                         Task { await importer.openFile(incomingURL) }
-                        return
-                    }
-                    // Google Sign-In OAuth callback: hand off first so a Google
-                    // sign-in round-trip completes. `handle(_:)` returns false
-                    // for non-Google URLs, in which case we route to book-source
-                    // import. Routing one concern per URL keeps a deep link from
-                    // accidentally invoking both handlers.
-                    if GIDSignIn.sharedInstance.handle(incomingURL) {
                         return
                     }
                     handleImportLink(incomingURL)
@@ -294,11 +284,6 @@ struct yuedu_appApp: App {
                             .appendingPathComponent("discover_cache")
                         try? FileManager.default.removeItem(at: dir)
                     }
-                    // Bind the book store before the auth listener fires, so the
-                    // first post-launch sync (triggered by the listener) sees it.
-                    if RSSAppNotificationDelegate.isFirebaseEnabled {
-                        FirestoreSyncManager.shared.bind(bookStore: bookStore)
-                    }
                     ICloudSyncManager.shared.bind(bookStore: bookStore)
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
                     WebDAVManager.shared.bind(bookStore: bookStore)
@@ -313,9 +298,6 @@ struct yuedu_appApp: App {
                         CacheManagementService(coverOwner: bookStore, retentionOwner: bookStore)
                     )
                     CacheAutoCleaner.shared.requestCheck(reason: "launch")
-                    if FirebaseAuthManager.isAccountFeatureEnabled {
-                        _ = FirebaseAuthManager.shared
-                    }
                     Task {
                         await AppDependencies.live.offlineDownloadManager
                             .reconcileInterruptedDownloads(store: bookStore)
@@ -406,10 +388,6 @@ struct yuedu_appApp: App {
                 if newPhase != .active { bookStore.flushPendingMetadataSave() }
                 // Pick up sources shared while the app was backgrounded.
                 if newPhase == .active {
-                    if !SubscriptionStore.isFreeEdition {
-                        Task { await subscriptionStore.refreshAllEntitlements() }
-                        Task { await subscriptionStore.reloadProductsIfStorefrontChanged() }
-                    }
                     Task { await PublicLibraryAvailability.shared.refresh() }
                     Task { await SharedImportQueueDrainer.shared.drain() }
                     // A button tap while the app was suspended is waiting in the queue.
@@ -445,7 +423,6 @@ struct yuedu_appApp: App {
     /// A module link or a source-import link, from the system (`onOpenURL`) or from a source's
     /// `java.openUrl`; anything else is ignored.
     private func handleImportLink(_ url: URL) {
-        guard TestFlightAccessController.shared.state.allowsUse else { return }
         if case .module(let address) = BookSourceImportDeepLink.target(from: url) {
             RuleModuleLinkPresenter.present(address)
             return
@@ -561,7 +538,7 @@ enum ChapterUpdater {
         await BookSourceStore.shared.waitUntilLoaded()
         let onlineBooks = await MainActor.run { bookStore.books.filter { $0.isOnline } }
         guard !onlineBooks.isEmpty else { return }
-        // Bracketed in the Crashlytics log: a hang, CPU or disk-write report that arrives
+        // Bracketed in the diagnostic log: a hang, CPU or disk-write report that arrives
         // during or after it shows the refresh was running and how big it was.
         let started = SourcePerfTrace.now
         CrashContext.breadcrumb("refresh.all start books=\(onlineBooks.count) auto=\(auto)")

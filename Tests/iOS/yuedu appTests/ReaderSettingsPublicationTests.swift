@@ -19,26 +19,6 @@ final class ReaderSettingsPublicationTests: XCTestCase {
         withExtendedLifetime(configToken) {}
     }
 
-    func testIdenticalProfileAndBubbleSyncPublishNothing() {
-        let settings = GlobalSettings.shared
-        let wasLoggedIn = settings.isLoggedIn
-        defer { settings.isLoggedIn = wasLoggedIn }
-        let profile = UserProfile(uid: settings.accountUserIdentifier,
-            displayName: settings.accountDisplayName, email: settings.accountEmail,
-            provider: settings.accountProvider, photoURL: settings.accountPhotoURL)
-        settings.applyFirebaseProfile(profile)
-        settings.applyCommentBubbleSync(styles: settings.commentBubbleCustomStyles)
-        let recorder = ObservationRecorder {
-            (settings.isLoggedIn, settings.accountUserIdentifier, settings.accountDisplayName,
-             settings.accountEmail, settings.accountProvider, settings.accountPhotoURL,
-             settings.commentBubbleCustomStyles)
-        }
-        settings.applyFirebaseProfile(profile)
-        settings.applyCommentBubbleSync(styles: settings.commentBubbleCustomStyles)
-        XCTAssertEqual(recorder.changeCount, 0)
-        recorder.cancel()
-    }
-
     func testUserEditStillWritesBack() {
         let settings = GlobalSettings.shared
         let original = settings.readerFontSize

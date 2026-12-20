@@ -232,7 +232,7 @@ extension ReaderView {
                 // is why running the action in the same turn as `showModernBookCard = false`
                 // left 聽書 (then in the card) dead: the card slid back into the thumbnail and
                 // no panel came up.
-                ReaderSecondaryAction(id: action.id, icon: action.icon, label: action.label, isLocked: action.isLocked) {
+                ReaderSecondaryAction(id: action.id, icon: action.icon, label: action.label) {
                     closeModernBookCard(opening: .secondary(action.id))
                 }
             },
@@ -416,14 +416,12 @@ extension ReaderView {
     var readerMoreActions: [ReaderSecondaryAction] {
         // Shown whatever the AI settings are: hiding it when unconfigured would leave a
         // reader with no way to discover the feature exists. The panel itself explains what
-        // to fill in. Without Pro both are marked and open the paywall.
-        let aiLocked = !readerPremiumVisibility.allowsAI
+        // to fill in.
         var actions = [
             ReaderSecondaryAction(
                 id: .aiAssistant,
                 icon: "sparkles",
                 label: localized("AI 助手"),
-                isLocked: aiLocked,
                 action: { openAIAssistant() }
             )
         ]
@@ -435,7 +433,6 @@ extension ReaderView {
                     id: .translation,
                     icon: "translate",
                     label: localized("AI 翻譯"),
-                    isLocked: aiLocked,
                     action: { openTranslationSheet() }
                 )
             )
@@ -481,21 +478,11 @@ extension ReaderView {
         }
     }
 
-    /// AI 助手, or the paywall without Pro.
     func openAIAssistant() {
-        guard readerPremiumVisibility.allowsAI else {
-            paywallFeature = .aiReading
-            return
-        }
         showAIAssistantPanel = true
     }
 
-    /// 整章翻譯's sheet, or the paywall without Pro.
     func openTranslationSheet() {
-        guard readerPremiumVisibility.allowsAI else {
-            paywallFeature = .aiReading
-            return
-        }
         showTranslationSheet = true
     }
 

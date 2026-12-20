@@ -72,9 +72,8 @@ Storage (local-first) · Sync (iCloud / WebDAV)
 | `Tests/` | 单元测试（`Tests/iOS`）、UI 测试（`Tests/iOS-UI`）与测试素材 |
 | `docs/` | 使用指南、CoreText 文档、更新日志，以及测试会读取的排版语料 |
 | `Technotes/` | 设计笔记与事后复盘 |
-| `functions/`、`gateway/` | Firebase Cloud Functions 与账号网关；Firestore／Storage 规则在根目录 |
 | `scripts/` | 模拟器、测试、本地化与目录工具 |
-| `xcconfig/`、`Configuration/`、`ci_scripts/` | 构建设置、StoreKit 测试配置与 Xcode Cloud 脚本 |
+| `xcconfig/`、`Configuration/` | 构建设置、StoreKit 测试配置与 Xcode Cloud 脚本 |
 
 ## 构建
 
@@ -86,13 +85,9 @@ cd Yuedu-reader
 open Yuedu-Reader.xcodeproj
 ```
 
-项目需要根目录有一份 `GoogleService-Info.plist`。它不在仓库里（已加入 gitignore），没有它构建会失败：请在你自己的 Firebase 项目里添加一个 iOS App，把它的 plist 放到根目录。
+本分支是免费的独立版本：全部功能已解锁，无需 Firebase 配置、账号或任何网络后端。
 
 然后选择模拟器（或真机）运行。自行构建的版本需要自己的签名配置与 Bundle Identifier；公开重新分发的分支版本必须使用不同的 App 名称、图标与品牌素材，且不得暗示获得官方背书。
-
-## App Store 官方版本
-
-源代码保持开源。App Store 版本是由项目作者维护、签名、审核、发布并提供支持的官方版本；购买费用用于支持持续开发与版本维护。
 
 ## 文档
 
