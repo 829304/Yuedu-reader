@@ -35,7 +35,7 @@ final class SubscriptionStore: ObservableObject {
     static let shared = SubscriptionStore()
 
     private static let subscriptionLog = Logger(
-        subsystem: "com.zhangruilin.yuedureader",
+        subsystem: "com.829304.yuedureader",
         category: "Subscription"
     )
 
@@ -149,8 +149,8 @@ final class SubscriptionStore: ObservableObject {
     /// The product identifiers configured in App Store Connect and the local
     /// `.storekit` file. Order here is the display order on the paywall.
     enum ProProduct: String, CaseIterable {
-        case lifetime = "com.zhangruilin.yuedureader.pro.lifetime"
-        case monthly = "com.zhangruilin.yuedureader.pro.monthly"
+        case lifetime = "com.829304.yuedureader.pro.lifetime"
+        case monthly = "com.829304.yuedureader.pro.monthly"
     }
 
     // MARK: - Published state

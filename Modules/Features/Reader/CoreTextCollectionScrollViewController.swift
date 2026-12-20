@@ -1947,7 +1947,7 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
     /// cells keep their interaction owner; a snapshot revision refreshes paint.
     private(set) var viewportLayoutInvalidationCount = 0
     private static let viewportSignposter = OSSignposter(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.zhangruilin.yuedureader",
+        subsystem: Bundle.main.bundleIdentifier ?? "com.829304.yuedureader",
         category: "ReaderPerformance")
 
     private func commitViewportGeometry(geometryChanged: Bool = true,

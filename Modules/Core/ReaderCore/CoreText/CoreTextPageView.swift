@@ -106,7 +106,7 @@ final class CoreTextPageView: UIView, UIGestureRecognizerDelegate, @MainActor UI
     /// render has finished. Dropped the moment the page or its bars change.
     private var prerenderedPage: PrerenderedPageSource?
     private static let displaySignposter = OSSignposter(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.zhangruilin.yuedureader",
+        subsystem: Bundle.main.bundleIdentifier ?? "com.829304.yuedureader",
         category: "ReaderPerformance"
     )
     private let interactor = TextSelectionInteractor()

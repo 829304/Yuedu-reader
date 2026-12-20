@@ -25,14 +25,15 @@ struct SettingsView: View {
     @State private var autoOpenDiagnostics = false
     @State private var autoOpenFeedbackCenter = false
     #endif
-    private let feedbackEmail = "r3212239269@gmail.com"
-    private let officialQQGroupID = "1107613783"
-    private let telegramGroupURL = URL(string: "https://t.me/+ZWmmgMwwJ3JiN2Rl")
-    private let privacyPolicyURL = URL(string: "https://yuedureader.com/privacy")
-    private let userAgreementURL = URL(string: "https://yuedureader.com/terms")
-    private let sourceCodeURL = URL(string: "https://github.com/CHANG-JUI-LIN/Yuedu-reader/releases")
+    private let feedbackEmail: String? = nil
+    private let officialQQGroupID: String? = nil
+    private let telegramGroupURL: URL? = nil
+    private let privacyPolicyURL: URL? = nil
+    private let userAgreementURL: URL? = nil
+    private let sourceCodeURL = AboutBrandConfig.sourceCodeURL
 
     private var feedbackMailURL: URL? {
+        guard let feedbackEmail else { return nil }
         var components = URLComponents()
         components.scheme = "mailto"
         components.path = feedbackEmail
@@ -392,8 +393,8 @@ private struct AboutSupportView: View {
     @Bindable private var gs = GlobalSettings.shared
     @State private var showCopiedQQGroup = false
     let appVersion: String
-    let feedbackEmail: String
-    let officialQQGroupID: String
+    let feedbackEmail: String?
+    let officialQQGroupID: String?
     let feedbackMailURL: URL?
     let telegramGroupURL: URL?
     let privacyPolicyURL: URL?
@@ -415,7 +416,9 @@ private struct AboutSupportView: View {
                         .font(DSFont.title3.weight(.semibold))
                         .foregroundStyle(DSColor.textPrimary)
 
-                    Text(localized("聯絡方式、版本資訊與政策協議"))
+                    Text(AboutBrandConfig.showsUpstreamContactChannels
+                        ? localized("聯絡方式、版本資訊與政策協議")
+                        : localized("版本資訊與政策協議"))
                         .font(DSFont.footnote)
                         .foregroundColor(DSColor.textSecondary)
                         .multilineTextAlignment(.center)
@@ -465,61 +468,116 @@ private struct AboutSupportView: View {
             }
             .interfaceSectionSurface()
 
-            Section(header: Text(localized("聯絡方式")).foregroundStyle(DSColor.textSecondary)) {
-                actionRow(
-                    icon: "envelope.fill",
-                    title: localized("電子郵件"),
-                    detail: feedbackEmail,
-                    trailingIcon: "arrow.up.right"
-                ) {
-                    if let url = feedbackMailURL {
-                        openURL(url)
+            if AboutBrandConfig.showsUpstreamContactChannels,
+               feedbackEmail != nil || officialQQGroupID != nil || telegramGroupURL != nil {
+                Section(header: Text(localized("聯絡方式")).foregroundStyle(DSColor.textSecondary)) {
+                    if let feedbackEmail, let feedbackMailURL {
+                        actionRow(
+                            icon: "envelope.fill",
+                            title: localized("電子郵件"),
+                            detail: feedbackEmail,
+                            trailingIcon: "arrow.up.right"
+                        ) {
+                            openURL(feedbackMailURL)
+                        }
+                    }
+
+                    if let officialQQGroupID {
+                        actionRow(
+                            icon: "number.circle.fill",
+                            title: localized("官方 QQ 群"),
+                            detail: officialQQGroupID,
+                            trailingIcon: "doc.on.doc"
+                        ) {
+                            UIPasteboard.general.string = officialQQGroupID
+                            showCopiedQQGroup = true
+                        }
+                    }
+
+                    if let telegramGroupURL {
+                        actionRow(
+                            icon: "paperplane.fill",
+                            title: localized("Telegram 群"),
+                            detail: "t.me",
+                            trailingIcon: "arrow.up.right"
+                        ) {
+                            openURL(telegramGroupURL)
+                        }
                     }
                 }
-
-                actionRow(
-                    icon: "number.circle.fill",
-                    title: localized("官方 QQ 群"),
-                    detail: officialQQGroupID,
-                    trailingIcon: "doc.on.doc"
-                ) {
-                    UIPasteboard.general.string = officialQQGroupID
-                    showCopiedQQGroup = true
-                }
-
-                actionRow(
-                    icon: "paperplane.fill",
-                    title: localized("Telegram 群"),
-                    detail: "t.me",
-                    trailingIcon: "arrow.up.right"
-                ) {
-                    if let url = telegramGroupURL {
-                        openURL(url)
-                    }
-                }
+                .interfaceSectionSurface()
             }
-            .interfaceSectionSurface()
 
             Section {
-                actionRow(
-                    icon: "hand.raised.fill",
-                    title: localized("隱私權政策"),
-                    detail: localized("本機資料、同步與第三方來源說明"),
-                    trailingIcon: "arrow.up.right"
-                ) {
-                    if let url = privacyPolicyURL {
-                        openURL(url)
-                    }
-                }
+                if AboutBrandConfig.usesInAppLegalDocuments {
+                    NavigationLink {
+                        AboutLegalDocumentView(document: .privacy)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "hand.raised.fill")
+                                .font(DSFont.fixed(size: 18, weight: .medium))
+                                .frame(width: 28, height: 28)
+                                .foregroundColor(DSColor.textPrimary)
+                                .accessibilityHidden(true)
 
-                actionRow(
-                    icon: "doc.text.fill",
-                    title: localized("使用者協議"),
-                    detail: localized("使用規則、第三方內容與責任邊界"),
-                    trailingIcon: "arrow.up.right"
-                ) {
-                    if let url = userAgreementURL {
-                        openURL(url)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(localized("隱私權政策"))
+                                    .foregroundColor(DSColor.textPrimary)
+                                Text(localized("本機資料、同步與第三方來源說明"))
+                                    .font(DSFont.caption)
+                                    .foregroundColor(DSColor.textSecondary)
+                                    .lineLimit(2)
+                            }
+
+                            Spacer(minLength: 12)
+                        }
+                    }
+                    .accessibilityIdentifier("about.privacy_policy")
+
+                    NavigationLink {
+                        AboutLegalDocumentView(document: .terms)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text.fill")
+                                .font(DSFont.fixed(size: 18, weight: .medium))
+                                .frame(width: 28, height: 28)
+                                .foregroundColor(DSColor.textPrimary)
+                                .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(localized("使用者協議"))
+                                    .foregroundColor(DSColor.textPrimary)
+                                Text(localized("使用規則、第三方內容與責任邊界"))
+                                    .font(DSFont.caption)
+                                    .foregroundColor(DSColor.textSecondary)
+                                    .lineLimit(2)
+                            }
+
+                            Spacer(minLength: 12)
+                        }
+                    }
+                    .accessibilityIdentifier("about.user_agreement")
+                } else {
+                    actionRow(
+                        icon: "hand.raised.fill",
+                        title: localized("隱私權政策"),
+                        detail: localized("本機資料、同步與第三方來源說明"),
+                        trailingIcon: "arrow.up.right"
+                    ) {
+                        if let url = privacyPolicyURL {
+                            openURL(url)
+                        }
+                    }
+
+                    actionRow(
+                        icon: "doc.text.fill",
+                        title: localized("使用者協議"),
+                        detail: localized("使用規則、第三方內容與責任邊界"),
+                        trailingIcon: "arrow.up.right"
+                    ) {
+                        if let url = userAgreementURL {
+                            openURL(url)
+                        }
                     }
                 }
             } header: {
@@ -538,7 +596,7 @@ private struct AboutSupportView: View {
         .alert(localized("已複製"), isPresented: $showCopiedQQGroup) {
             Button(localized("好"), role: .cancel) {}
         } message: {
-            Text(String(format: localized("已複製 QQ 群號：%@"), officialQQGroupID))
+            Text(String(format: localized("已複製 QQ 群號：%@"), officialQQGroupID ?? ""))
         }
     }
 

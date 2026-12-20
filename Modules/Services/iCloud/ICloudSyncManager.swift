@@ -122,7 +122,7 @@ enum ICloudSignInSyncAction: Equatable {
 @MainActor
 final class ICloudSyncManager: ObservableObject {
     static let shared = ICloudSyncManager()
-    nonisolated static let containerIdentifier = "iCloud.com.zhangruilin.yuedureader"
+    nonisolated static let containerIdentifier = "iCloud.com.829304.yuedureader"
 
     @Published private(set) var isSyncing = false
     @Published private(set) var accountStatus: CKAccountStatus = .couldNotDetermine

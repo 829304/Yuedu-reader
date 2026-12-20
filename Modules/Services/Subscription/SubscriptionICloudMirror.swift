@@ -3,7 +3,7 @@ import Foundation
 import os
 
 private let subscriptionICloudLog = Logger(
-    subsystem: "com.zhangruilin.yuedureader",
+    subsystem: "com.829304.yuedureader",
     category: "SubscriptionICloud"
 )
 

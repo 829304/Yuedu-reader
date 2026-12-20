@@ -69,8 +69,8 @@ struct SubscriptionAccessPolicyTests {
         #expect(SubscriptionEntitlementRefreshPolicy.shouldApplyServerValue(documentExists: true))
     }
 
-    private static let lifetimeID = "com.zhangruilin.yuedureader.pro.lifetime"
-    private static let monthlyID = "com.zhangruilin.yuedureader.pro.monthly"
+    private static let lifetimeID = "com.829304.yuedureader.pro.lifetime"
+    private static let monthlyID = "com.829304.yuedureader.pro.monthly"
 
     private func paywallState(
         purchased: Set<String>,

@@ -43,7 +43,7 @@ final class ShareViewController: UIViewController {
 
     private func enqueue(_ url: URL) {
         do {
-            guard let defaults = UserDefaults(suiteName: "group.com.zhangruilin.yuedureader") else {
+            guard let defaults = UserDefaults(suiteName: "group.com.829304.yuedureader") else {
                 finish(success: false, message: localized("無法儲存分享連結"))
                 return
             }

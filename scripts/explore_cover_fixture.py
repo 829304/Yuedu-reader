@@ -33,7 +33,7 @@ BOOKS_PER_CATEGORY = 20
 def support(simulator):
     container = subprocess.check_output([
         "xcrun", "simctl", "get_app_container", simulator,
-        "com.zhangruilin.yuedureader", "data",
+        "com.829304.yuedureader", "data",
     ], text=True).strip()
     return Path(container) / "Library/Application Support"
 

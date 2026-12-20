@@ -1364,7 +1364,7 @@ _layouts.removeAll()
     /// Internal for tests.
     let prerenderer = CoreTextPagePrerenderer()
     private static let prefetchSignposter = OSSignposter(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.zhangruilin.yuedureader",
+        subsystem: Bundle.main.bundleIdentifier ?? "com.829304.yuedureader",
         category: "ReaderPerformance"
     )
 

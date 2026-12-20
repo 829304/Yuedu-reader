@@ -1821,7 +1821,7 @@ class BookStore: @MainActor ObservableObject {
 
     // MARK: - Widget Data Sync
 
-    private static let widgetAppGroupID = "group.com.zhangruilin.yuedureader"
+    private static let widgetAppGroupID = "group.com.829304.yuedureader"
     private static let widgetDataKey = "widget_last_book"
 
     private func syncWidgetData() {
