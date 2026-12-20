@@ -213,13 +213,15 @@ jobs:
           BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
           set -euo pipefail
-          NOTES="$(cat <<EOF
+          # `read` with a heredoc instead of `NOTES="$(cat <<EOF … )"`: bash 3.2 (the macOS
+          # runner's /bin/bash) fails to parse the backticked ${VAR::7} inside that nested
+          # quoting with "bad substitution: no closing `)'".
+          read -r -d '' NOTES <<EOF || true
           Unsigned iOS IPA built from \`${GITHUB_SHA::7}\` (version \`${VERSION}\`, project build \`${BUILD_NUMBER}\`, CI run #${GITHUB_RUN_NUMBER}).
 
           - All Pro features unlocked; upstream Firebase, account, and feedback services disabled.
           - **Unsigned IPA**: re-sign with your own Apple ID / certificate (e.g. SideStore, AltStore, Sideloadly, or TrollStore) before installing on a device.
           EOF
-          )"
 
           FLAGS=()
           if [[ "${PRERELEASE}" == "true" ]]; then
