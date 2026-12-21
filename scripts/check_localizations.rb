@@ -41,7 +41,8 @@
 # of every language's InfoPlist.strings in that root.
 #
 # Usage: scripts/check_localizations.rb [root ...]
-# Tables are read with plutil, so this runs on macOS only.
+# .strings tables are read by this script's own parser and Info.plist through
+# python3's plistlib, so it runs on macOS and Linux (the CI job uses ubuntu-latest).
 
 require "json"
 require "open3"
@@ -59,18 +60,131 @@ CODE_CHECKS = [
 # localizes. The app's sits at the repository root, not in Resources.
 INFO_PLISTS = { "Resources" => "Info.plist", "ShareExtension" => "ShareExtension/Info.plist", "Widget" => "Widget/Info.plist" }.freeze
 
-def parse_table(path)
-  json, stderr, status = Open3.capture3("plutil", "-convert", "json", "-o", "-", path)
+# Reads a `"key" = "value";` strings table. Comments (`//` and `/* … */`) are
+# skipped; the escapes plutil accepts in a table are unescaped the same way.
+def parse_strings_table(path)
+  text = File.binread(path).force_encoding(Encoding::UTF_8)
+  unless text.valid_encoding?
+    warn "#{path}: not valid UTF-8"
+    return nil
+  end
+  text = text.sub(/\A\uFEFF/, "")
+  result = {}
+  i = 0
+  len = text.length
+
+  skip_trivia = lambda do
+    loop do
+      i += 1 while i < len && text[i] =~ /\s/
+      if i + 1 < len && text[i, 2] == "//"
+        nl = text.index("\n", i)
+        i = nl ? nl + 1 : len
+      elsif i + 1 < len && text[i, 2] == "/*"
+        close = text.index("*/", i + 2)
+        return false unless close
+
+        i = close + 2
+      else
+        break
+      end
+    end
+    true
+  end
+
+  read_quoted = lambda do
+    i += 1
+    out = +""
+    while i < len
+      ch = text[i]
+      if ch == '"'
+        i += 1
+        return out
+      elsif ch == "\\"
+        i += 1
+        esc = text[i]
+        return nil if esc.nil?
+
+        case esc
+        when "n" then out << "\n"; i += 1
+        when "t" then out << "\t"; i += 1
+        when "r" then out << "\r"; i += 1
+        when "0" then out << "\0"; i += 1
+        when '"', "\\", "'" then out << esc; i += 1
+        when "U", "u"
+          hex = text[i + 1, 4]
+          if hex&.match?(/\A[0-9A-Fa-f]{4}\z/)
+            out << [hex.to_i(16)].pack("U")
+            i += 5
+          else
+            out << esc
+            i += 1
+          end
+        else
+          out << esc
+          i += 1
+        end
+      else
+        out << ch
+        i += 1
+      end
+    end
+    nil
+  end
+
+  loop do
+    return nil unless skip_trivia.call
+    break if i >= len
+    unless text[i] == '"'
+      warn "#{path}: unexpected #{text[i].inspect} at offset #{i}"
+      return nil
+    end
+    key = read_quoted.call
+    return nil if key.nil?
+    return nil unless skip_trivia.call
+    if text[i] == "="
+      i += 1
+      return nil unless skip_trivia.call
+      unless text[i] == '"'
+        warn "#{path}: expected a value string at offset #{i}"
+        return nil
+      end
+      value = read_quoted.call
+      return nil if value.nil?
+      return nil unless skip_trivia.call
+    else
+      value = key
+    end
+    unless text[i] == ";"
+      warn "#{path}: expected ; at offset #{i}"
+      return nil
+    end
+    i += 1
+    result[key] = value
+  end
+  result
+end
+
+def parse_plist_table(path)
+  script = "import plistlib, sys, json; print(json.dumps(plistlib.load(open(sys.argv[1], 'rb')), default=str))"
+  json, stderr, status = Open3.capture3("python3", "-c", script, path)
   unless status.success?
     warn "#{path}: plist parse failed"
     warn stderr
     return nil
   end
 
-  JSON.parse(json)
+  JSON.parse(json.dup.force_encoding(Encoding::UTF_8))
 rescue JSON::ParserError => e
   warn "#{path}: JSON conversion failed: #{e.message}"
   nil
+end
+
+def parse_table(path)
+  if path.end_with?(".plist")
+    parse_plist_table(path)
+  else
+    parse_strings_table(path)
+  end
 end
 
 # Checks one table: every language has the file, and every file has the same
