@@ -11,30 +11,12 @@ on:
           - xcode-27
           - macos-26
           - macos-15
-      release:
-        description: Publish IPA to GitHub Releases
-        type: boolean
-        default: true
-      prerelease:
-        description: Mark GitHub Release as prerelease
-        type: boolean
-        default: true
-      release_tag:
-        description: Custom release tag (leave empty for free-v<version>-build.<run>)
-        type: string
-        required: false
-        default: ""
-      release_name:
-        description: Custom release title (leave empty for automatic title)
-        type: string
-        required: false
-        default: ""
   push:
     tags:
       - "free-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ios-ipa-${{ github.ref }}
@@ -48,8 +30,6 @@ jobs:
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
 
     steps:
       - name: Checkout repository
@@ -64,13 +44,8 @@ jobs:
       - name: Verify localizations
         run: ruby scripts/check_localizations.rb
 
-      - name: Prepare release metadata
+      - name: Prepare build metadata
         id: meta
-        env:
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
-          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
-          INPUT_RELEASE: ${{ inputs.release }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           VERSION="$(awk -F'= ' '/^MARKETING_VERSION/ { gsub(/[[:space:]]/, "", $2); print $2 }' xcconfig/Yuedu-reader_version.xcconfig)"
@@ -80,24 +55,8 @@ jobs:
 
           if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${INPUT_RELEASE_TAG}" ]]; then
-            TAG="${INPUT_RELEASE_TAG}"
           else
             TAG="free-v${VERSION}-build.${GITHUB_RUN_NUMBER}"
-          fi
-
-          if [[ -n "${INPUT_RELEASE_NAME}" ]]; then
-            TITLE="${INPUT_RELEASE_NAME}"
-          else
-            TITLE="Yuedu Reader Free v${VERSION} (Build ${GITHUB_RUN_NUMBER})"
-          fi
-
-          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            PUBLISH="true"
-            PRERELEASE="false"
-          else
-            PUBLISH="${INPUT_RELEASE:-true}"
-            PRERELEASE="${INPUT_PRERELEASE:-true}"
           fi
 
           IPA_NAME="YueduReader-${TAG}-unsigned.ipa"
@@ -106,9 +65,6 @@ jobs:
             echo "version=${VERSION}"
             echo "build_number=${BUILD_NUMBER}"
             echo "tag=${TAG}"
-            echo "title=${TITLE}"
-            echo "publish=${PUBLISH}"
-            echo "prerelease=${PRERELEASE}"
             echo "ipa_name=${IPA_NAME}"
           } >> "$GITHUB_OUTPUT"
 
@@ -163,44 +119,3 @@ jobs:
             build/dist/${{ steps.meta.outputs.ipa_name }}.sha256
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish GitHub Release
-        if: ${{ steps.meta.outputs.publish == 'true' }}
-        env:
-          TAG: ${{ steps.meta.outputs.tag }}
-          TITLE: ${{ steps.meta.outputs.title }}
-          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
-          IPA_NAME: ${{ steps.meta.outputs.ipa_name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
-        run: |
-          set -euo pipefail
-          # `read` with a heredoc instead of `NOTES="$(cat <<EOF … )"`: bash 3.2 (the macOS
-          # runner's /bin/bash) fails to parse the backticked ${VAR::7} inside that nested
-          # quoting with "bad substitution: no closing `)'".
-          read -r -d '' NOTES <<EOF || true
-          Unsigned iOS IPA built from \`${GITHUB_SHA::7}\` (version \`${VERSION}\`, project build \`${BUILD_NUMBER}\`, CI run #${GITHUB_RUN_NUMBER}).
-
-          - Free edition: all features unlocked; upstream Firebase, account, and feedback code removed.
-          - **Unsigned IPA**: re-sign with your own Apple ID / certificate (e.g. SideStore, AltStore, Sideloadly, or TrollStore) before installing on a device.
-          EOF
-
-          FLAGS=()
-          if [[ "${PRERELEASE}" == "true" ]]; then
-            FLAGS+=(--prerelease)
-          fi
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              "build/dist/${IPA_NAME}" \
-              "build/dist/${IPA_NAME}.sha256" \
-              --clobber
-          else
-            gh release create "$TAG" \
-              "build/dist/${IPA_NAME}" \
-              "build/dist/${IPA_NAME}.sha256" \
-              --target "$GITHUB_SHA" \
-              --title "$TITLE" \
-              --notes "$NOTES" \
-              "${FLAGS[@]}"
-          fi
