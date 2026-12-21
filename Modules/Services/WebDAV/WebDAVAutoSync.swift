@@ -8,7 +8,7 @@ import UIKit
 ///   device last synced is restored.
 /// - Going to the background, this device's data is backed up, in background time.
 ///
-/// WebDAV holds one whole-file backup, not mergeable records as iCloud does, so a restore
+/// WebDAV holds one whole-file backup, not mergeable records, so a restore
 /// replaces what is here and a backup replaces what is there. Neither runs over changes the
 /// other side has not seen: `hasUnsentChanges` is set on every trip to the background and
 /// cleared only by a backup that went through, and a backup first checks that no other
@@ -203,7 +203,7 @@ final class WebDAVAutoSync {
 }
 
 /// Background time for the backup on the way to the background, ended when it finishes; the
-/// backup is cancelled when iOS takes the time back. Mirrors `ICloudSyncBackgroundTimeLease`.
+/// backup is cancelled when iOS takes the time back.
 @MainActor
 private final class WebDAVBackgroundTimeLease {
     private var identifier: UIBackgroundTaskIdentifier = .invalid

@@ -237,9 +237,9 @@ Review 時同時檢視 surface 層級是否「從背景中看得出」：容器�
 
 ```swift
 Section {
-    Toggle(localized("自動同步"), isOn: $gs.iCloudAutoSync)
+    Toggle(localized("自動同步"), isOn: $gs.webDAVAutoSync)
 } footer: {
-    Text(localized("開啟後，App 啟動與切到背景時會自動與 iCloud 合併同步。"))
+    Text(localized("開啟後，回到 App 時會還原較新的備份，切到背景時會自動備份到 WebDAV。"))
         .dsSectionFooter()
 }
 .interfaceSectionSurface()

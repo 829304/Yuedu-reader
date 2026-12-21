@@ -262,9 +262,8 @@ struct BookOfflineDownloadTask: Codable, Equatable, Sendable {
     }
 
     /// The index sets are written sorted: a set encodes in its storage order, so
-    /// two equal tasks would differ byte for byte, and both iCloud sync edit
-    /// detection (`ICloudSyncManager.stableHash`) and the shelf's skip-unchanged
-    /// write compare encodings.
+    /// two equal tasks would differ byte for byte, and the shelf's skip-unchanged
+    /// write compares encodings.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentSchemaVersion, forKey: .schemaVersion)

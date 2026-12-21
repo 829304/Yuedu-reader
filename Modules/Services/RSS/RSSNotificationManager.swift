@@ -1,4 +1,3 @@
-import UIKit
 import UserNotifications
 import os
 
@@ -30,13 +29,9 @@ final class RSSNotificationManager: Sendable {
         guard !alreadyStarted else { return }
 
         registerCategories()
-        UNUserNotificationCenter.current().requestAuthorization(options: [.badge, .sound, .alert]) { granted, _ in
-            if granted {
-                DispatchQueue.main.async {
-                    UIApplication.shared.registerForRemoteNotifications()
-                }
-            }
-        }
+        // RSS new-article alerts are local notifications; nothing here needs remote push
+        // registration (and a re-signed sideloaded build has no aps-environment entitlement).
+        UNUserNotificationCenter.current().requestAuthorization(options: [.badge, .sound, .alert]) { _, _ in }
         updateBadge(unreadCount: store.totalUnreadCount())
     }
 

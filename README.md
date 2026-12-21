@@ -40,7 +40,7 @@ Yuedu is an open-source reading application focused on a high-quality local and 
 | **Content** | Local library · WebDAV · OPDS · Calibre · RSS · Sources (Legado format, including video) · Modules · Public-domain libraries (Project Gutenberg, Aozora Bunko) |
 | **Discover** | An Explore home you arrange yourself · One search across your shelf, sources, remote libraries and modules · A Book Details page for every work · AI Picks |
 | **Reading** | Vertical writing · Full-book search · Text-to-speech · Themes and theme packs · Highlights and notes · Bookmarks |
-| **More** | Reading statistics · iCloud sync · Widgets · iPad and iPhone landscape |
+| **More** | Reading statistics · Backups · Widgets · iPad and iPhone landscape |
 
 ## Why CoreText, not WebView
 
@@ -57,7 +57,7 @@ Parsers (EPUB / MOBI → EPUB / PDF / TXT / Markdown / CBZ / RSS / Audio)
   ↓
 Content (Local · Sources · Modules · OPDS / WebDAV / Calibre)
   ↓
-Storage (local-first) · Sync (iCloud / WebDAV)
+Storage (local-first) · Sync (WebDAV)
 ```
 
 ## Repository layout

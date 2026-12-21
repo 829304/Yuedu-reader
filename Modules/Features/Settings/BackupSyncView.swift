@@ -2,7 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BackupSyncView: View {
-    @StateObject private var iCloudManager = ICloudSyncManager.shared
     @StateObject private var webDAVManager = WebDAVManager.shared
     @StateObject private var localBackup = LocalBackupManager.shared
     @State private var showingRestorePicker = false
@@ -14,16 +13,6 @@ struct BackupSyncView: View {
         NavigationStack {
             Form {
                 Section {
-                    NavigationLink {
-                        ICloudSyncView()
-                    } label: {
-                        syncRow(
-                            icon: "icloud.fill",
-                            title: localized("iCloud 同步"),
-                            detail: iCloudManager.statusTitle(isAppSignedIn: true)
-                        )
-                    }
-
                     NavigationLink {
                         WebDAVSyncView()
                     } label: {
@@ -54,9 +43,6 @@ struct BackupSyncView: View {
                     }
                     .accessibilityLabel(localized("關閉"))
                 }
-            }
-            .task {
-                _ = await iCloudManager.refreshAccountStatus()
             }
             .fileImporter(isPresented: $showingRestorePicker, allowedContentTypes: [.zip]) { result in
                 switch result {

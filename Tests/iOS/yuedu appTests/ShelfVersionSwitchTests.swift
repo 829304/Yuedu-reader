@@ -333,7 +333,7 @@ struct ShelfVersionSwitchTests {
             try await switcher.commit(from: imported.id, to: copy.id)
             #expect(Set(store.syncedBooks.map(\.id)) == [imported.id, copy.id])
             let kept = try #require(store.readingBook(id: imported.id))
-            #expect(ICloudSyncManager.syncableContentFilename(for: kept) == imported.contentFilename)
+            #expect(kept.contentFilename == imported.contentFilename)
 
             #expect(store.replaceBooksFromSync(store.syncedBooks))
             #expect(store.books.map(\.id) == [copy.id])

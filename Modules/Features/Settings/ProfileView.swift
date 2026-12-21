@@ -205,9 +205,9 @@ struct SettingsView: View {
                     // ── 資料 ──
                     Section {
                         DSSettingsRow(
-                            icon: "arrow.triangle.2.circlepath.icloud",
+                            icon: "arrow.triangle.2.circlepath",
                             title: localized("備份與同步"),
-                            detail: localized("iCloud、WebDAV"),
+                            detail: localized("WebDAV、本機備份"),
                             action: { showBackupSync = true }
                         )
 

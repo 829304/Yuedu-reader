@@ -82,20 +82,7 @@ struct AozoraBookImportTests {
         #expect(decoded.aozora == book.aozora)
     }
 
-    // MARK: Sync and delete
-
-    @Test("iCloud syncs an Aozora book's EPUB, its original and its cover")
-    func syncedFiles() {
-        var book = ReadingBook(title: "題", source: "local_epub", contentFilename: "book.epub")
-        book.coverImagePath = "book_cover.jpg"
-        book.aozora = AozoraBookSource(originalFilename: "book.aozora.txt", sourceEncoding: String.Encoding.shiftJIS.rawValue)
-        let files = ICloudSyncManager.syncableFiles(for: book)
-        #expect(files.map(\.name) == ["book.epub", "book.aozora.txt", "book_cover.jpg"])
-        #expect(files.map(\.url) == [StorageLocations.bookFile("book.epub"), StorageLocations.bookFile("book.aozora.txt"),
-                                     StorageLocations.coverFile("book_cover.jpg")])
-        book.isInBookshelf = false
-        #expect(ICloudSyncManager.syncableFiles(for: book).map(\.name) == ["book_cover.jpg"])
-    }
+    // MARK: Delete
 
     @Test("deleting the book deletes its original too")
     func delete() async throws {

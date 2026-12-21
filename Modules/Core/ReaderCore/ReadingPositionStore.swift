@@ -296,8 +296,7 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
 
     // MARK: Sync
 
-    /// Every book's saved position, with when it was saved: the file's modification date, the
-    /// clock iCloud merges positions by (`ICloudSyncManager`, "reading_positions_v1"). Only
+    /// Every book's saved position, with when it was saved: the file's modification date. Only
     /// `<book id>.json` files, as they are stored: the folder also holds TXT re-index journals
     /// and conversions (`LocalReading`), which stay on this device.
     func syncItems() -> [(item: ReadingPositionSyncItem, savedAt: Date)] {

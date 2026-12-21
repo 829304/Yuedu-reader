@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 
 // One book per work on the shelf (feedback #16, maintainer 2026-10-18).
@@ -536,40 +535,16 @@ struct ShelfWorkService {
 }
 
 /// Runs `ShelfWorkMerger` once per launch, on the app's own shelf.
-///
-/// With iCloud 自動同步 on it waits for the launch sync to finish: the survivor is chosen by
-/// `lastOpenedDate`, and two devices agree on it only when they see the same dates. Merging
-/// before the sync, a device that read copy B since the last sync would keep B while another
-/// keeps A, and each would tombstone the other's survivor — the work would be gone from both.
-/// A sync that fails or never runs (no iCloud account) leaves the merge for a later launch.
 @MainActor
 enum ShelfWorkLaunchMerge {
-    private static var waitingForSync: AnyCancellable?
-
     static func schedule(store: BookStore) {
         // Built when it runs, not here: this is called from the shelf's initializer, and
-        // `AppDependencies.live` must not be forced that early.
-        func merge() async {
+        // `AppDependencies.live` must not be forced that early. Runs after the launch turn,
+        // so building the store never deletes anything under its caller.
+        Task { @MainActor in
             await ShelfWorkMerger(store: store, positionStore: AppDependencies.live.readingPositionStore)
                 .mergeDuplicates()
         }
-        guard GlobalSettings.shared.iCloudAutoSync else {
-            // After the launch turn, so building the store never deletes anything under its caller.
-            Task { @MainActor in await merge() }
-            return
-        }
-        // `lastSyncDate` is set by a sync that completed; the current value is replayed first.
-        waitingForSync = ICloudSyncManager.shared.$lastSyncDate
-            .dropFirst()
-            .compactMap { $0 }
-            .first()
-            .receive(on: DispatchQueue.main)
-            .sink { _ in
-                MainActor.assumeIsolated {
-                    waitingForSync = nil
-                    Task { @MainActor in await merge() }
-                }
-            }
     }
 }
 

@@ -128,13 +128,12 @@ extension GlobalSettings {
 
     /// What the reader lets go of or takes up again by itself. Stored with the reading
     /// setup like any other value — a setup worn again must not put the old one back —
-    /// but not noted as a setting made here: noted, every device would hand its own
-    /// state to the others.
+    /// and not captured by the open book's own setup override.
     private func setReaderFollowsDeviceByItself(_ follows: Bool) {
         guard readerFollowSystemTheme != follows else { return }
-        let wasApplying = isApplyingReadingSettingsSync
-        isApplyingReadingSettingsSync = true
-        defer { isApplyingReadingSettingsSync = wasApplying }
+        let wasApplying = isApplyingAutomaticReadingSetting
+        isApplyingAutomaticReadingSetting = true
+        defer { isApplyingAutomaticReadingSetting = wasApplying }
         readerFollowSystemTheme = follows
     }
 

@@ -314,7 +314,7 @@ struct RegexHighlightRuleEditorView: View {
 
     private static func sliceImageFailureMessage(_ error: Error) -> String {
         if case .assetNotFound = error as? ReaderStyleAssetStoreError {
-            return localized("這台裝置上還沒有這張圖片。從其他裝置同步來的規則，圖片會隨 iCloud 同步下載。")
+            return localized("這台裝置上還沒有這張圖片。請從備份還原或重新匯入圖片所在的主題或規則。")
         }
         return localized("這張圖片無法讀取。")
     }

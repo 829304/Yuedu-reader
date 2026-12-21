@@ -439,9 +439,6 @@
 							com.apple.AppleSignIn = {
 								enabled = 1;
 							};
-							com.apple.iCloud = {
-								enabled = 1;
-							};
 						};
 					};
 					460D36652F51C5B9006E774C = {

@@ -184,11 +184,8 @@ struct LibrarySearchTests {
                                  contentFilename: "\(UUID().uuidString).epub")
         store.saveReadingBook(copy)
         store.saveReadingBook(sequel)
-        // §16 item 9: what iCloud compares, before anything below runs.
-        func shelfHashes() -> [UUID: String] {
-            Dictionary(uniqueKeysWithValues: store.books.map { ($0.id, ICloudSyncManager.stableHash($0.strippedForSync())) })
-        }
-        let hashesBefore = shelfHashes()
+        // §16 item 9: the shelf as it is, before anything below runs.
+        let shelfBefore = store.books
         let entries = ShelfProvider(store: store).items([copy, sequel])
         let isbn = try #require(ExternalIdentifier.normalized(.isbn13, "9787536692930"))
         let shelf = [
@@ -215,7 +212,7 @@ struct LibrarySearchTests {
         let parts = try #require(row.selection.destination())
         let versions = await ShelfProvider(store: store).versions(of: parts.route, aozora: nil, also: parts.versions)
         #expect(versions.count == 3, "the shelf copy, Calibre and OPDS; the source has no saved source here")
-        #expect(shelfHashes() == hashesBefore, "§16 item 9: searching and opening the work writes no shelf book")
+        #expect(store.books == shelfBefore, "§16 item 9: searching and opening the work writes no shelf book")
     }
 
     // MARK: - Fixtures

@@ -172,35 +172,6 @@ struct BookStoreDiskWriteTests {
         #expect(written.isEmpty, "\(written)")
     }
 
-    /// The sync merges the shelf on every trip to and from the background; only a merge that
-    /// differs from the shelf reaches `applySyncSnapshot` and its write.
-    @Test("a sync that brings nothing new is not applied")
-    func unchangedSyncIsNotApplied() throws {
-        let shelf = try Self.makeShelf()
-        defer { Self.tearDown(shelf) }
-        let id: (ReadingBook) -> String = { $0.id.uuidString }
-        let hash: (ReadingBook) -> String = { ICloudSyncManager.stableHash($0.strippedForSync()) }
-        let updatedAt: (ReadingBook) -> Date = { $0.lastOpenedDate ?? $0.addedDate }
-        // The sync before: this shelf against an empty cloud, uploaded as `uploadRecords` does.
-        let local = shelf.store.syncedBooks.map { $0.withoutTableOfContents() }
-        let previous = ICloudSyncManager.resolveMerge(
-            local: local, remote: [], shadow: [:], id: id, hash: hash, fallbackUpdatedAt: updatedAt
-        )
-        let values = Dictionary(uniqueKeysWithValues: previous.values.map { (id($0), $0) })
-        let blob = try ICloudSyncManager.encodeCloudSyncRecords(previous.shadow.map {
-            CloudSyncRecord(id: $0.key, value: values[$0.key], updatedAt: $0.value.updatedAt, deleted: $0.value.deleted)
-        })
-        let remote = try ICloudSyncManager.decodeCloudSyncBlob(
-            blob, recordName: "books", id: id, fallbackUpdatedAt: updatedAt
-        ).records
-
-        let merge = ICloudSyncManager.resolveMerge(
-            local: shelf.store.syncedBooks.map { $0.withoutTableOfContents() }, remote: remote,
-            shadow: previous.shadow, id: id, hash: hash, fallbackUpdatedAt: updatedAt
-        )
-        #expect(!merge.shouldApplyLocally)
-    }
-
     @Test("a chapter check that finds every list unchanged writes nothing")
     func unchangedRefreshWritesNothing() async throws {
         let shelf = try Self.makeShelf()

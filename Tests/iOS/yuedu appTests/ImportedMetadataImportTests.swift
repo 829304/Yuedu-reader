@@ -43,7 +43,7 @@ struct ImportedMetadataImportTests {
         #expect(keys.isSubset(of: Self.goldenKeys), "new keys: \(keys.subtracting(Self.goldenKeys))")
 
         let reloaded = try #require(BookStore(metadataFileURL: shelf).readingBooks.first { $0.id == book.id })
-        #expect(hash(reloaded) == hash(book))
+        #expect(reloaded == book)
 
         let sidecar = try #require(store.importedMetadata.read(copyID: book.id))
         #expect(sidecar.sourceItem == .copy(book.id))
@@ -180,18 +180,6 @@ struct ImportedMetadataImportTests {
         #expect(sidecar.values.contains { $0.field == .seriesIndex && $0.value == .number(2.5) })
     }
 
-    /// A sidecar does not sync: a local EPUB that came from another device is read when its file
-    /// arrives (`ICloudSyncManager.readArrivedPackages`).
-    @Test("the copies read after an iCloud download are the local EPUBs whose file arrived")
-    func arrivedCopies() {
-        let epub = ReadingBook(title: "三體", author: "劉慈欣", source: "local_epub", contentFilename: "\(UUID()).epub")
-        let other = ReadingBook(title: "黑暗森林", author: "劉慈欣", source: "local_epub", contentFilename: "\(UUID()).epub")
-        let text = ReadingBook(title: "文字", author: "某", source: "local_txt", contentFilename: "\(UUID()).txt")
-        let fetched = [epub, text].map { StorageLocations.bookFile($0.contentFilename) }
-            + [StorageLocations.coverFile("cover.jpg")]
-        #expect(ICloudSyncManager.localEPUBs(arrivedAt: fetched, of: [epub, other, text]).map(\.id) == [epub.id])
-    }
-
     @Test("callers during the pass wait for it; it reads only local EPUB copies, and a failed one does not stop it")
     func seriesPassSingleFlight() async throws {
         let directory = try temporaryDirectory()
@@ -217,10 +205,6 @@ struct ImportedMetadataImportTests {
     }
 
     // MARK: - Helpers
-
-    private func hash(_ book: ReadingBook) -> String {
-        ICloudSyncManager.stableHash(book.strippedForSync())
-    }
 
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("imported-1b-\(UUID().uuidString)", isDirectory: true)

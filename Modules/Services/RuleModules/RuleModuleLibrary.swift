@@ -259,10 +259,9 @@ struct RuleModulePreferenceSyncItem: Codable, Equatable, Sendable {
     let globalValues: [String: String]
     var editedAt: Date? = nil
 
-    /// The settings alone, which is what the sync hashes. `editedAt` is not itself a change:
-    /// hashed with it, a setting switched off and back on looked edited at the moment of the
-    /// next sync and overwrote values another device had set after it. The sync orders the
-    /// two copies by `editedAt` instead (`ICloudSyncManager.resolveMerge`).
+    /// The settings alone. `editedAt` is not itself a change: hashed with it, a setting
+    /// switched off and back on looked edited at the moment of the next backup and could
+    /// overwrite values another device had set after it.
     var settings: RuleModulePreferenceSyncItem {
         RuleModulePreferenceSyncItem(id: id, disabled: disabled, hiddenInLibrary: hiddenInLibrary, globalValues: globalValues)
     }

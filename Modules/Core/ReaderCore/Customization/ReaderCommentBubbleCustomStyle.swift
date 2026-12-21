@@ -243,17 +243,3 @@ enum ReaderCommentBubbleCustomStyleLibrary {
         ]
     }
 }
-
-/// The iCloud-synced part of the bubble *selection* (which custom style is
-/// active). Synced as ONE always-present last-write-wins record (`modifiedAt`
-/// advances only when the user actually changes the selection — see
-/// `GlobalSettings.commentBubbleSelectionSyncClock`). "Cleared" is a nil
-/// `selectedCustomStyleID` value, never an absent record, so the sync merge
-/// cannot mistake a nil selection for a deletion and tombstone the constant
-/// record id with a `now` timestamp (which would kill a newer selection picked
-/// on another device). Scale / follow-source toggles stay per-device display
-/// preferences and are deliberately excluded.
-struct ReaderCommentBubbleSyncSelection: Codable, Equatable {
-    var selectedCustomStyleID: UUID?
-    var modifiedAt: Date?
-}

@@ -42,7 +42,7 @@ enum AboutLegalDocument: String, Identifiable, Hashable {
                 ),
                 SectionItem(
                     heading: localized("同步與備份"),
-                    body: localized("啟用 iCloud 同步時，資料會透過你個人的 Apple ID 與 CloudKit 私有資料庫在裝置間同步；啟用 WebDAV 或本機備份時，資料只會寫入你自行設定的伺服器或檔案位置。本應用不營運獨立的帳號或雲端書庫伺服器。")
+                    body: localized("啟用 WebDAV 自動同步時，資料只會寫入你自行設定的伺服器；使用本機備份時，備份檔只會儲存在你選擇的位置。本應用不營運獨立的帳號、雲端書庫或同步伺服器。")
                 ),
                 SectionItem(
                     heading: localized("第三方服務與來源配置"),

@@ -36,30 +36,21 @@ final class ReaderSettingsPublicationTests: XCTestCase {
         XCTAssertEqual(settings.readerFontSize, expected)
     }
 
-    func testBubbleDeletionRepairsSelectionAndPreservesSyncClock() {
+    func testBubbleDeletionRepairsSelection() {
         let settings = GlobalSettings.shared
         let styles = settings.commentBubbleCustomStyles
         let selected = settings.commentBubbleSelectedCustomStyleID
         let mode = settings.commentBubblePresetMode
-        let clock = settings.commentBubbleSelectionSyncClock
         defer {
-            settings.applyCommentBubbleSync(styles: styles)
-            settings.applyCommentBubbleSync(selection: selected)
+            settings.testSetCommentBubbleStyles(styles)
+            settings.testSetCommentBubbleSelection(selected)
             settings.commentBubblePresetMode = mode
         }
         let style = ReaderCommentBubbleCustomStyle(name: "Publication test", svg: "<svg/>")
-        settings.applyCommentBubbleSync(styles: styles + [style])
-        settings.applyCommentBubbleSync(selection: style.id)
-        let recorder = ObservationRecorder {
-            (settings.commentBubbleSelectedCustomStyleID, settings.commentBubblePresetMode,
-             settings.commentBubbleSelectionSyncClock, settings.commentBubbleCustomStyles)
-        }
-        settings.applyCommentBubbleSync(selection: style.id)
-        XCTAssertEqual(recorder.changeCount, 0)
-        recorder.cancel()
-        settings.applyCommentBubbleSync(styles: styles)
+        settings.testSetCommentBubbleStyles(styles + [style])
+        settings.testSetCommentBubbleSelection(style.id)
+        settings.testSetCommentBubbleStyles(styles)
         XCTAssertNil(settings.commentBubbleSelectedCustomStyleID)
         XCTAssertEqual(settings.commentBubblePresetMode, .builtin)
-        XCTAssertEqual(settings.commentBubbleSelectionSyncClock, clock)
     }
 }

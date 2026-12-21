@@ -56,10 +56,8 @@ struct ReaderPreferences: Codable, Equatable {
 
     /// Applies the snapshot's 簡繁轉換 to the settings through `SettingsUpdateBatch`.
     ///
-    /// The reading setup is not written here: iCloud syncs it row by row with a
-    /// merge clock (`ReadingSettingsSync`), worn through 排版生效範圍. Writing a
-    /// snapshot without a clock overwrote the reader's newer settings on every
-    /// relaunch (FB-166, feedback #25 and #22).
+    /// The rest of the reading setup is not written back from a snapshot: every row is
+    /// edited through 排版生效範圍 and its own setter.
     @MainActor
     func apply(to settings: GlobalSettings = .shared) {
         var updates = SettingsUpdateBatch(settings, reason: "readerPreferences")

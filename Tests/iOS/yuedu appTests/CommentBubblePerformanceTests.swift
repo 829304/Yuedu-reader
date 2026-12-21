@@ -57,8 +57,8 @@ struct CommentBubblePerformanceTests {
         let saved = (global.commentBubbleFollowsSourceSVG, global.commentBubblePresetMode,
                      global.commentBubbleCustomStyles, global.commentBubbleSelectedCustomStyleID)
         defer {
-            global.applyCommentBubbleSync(styles: saved.2)
-            global.applyCommentBubbleSync(selection: saved.3)
+            global.testSetCommentBubbleStyles(saved.2)
+            global.testSetCommentBubbleSelection(saved.3)
             global.commentBubblePresetMode = saved.1
             global.commentBubbleFollowsSourceSVG = saved.0
         }
@@ -70,8 +70,8 @@ struct CommentBubblePerformanceTests {
                 dayEmphasisColor: "#0000FF", dayNormalColor: "#FF0000",
                 nightEmphasisColor: "#FFFF00", nightNormalColor: "#00FF00"
             )
-            global.applyCommentBubbleSync(styles: saved.2 + [style])
-            global.applyCommentBubbleSync(selection: style.id)
+            global.testSetCommentBubbleStyles(saved.2 + [style])
+            global.testSetCommentBubbleSelection(style.id)
             // The emphasis slot is a hot paragraph's, not a large count's. Day or night is the
             // page's: #777 text is dimmed text on 黑色 and night (FB-230), and the same text on
             // a light page is day, so the cached bubble cannot be the other page's.
@@ -266,15 +266,15 @@ struct CommentBubblePerformanceTests {
             global.commentBubbleScale, global.commentBubbleTextScale
         )
         defer {
-            global.applyCommentBubbleSync(styles: saved.2)
-            global.applyCommentBubbleSync(selection: saved.3)
+            global.testSetCommentBubbleStyles(saved.2)
+            global.testSetCommentBubbleSelection(saved.3)
             global.commentBubblePresetMode = saved.1
             global.commentBubbleFollowsSourceSVG = saved.0
             global.commentBubbleScale = saved.4
             global.commentBubbleTextScale = saved.5
         }
         let custom = ReaderCommentBubbleCustomStyle(name: "Performance fixture", svg: customSVG)
-        global.applyCommentBubbleSync(styles: saved.2 + [custom])
+        global.testSetCommentBubbleStyles(saved.2 + [custom])
         global.commentBubbleScale = 1.7
         global.commentBubbleTextScale = 0.3
         for mode in ["off", "source", "builtinClean", "builtinRetainedCustom", "custom"] {
@@ -282,7 +282,7 @@ struct CommentBubblePerformanceTests {
             // Clearing a synced custom selection is intentionally accepted only while
             // custom mode is active. Pin that precondition so the clean case is truly clean.
             global.commentBubblePresetMode = .custom
-            global.applyCommentBubbleSync(selection: mode == "builtinClean" ? nil : custom.id)
+            global.testSetCommentBubbleSelection(mode == "builtinClean" ? nil : custom.id)
             global.commentBubblePresetMode = mode == "custom" ? .custom : .builtin
             #expect((global.commentBubbleSelectedCustomStyleID == nil) == (mode == "builtinClean"))
             let nodes = Self.nodes(mode: mode)

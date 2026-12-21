@@ -21,7 +21,6 @@ enum DiagnosticScale {
         var readingRecords = 0
         var bookSources = 0
         var rssSources = 0
-        var iCloudAutoSync = false
     }
 
     /// Counts are taken on the main thread (the stores live there; each is one pass); the
@@ -43,8 +42,7 @@ enum DiagnosticScale {
             downloadedBooks: shelf.reduce(0) { $0 + ($1.offlineDownloadTask != nil ? 1 : 0) },
             readingRecords: bookStore.readingBooks.count - shelf.count,
             bookSources: bookSources,
-            rssSources: RSSStore.shared.sources.count,
-            iCloudAutoSync: GlobalSettings.shared.iCloudAutoSync
+            rssSources: RSSStore.shared.sources.count
         )
         let shelfFile = BookStore.booksMetaFileURL
         Task.detached(priority: .utility) {
@@ -61,12 +59,10 @@ enum DiagnosticScale {
             CrashContext.setKey("scale_toc_mb", Int(tocBytes / 1_048_576))
             CrashContext.setKey("scale_shelf_file_kb", Int(shelfBytes / 1024))
             CrashContext.setKey("scale_sources_file_mb", Int(sourceBytes / 1_048_576))
-            CrashContext.setKey("icloud_auto_sync", counts.iCloudAutoSync)
             let line = "shelf=\(counts.shelfBooks) online=\(counts.onlineBooks) "
                 + "downloaded=\(counts.downloadedBooks) reading=\(counts.readingRecords) "
                 + "sources=\(counts.bookSources) rss=\(counts.rssSources) "
-                + "tocMB=\(tocBytes / 1_048_576) shelfKB=\(shelfBytes / 1024) sourcesMB=\(sourceBytes / 1_048_576) "
-                + "iCloud=\(counts.iCloudAutoSync)"
+                + "tocMB=\(tocBytes / 1_048_576) shelfKB=\(shelfBytes / 1024) sourcesMB=\(sourceBytes / 1_048_576)"
             summary.withLock { $0 = line }
             AppLogger.info("⟐ scale (\(reason)): \(line)", level: .notice)
         }

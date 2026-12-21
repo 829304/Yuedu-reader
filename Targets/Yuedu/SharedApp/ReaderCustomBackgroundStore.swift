@@ -333,27 +333,6 @@ extension GlobalSettings {
         return true
     }
 
-    // MARK: - iCloud
-
-    /// Takes the merged list from iCloud (per-background last-write-wins). Stamps nothing:
-    /// the merged values carry the winning device's clock. Anything the merge removed is
-    /// taken off the reader and the bound picks, and its picture deleted.
-    @MainActor
-    func applyReaderCustomBackgroundsSync(_ backgrounds: [ReaderCustomBackground]) {
-        let old = readerCustomBackgrounds
-        let merged = ReaderCustomBackgroundLibrary.uniqued(backgrounds)
-        guard merged != old else { return }
-        readerCustomBackgrounds = merged
-        let removed = Set(old.map(\.id)).subtracting(merged.map(\.id))
-        // Taking a background deleted elsewhere off the reader is the sync's doing, not a
-        // choice made here — noted as one, it would outrank the other device's real one.
-        let wasApplying = isApplyingReadingSettingsSync
-        isApplyingReadingSettingsSync = true
-        defer { isApplyingReadingSettingsSync = wasApplying }
-        dropReferences(toDeleted: removed)
-        reclaimReaderBackgroundPictures(droppedFrom: old)
-    }
-
     // MARK: - Invariants
 
     /// A bound pick as it can be worn: one naming a saved background that is gone — a

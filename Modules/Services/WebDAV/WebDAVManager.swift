@@ -87,7 +87,7 @@ final class WebDAVManager: @MainActor ObservableObject {
     nonisolated private static var deviceId: String { BackupPayload.deviceId }
 
     /// Bound at launch so a restore can reload the live bookshelf without
-    /// requiring an app restart. Mirrors `ICloudSyncManager.bind(bookStore:)`.
+    /// requiring an app restart.
     private weak var boundBookStore: BookStore?
 
     /// Dedicated session for WebDAV. `URLSession.shared` reuses pooled
@@ -117,7 +117,7 @@ final class WebDAVManager: @MainActor ObservableObject {
     }
 
     /// Bind the live bookshelf so `restore()` can refresh it in place. Call once
-    /// at app launch (mirrors the iCloud/Firestore bind in `yuedu_appApp`).
+    /// at app launch.
     func bind(bookStore: BookStore) {
         boundBookStore = bookStore
     }

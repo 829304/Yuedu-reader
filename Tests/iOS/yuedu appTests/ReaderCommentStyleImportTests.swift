@@ -27,8 +27,8 @@ struct ReaderCommentStyleImportTests {
         defer {
             settings.commentCardCustomStyles = old.cards
             settings.commentCardChoices = old.choices
-            settings.applyCommentBubbleSync(styles: old.bubbles)
-            settings.applyCommentBubbleSync(selection: old.selectedBubble)
+            settings.testSetCommentBubbleStyles(old.bubbles)
+            settings.testSetCommentBubbleSelection(old.selectedBubble)
             settings.commentBubblePresetMode = old.mode
             settings.commentBubbleFollowsSourceSVG = old.follows
             settings.commentBubbleScale = old.scale

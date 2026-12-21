@@ -49,8 +49,8 @@ enum ReaderStyleAssetReferences {
         })
     }
 
-    /// Every picture a reading setup shows. iCloud carries the setup as settings that name
-    /// their pictures by ID, so these go along as files (`ICloudSyncManager`).
+    /// Every picture a reading setup shows. A backup carries the setup as settings that name
+    /// their pictures by ID, so these go along as files.
     static func assetIDs(in settings: AppearanceThemeReadingSettings) -> [UUID] {
         var values: [UUID] = []
         if let chapterTitleStyle = settings.chapterTitleStyle {

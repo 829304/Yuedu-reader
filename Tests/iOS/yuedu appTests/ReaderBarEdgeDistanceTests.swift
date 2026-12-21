@@ -54,18 +54,14 @@ struct ReaderBarEdgeDistanceTests {
         #expect(insets.bottom == 38 + ReaderLayoutMetrics.footerHeight + 12)
     }
 
-    @Test("Absolute distances survive layout saving, sync coding and preset import")
+    @Test("Absolute distances survive layout saving and preset import")
     func distancePersistence() throws {
         var layout = ReaderBarLayout.default
         layout.edgeDistances = .init(header: 0, footer: 180)
         let saved = ReaderBarLayoutPersistence.save(current: .default, proposed: layout) { _ in true }
         #expect(saved.didPersist)
         #expect(saved.layout.edgeDistances == layout.edgeDistances)
-        let record = ReaderBarLayoutSyncRecord(layout: saved.layout, modifiedAt: Date(timeIntervalSince1970: 0))
-        let synced = try JSONDecoder().decode(ReaderBarLayoutSyncRecord.self, from: JSONEncoder().encode(record))
-        #expect(synced.layout.edgeDistances == layout.edgeDistances)
-
-        let exported = ReaderBarLayoutMigration.freePositionLayout(from: synced.layout)
+        let exported = ReaderBarLayoutMigration.freePositionLayout(from: saved.layout)
         let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(exported))
         let preset = try ReaderLayoutPresetImporter.decode(data: JSONSerialization.data(withJSONObject: ["readerOverlayLayout": payload]))
         let imported = ReaderBarLayoutMigration.snap(try #require(preset.readerOverlayLayout))

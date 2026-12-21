@@ -280,9 +280,8 @@ struct ReaderBackgroundBindingTests {
         #expect(!settings.readerFollowSystemTheme)
     }
 
-    /// What the reader lets go of or takes up again by itself is not a setting made here:
-    /// noted, every device would hand its own state to the others.
-    @Test func whatTheReaderFollowsByItselfIsNotNoted() {
+    /// What the reader lets go of or takes up again by itself follows the device again.
+    @Test func whatTheReaderFollowsByItselfUpdatesFollowState() {
         let settings = GlobalSettings.shared
         let fixture = Fixture(settings)
         defer { fixture.restore() }
@@ -290,13 +289,11 @@ struct ReaderBackgroundBindingTests {
         settings.appearanceBindReaderTheme = false
         settings.readerFollowSystemTheme = true
         settings.readerDarkMode = false
-        settings.readingSettingSyncRecords = []
 
         settings.setReaderDarkMode(true, deviceIsDark: false)
         #expect(!settings.readerFollowSystemTheme)
         settings.alignReaderDarkMode(deviceIsDark: true, in: .active)
         #expect(settings.readerFollowSystemTheme)
-        #expect(Self.backgroundRecord(settings) == nil)
     }
 
     /// The reading setup is worn again whenever the appearance changes. That must take back
@@ -465,37 +462,6 @@ struct ReaderBackgroundBindingTests {
         try settings.writeReadingSettings(reading, origin: .theme)
         #expect(settings.boundReaderTheme(for: .dark) == .reading(.night))
         #expect(settings.readerCustomBackgroundID == nil)
-    }
-
-    /// iCloud's merged list replaces this device's; a background deleted elsewhere leaves
-    /// the reader and the picks like a local delete does.
-    @Test func aSyncedDeletionLeavesNoReferenceBehind() {
-        let settings = GlobalSettings.shared
-        let fixture = Fixture(settings)
-        defer { fixture.restore() }
-
-        let kept = settings.saveReaderCustomBackground(Self.color("留", 0xFAFAFA))
-        let gone = settings.saveReaderCustomBackground(Self.color("走", 0x101010))
-        _ = settings.wearReaderCustomBackground(gone, over: .white, deviceIsDark: false)
-        settings.setBoundReaderTheme(.custom(gone.id), for: .dark)
-
-        settings.applyReaderCustomBackgroundsSync(settings.readerCustomBackgrounds.filter { $0.id != gone.id })
-        #expect(settings.readerCustomBackgrounds.map(\.id).contains(kept.id))
-        #expect(settings.readerCustomBackground(id: gone.id) == nil)
-        #expect(settings.readerCustomBackgroundID == nil)
-        #expect(settings.boundReaderTheme(for: .dark) == .reading(.night))
-    }
-
-    @Test func thePicturesASyncCarriesAreTheOnesTheListShows() {
-        let one = Self.picture("一")
-        var two = Self.picture("二")
-        two.imageFileName = one.imageFileName
-        let payloads = ICloudSyncManager.readerBackgroundPicturePayloads(
-            [one, two, Self.color("色", 0xABCDEF)]
-        )
-        #expect(payloads.count == 1)
-        #expect(payloads.first?.recordName.hasPrefix("readerbg_") == true)
-        #expect(payloads.first?.localURL.lastPathComponent == one.imageFileName)
     }
 
     // MARK: - Theme packs
@@ -785,114 +751,6 @@ struct ReaderBackgroundBindingTests {
         #expect(restored.name == "照片")
         let restoredURL = try #require(settings.readerBackgroundImageURL(for: restored))
         #expect(FileManager.default.fileExists(atPath: restoredURL.path))
-    }
-
-    // MARK: - 穿哪個背景, across devices
-
-    /// A background picked here is this device's latest setting of the 閱讀背景 row,
-    /// snapshotted with its time — with the built-in background it sits on, when the mode
-    /// it is worn in is held against the device. The reader setting the built-in
-    /// background for the device's appearance by itself is not, and neither is wearing a
-    /// theme's own setup.
-    @Test func pickingABackgroundIsNotedAndFollowingTheSystemIsNot() throws {
-        let settings = GlobalSettings.shared
-        let fixture = Fixture(settings)
-        defer { fixture.restore() }
-        let saved = settings.saveReaderCustomBackground(Self.color("夜色", 0x102030))
-        fixture.savedBackgrounds.append(saved.id)
-        ReaderConfig.shared.theme = .white
-        settings.readingSettingSyncRecords = []
-
-        // A saved tile in the reader, as ReaderQuickThemePanelView wears it, on a device
-        // in dark appearance: the light mode that wears it is held against the device.
-        ReaderConfig.shared.theme = settings.wearReaderCustomBackground(
-            saved, over: ReaderConfig.shared.theme, deviceIsDark: true
-        )
-        let picked = try #require(Self.backgroundRecord(settings))
-        #expect(picked.values.readerBackgroundID == saved.id.uuidString)
-        #expect(picked.values.readerTheme == ReaderTheme.night.rawValue)
-        #expect(picked.values.followsSystemTheme == false)
-        #expect(picked.values.bindsAppearanceReaderTheme == false)
-        #expect(picked.values.fontSize == nil)
-
-        // 跟隨裝置深淺色: turning it on is a setting; the reader then turning 白色 is not.
-        settings.readerFollowSystemTheme = true
-        let following = try #require(Self.backgroundRecord(settings))
-        #expect(following.values.followsSystemTheme == true)
-        #expect(following.values.readerTheme == nil)
-        ReaderConfig.shared.theme = .white
-        #expect(Self.backgroundRecord(settings) == following)
-
-        // Wearing a theme's own setup.
-        var themes = AppearanceThemeReadingSettings()
-        themes.readerTheme = ReaderTheme.sepia.rawValue
-        themes.followsSystemTheme = false
-        let wasApplying = settings.isApplyingAppearanceExtras
-        settings.isApplyingAppearanceExtras = true
-        try settings.writeReadingSettings(themes, origin: .theme)
-        settings.isApplyingAppearanceExtras = wasApplying
-        #expect(Self.backgroundRecord(settings) == following)
-    }
-
-    /// A background from another device is worn — recorded where the background comes
-    /// from, so wearing the setup again keeps it — and stays that device's: nothing here
-    /// notes it again, which would make both devices claim the newest on every sync.
-    @Test func aBackgroundFromAnotherDeviceIsWornWithoutBecomingThisOnes() throws {
-        let settings = GlobalSettings.shared
-        let fixture = Fixture(settings)
-        defer { fixture.restore() }
-        let saved = settings.saveReaderCustomBackground(Self.color("晨光", 0xF0E8D8))
-        fixture.savedBackgrounds.append(saved.id)
-        settings.appearanceBindReaderTheme = true
-        settings.readingSettingSyncRecords = []
-
-        var values = AppearanceThemeReadingSettings()
-        values.readerTheme = ReaderTheme.sepia.rawValue
-        values.readerBackgroundID = saved.id.uuidString
-        values.followsSystemTheme = false
-        values.bindsAppearanceReaderTheme = false
-        values.boundLightReaderTheme = ReaderBoundTheme.followAppearanceTheme.storageValue
-        values.boundDarkReaderTheme = ReaderBoundTheme.reading(.night).storageValue
-        let record = ReadingSettingSyncRecord(
-            item: ReadingSettingsScopeItem.background.rawValue,
-            values: values,
-            editedAt: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-        settings.applyReadingSettingsSync([record], in: .shared)
-
-        #expect(settings.readingSettingSyncRecords == [record])
-        #expect(!settings.appearanceBindReaderTheme)
-        #expect(settings.readerCustomBackgroundID == saved.id)
-        #expect(ReaderTheme.loadPersisted() == .sepia)
-        let resolution = settings.readerBackgroundResolution(mode: .light, wornTheme: ReaderTheme.loadPersisted())
-        #expect(resolution.customBackground?.id == saved.id)
-
-        settings.synchronizeReadingSettings()
-        #expect(settings.readerCustomBackgroundID == saved.id)
-        #expect(ReaderTheme.loadPersisted() == .sepia)
-    }
-
-    /// A background deleted on another device comes off the reader here when the list
-    /// syncs — the sync's doing, so the other device's setting still wins the next merge.
-    @Test func aSyncedDeletionIsNotASettingMadeHere() throws {
-        let settings = GlobalSettings.shared
-        let fixture = Fixture(settings)
-        defer { fixture.restore() }
-        let saved = settings.saveReaderCustomBackground(Self.color("暮色", 0x302010))
-        fixture.savedBackgrounds.append(saved.id)
-        ReaderConfig.shared.theme = settings.wearReaderCustomBackground(
-            saved, over: ReaderConfig.shared.theme, deviceIsDark: false
-        )
-        let before = try #require(Self.backgroundRecord(settings))
-
-        settings.applyReaderCustomBackgroundsSync(settings.readerCustomBackgrounds.filter { $0.id != saved.id })
-
-        #expect(settings.readerCustomBackgroundID == nil)
-        #expect(Self.backgroundRecord(settings) == before)
-    }
-
-    private static func backgroundRecord(_ settings: GlobalSettings) -> ReadingSettingSyncRecord? {
-        settings.readingSettingSyncRecords.first { $0.item == ReadingSettingsScopeItem.background.rawValue }
     }
 
     // MARK: - Helpers

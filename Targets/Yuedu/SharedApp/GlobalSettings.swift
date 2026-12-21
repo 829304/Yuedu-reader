@@ -465,15 +465,6 @@ enum AppearanceColorScheme: String, Equatable {
     }
 }
 
-/// The iCloud-synced 閱讀時螢幕常亮, shaped like `ReaderBarLayoutSyncRecord`: ONE
-/// always-present last-write-wins record under a constant id, since an absent one would
-/// let the merge tombstone that id and undo a switch flipped on another device.
-/// `modifiedAt` advances only when the user flips the switch on that device.
-struct ReaderKeepsScreenAwakeSyncRecord: Codable, Equatable, Sendable {
-    var keepsScreenAwake: Bool
-    var modifiedAt: Date?
-}
-
 // MARK: - Global Settings
 
 /// Every global setting. `@Observable` (it was an `ObservableObject` with 156 `@Published`
@@ -547,7 +538,6 @@ class GlobalSettings {
     private static let commentBubbleCustomStyleNameKey = "yd_comment_bubble_custom_style_name"
     private static let commentBubbleCustomStylesV2Key = "yd_comment_bubble_custom_styles_v2"
     private static let commentBubbleSelectedCustomStyleIDKey = "yd_comment_bubble_selected_custom_style_id"
-    private static let commentBubbleSelectionSyncClockKey = "yd_comment_bubble_selection_sync_clock"
     private static let commentBubbleScaleKey = "yd_comment_bubble_scale"
     private static let commentBubbleMaxCountKey = "yd_comment_bubble_max_count"
     private static let commentBubbleTextScaleKey = "yd_comment_bubble_text_scale"
@@ -577,7 +567,6 @@ class GlobalSettings {
     private static let ttsHighlightBoxStyleKey = "yd_tts_highlight_box_style"
     private static let ttsKeepsScreenAwakeKey = "yd_tts_keeps_screen_awake"
     private static let readerKeepsScreenAwakeKey = "yd_reader_keeps_screen_awake"
-    private static let readerKeepsScreenAwakeSyncClockKey = "yd_reader_keeps_screen_awake_sync_clock"
     private static let ttsSystemVoiceIdentifiersKey = "yd_tts_system_voice_ids"
     private static let ttsMultiRoleEnabledKey = "yd_tts_multi_role_enabled"
     private static let ttsRoleVoicesKey = "yd_tts_role_voices"
@@ -597,10 +586,8 @@ class GlobalSettings {
     private static let readerOverlayLayoutDataKey = "yd_reader_overlay_layout_data"
     private static let readerOverlayLayoutMigrationVersionKey = "yd_reader_overlay_layout_migration_version"
     private static let readerOverlayLayoutCorruptBackupKey = "yd_reader_overlay_layout_corrupt_backup"
-    private static let readerOverlayLayoutSyncClockKey = "yd_reader_overlay_layout_sync_clock"
     private static let readerBarLayoutDataKey = "yd_reader_bar_layout_data"
     private static let readerBarLayoutCorruptBackupKey = "yd_reader_bar_layout_corrupt_backup"
-    private static let readerBarLayoutSyncClockKey = "yd_reader_bar_layout_sync_clock"
     private static let launchImageEnabledKey = "yd_launch_image_enabled"
     private static let launchImageLightFileNameKey = "yd_launch_image_light_file_name"
     private static let launchImageDarkFileNameKey = "yd_launch_image_dark_file_name"
@@ -679,25 +666,11 @@ class GlobalSettings {
         }
     }
     /// 閱讀時螢幕常亮: no auto-lock while a reader is open in the foreground. Off by
-    /// default. Synced through iCloud as a record of its own
-    /// (`ReaderKeepsScreenAwakeSyncRecord`), outside 排版生效範圍: it is about the screen,
-    /// not the page, so no theme carries it.
+    /// default, outside 排版生效範圍: it is about the screen, not the page, so no theme
+    /// carries it.
     var readerKeepsScreenAwake: Bool {
         didSet {
             UserDefaults.standard.set(readerKeepsScreenAwake, forKey: Self.readerKeepsScreenAwakeKey)
-            readerKeepsScreenAwakeSyncClock = Date()
-        }
-    }
-    /// Merge clock for the iCloud-synced 閱讀時螢幕常亮. Advances when the user flips it
-    /// here; a synced value brings the winning device's clock along
-    /// (`applyReaderKeepsScreenAwakeFromSync`), so no device claims a change it did not make.
-    private(set) var readerKeepsScreenAwakeSyncClock: Date? {
-        didSet {
-            if let readerKeepsScreenAwakeSyncClock {
-                UserDefaults.standard.set(readerKeepsScreenAwakeSyncClock, forKey: Self.readerKeepsScreenAwakeSyncClockKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: Self.readerKeepsScreenAwakeSyncClockKey)
-            }
         }
     }
     var letterSpacing: Double {
@@ -870,22 +843,6 @@ class GlobalSettings {
         didSet { UserDefaults.standard.set(readerHeaderFieldPositions, forKey: "yd_reader_header_positions") }
     }
     private(set) var readerOverlayLayout: ReaderOverlayLayout
-    /// Merge clock for the iCloud-synced header/footer layout. Advances only
-    /// when *this device's user* edits the layout, never when a sync applies a
-    /// remote one — otherwise every sync would re-stamp the record as newest and
-    /// the two devices would fight forever. See `ReaderOverlayLayoutSyncRecord`.
-    private(set) var readerOverlayLayoutSyncClock: Date? {
-        didSet {
-            if let readerOverlayLayoutSyncClock {
-                UserDefaults.standard.set(
-                    readerOverlayLayoutSyncClock,
-                    forKey: Self.readerOverlayLayoutSyncClockKey
-                )
-            } else {
-                UserDefaults.standard.removeObject(forKey: Self.readerOverlayLayoutSyncClockKey)
-            }
-        }
-    }
     /// Which info field sits in which of the six header/footer slots.
     ///
     /// Supersedes `readerOverlayLayout` for everything the reader actually draws.
@@ -894,22 +851,6 @@ class GlobalSettings {
     /// never rendered.
     private(set) var readerBarLayout: ReaderBarLayout {
         didSet { recordReadingSettingEdit { $0.barLayout = readerBarLayout } }
-    }
-    /// Merge clock for the iCloud-synced bar layout. Advances only when *this
-    /// device's user* edits the layout, never when a sync applies a remote one —
-    /// otherwise every sync would re-stamp the record as newest and the two
-    /// devices would fight forever. See `ReaderBarLayoutSyncRecord`.
-    private(set) var readerBarLayoutSyncClock: Date? {
-        didSet {
-            if let readerBarLayoutSyncClock {
-                UserDefaults.standard.set(
-                    readerBarLayoutSyncClock,
-                    forKey: Self.readerBarLayoutSyncClockKey
-                )
-            } else {
-                UserDefaults.standard.removeObject(forKey: Self.readerBarLayoutSyncClockKey)
-            }
-        }
     }
     var pageTurnStyle: PageTurnStyle {
         didSet {
@@ -1142,21 +1083,6 @@ class GlobalSettings {
             publishSnapshot()
         }
     }
-    /// iCloud merge clock for the bubble *selection* record. Advances ONLY on
-    /// user actions that change the selection (`selectCommentBubbleCustomStyle`
-    /// / `upsertCommentBubbleCustomStyle` / `deleteCommentBubbleCustomStyle`),
-    /// never on launch-load or on applying a synced selection — otherwise the
-    /// newest-write-wins merge would let a device stamp itself as "newer" every
-    /// launch and clobber the other device's choice.
-    private(set) var commentBubbleSelectionSyncClock: Date? {
-        didSet {
-            if let commentBubbleSelectionSyncClock {
-                UserDefaults.standard.set(commentBubbleSelectionSyncClock, forKey: Self.commentBubbleSelectionSyncClockKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: Self.commentBubbleSelectionSyncClockKey)
-            }
-        }
-    }
     var commentBubbleSelectedCustomStyle: ReaderCommentBubbleCustomStyle? {
         guard let commentBubbleSelectedCustomStyleID else { return nil }
         return commentBubbleCustomStyles.first { $0.id == commentBubbleSelectedCustomStyleID }
@@ -1237,8 +1163,7 @@ class GlobalSettings {
     }
     /// `commentListStyle.css`, read.
     private(set) var commentListSheet: CommentListCSS.Sheet
-    /// The card templates of every kind, in the order they were made. Synced through
-    /// iCloud per template, like the bubble styles.
+    /// The card templates of every kind, in the order they were made.
     var commentCardCustomStyles: [ReaderCommentCardCustomStyle] {
         didSet {
             Self.saveCommentCardCustomStyles(commentCardCustomStyles)
@@ -1246,8 +1171,7 @@ class GlobalSettings {
         }
     }
     /// The saved reading backgrounds, in the order they were made — see
-    /// `ReaderCustomBackground`. Synced through iCloud like the bubble styles, with the
-    /// pictures riding as files. Written through `ReaderCustomBackgroundStore.swift`.
+    /// `ReaderCustomBackground`. Written through `ReaderCustomBackgroundStore.swift`.
     var readerCustomBackgrounds: [ReaderCustomBackground] {
         didSet { Self.saveReaderCustomBackgrounds(readerCustomBackgrounds) }
     }
@@ -1288,9 +1212,10 @@ class GlobalSettings {
     /// without this the restore-baseline-then-apply sequence would immediately
     /// overwrite the extras it is in the middle of applying.
     var isApplyingAppearanceExtras = false
-    /// True while reading settings from another device are being worn: their writes are
-    /// recorded like edits, but none of them is a setting made here.
-    var isApplyingReadingSettingsSync = false
+    /// True while a change made by the app itself (not the user) is being applied to the
+    /// reading setup: its writes are recorded like edits, but must not be captured by the
+    /// open book's own setup override.
+    var isApplyingAutomaticReadingSetting = false
 
     /// The rows worn on 自動: set from the book's 排版基準 and the worn reading style instead
     /// of from their own stored values. The live mirror of the worn setup's
@@ -1686,7 +1611,7 @@ class GlobalSettings {
         typographyRevision &+= 1
     }
 
-    /// Bumped when iCloud brings a reading-background picture whose setting was already in
+    /// Bumped when a restored reading-background picture arrives for a setting already in
     /// place: nothing a view reads changed, but the picture can be drawn now.
     /// `readerBackgroundImageURL(for:)` reads it.
     private(set) var readerBackgroundPicturesRevision = 0
@@ -1989,14 +1914,9 @@ class GlobalSettings {
         didSet { UserDefaults.standard.set(autoChangeSource, forKey: "yd_auto_change_source") }
     }
 
-    /// Auto iCloud sync: merge with iCloud on launch and when backgrounding.
-    var iCloudAutoSync: Bool {
-        didSet { UserDefaults.standard.set(iCloudAutoSync, forKey: "yd_icloud_auto_sync") }
-    }
-
     /// WebDAV 自動同步 (feedback #217): restore a newer backup from another device on the way
     /// to the foreground, back up on the way to the background (`WebDAVAutoSync`). Off until
-    /// turned on: unlike iCloud, a WebDAV restore replaces this device's data.
+    /// turned on: a WebDAV restore replaces this device's data.
     var webDAVAutoSync: Bool {
         didSet { UserDefaults.standard.set(webDAVAutoSync, forKey: "yd_webdav_auto_sync") }
     }
@@ -2231,8 +2151,6 @@ class GlobalSettings {
             followSystemBrightness = UserDefaults.standard.bool(forKey: "yd_follow_sys_brightness")
         }
         readerKeepsScreenAwake = UserDefaults.standard.bool(forKey: Self.readerKeepsScreenAwakeKey)
-        readerKeepsScreenAwakeSyncClock =
-            UserDefaults.standard.object(forKey: Self.readerKeepsScreenAwakeSyncClockKey) as? Date
         letterSpacing =
             (UserDefaults.standard.object(forKey: "yd_letter_spacing") as? Double) ?? 0.0
 
@@ -2350,9 +2268,6 @@ class GlobalSettings {
             hasPersistedLegacySettings: hasPersistedLegacyOverlaySettings
         )
         readerOverlayLayout = overlayResolution.layout
-        readerOverlayLayoutSyncClock = overlayDefaults.object(
-            forKey: Self.readerOverlayLayoutSyncClockKey
-        ) as? Date
         if let corruptData = overlayResolution.corruptData {
             overlayDefaults.set(corruptData, forKey: Self.readerOverlayLayoutCorruptBackupKey)
         }
@@ -2371,9 +2286,6 @@ class GlobalSettings {
             legacyLayout: overlayResolution.layout
         )
         readerBarLayout = barResolution.layout
-        readerBarLayoutSyncClock = overlayDefaults.object(
-            forKey: Self.readerBarLayoutSyncClockKey
-        ) as? Date
         if let corruptData = barResolution.corruptData {
             overlayDefaults.set(corruptData, forKey: Self.readerBarLayoutCorruptBackupKey)
         }
@@ -2527,9 +2439,6 @@ class GlobalSettings {
         commentBubblePresetMode = loadedBubbleMode
         commentBubbleCustomStyles = loadedCustomStyles
         commentBubbleSelectedCustomStyleID = loadedSelectedCustomStyleID
-        commentBubbleSelectionSyncClock = UserDefaults.standard.object(
-            forKey: Self.commentBubbleSelectionSyncClockKey
-        ) as? Date
         if shouldPersistLoadedLibrary {
             Self.saveCommentBubbleCustomStyles(loadedCustomStyles)
             Self.saveCommentBubbleSelectedCustomStyleID(loadedSelectedCustomStyleID)
@@ -2699,8 +2608,6 @@ class GlobalSettings {
             (UserDefaults.standard.object(forKey: "yd_change_source_load_word_count") as? Bool) ?? false
         autoChangeSource =
             (UserDefaults.standard.object(forKey: "yd_auto_change_source") as? Bool) ?? true
-        iCloudAutoSync =
-            (UserDefaults.standard.object(forKey: "yd_icloud_auto_sync") as? Bool) ?? true
         webDAVAutoSync = UserDefaults.standard.bool(forKey: "yd_webdav_auto_sync")
         edgeTtsVoiceID = UserDefaults.standard.string(forKey: "yd_edge_tts_voice_id") ?? EdgeTTSVoice.defaultVoice.id
         httpTtsUrlTemplate = UserDefaults.standard.string(forKey: "yd_http_tts_url_template") ?? ""
@@ -2781,13 +2688,11 @@ class GlobalSettings {
         ) != nil else {
             commentBubbleSelectedCustomStyleID = nil
             commentBubblePresetMode = .builtin
-            stampCommentBubbleSelectionSyncClock()
             return
         }
 
         commentBubbleSelectedCustomStyleID = id
         commentBubblePresetMode = .custom
-        stampCommentBubbleSelectionSyncClock()
     }
 
     func upsertCommentBubbleCustomStyle(_ style: ReaderCommentBubbleCustomStyle) {
@@ -2799,7 +2704,6 @@ class GlobalSettings {
         )
         commentBubbleSelectedCustomStyleID = style.id
         commentBubblePresetMode = .custom
-        stampCommentBubbleSelectionSyncClock()
     }
 
     func deleteCommentBubbleCustomStyle(id: UUID) {
@@ -2812,7 +2716,6 @@ class GlobalSettings {
         guard wasSelected else { return }
         commentBubbleSelectedCustomStyleID = nil
         commentBubblePresetMode = .builtin
-        stampCommentBubbleSelectionSyncClock()
     }
 
     /// Adds or replaces a style in the shared library *without* wearing it — an
@@ -2829,8 +2732,7 @@ class GlobalSettings {
     /// to a custom mode with nothing to draw.
     func applyCommentBubbleChoice(
         presetMode: ReaderCommentBubblePresetMode,
-        customStyleID: UUID?,
-        stampsSyncClock: Bool
+        customStyleID: UUID?
     ) {
         let validID = ReaderCommentBubbleCustomStyleLibrary.validatedSelectedID(
             customStyleID,
@@ -2838,54 +2740,8 @@ class GlobalSettings {
         )
         let mode: ReaderCommentBubblePresetMode =
             presetMode == .custom && validID == nil ? .builtin : presetMode
-        let changed = commentBubbleSelectedCustomStyleID != validID || commentBubblePresetMode != mode
         if commentBubbleSelectedCustomStyleID != validID { commentBubbleSelectedCustomStyleID = validID }
         if commentBubblePresetMode != mode { commentBubblePresetMode = mode }
-        if changed, stampsSyncClock { stampCommentBubbleSelectionSyncClock() }
-    }
-
-    /// Applies the iCloud-merged bubble style list (per-item last-write-wins).
-    /// Does NOT re-stamp `updatedAt` — the merged values carry their own merge
-    /// clock from the winning device.
-    @MainActor
-    func applyCommentBubbleSync(styles: [ReaderCommentBubbleCustomStyle]) {
-        var updates = SettingsUpdateBatch(self, reason: "bubbleStyles")
-        defer { updates.finish() }
-        updates.set(\.commentBubbleCustomStyles, ReaderCommentBubbleCustomStyleLibrary.uniqued(styles), field: "commentBubbleCustomStyles")
-        // Keep the invariant that select/delete maintain: a .custom selection
-        // must point at a style that actually exists.
-        guard commentBubblePresetMode == .custom,
-              let selectedID = commentBubbleSelectedCustomStyleID,
-              ReaderCommentBubbleCustomStyleLibrary.validatedSelectedID(selectedID, in: commentBubbleCustomStyles) == nil
-        else { return }
-        updates.set(\.commentBubbleSelectedCustomStyleID, nil, field: "commentBubbleSelectedCustomStyleID")
-        updates.set(\.commentBubblePresetMode, .builtin, field: "commentBubblePresetMode")
-    }
-
-    /// Applies the iCloud-merged bubble selection (single last-write-wins
-    /// record). Mirroring the user picking a style: a synced selection becomes
-    /// the active custom bubble; a cleared selection falls back to builtin when
-    /// the custom mode was active. Never touches the sync clock.
-    @MainActor
-    func applyCommentBubbleSync(selection: UUID?) {
-        var updates = SettingsUpdateBatch(self, reason: "bubbleSelection")
-        defer { updates.finish() }
-        guard let selection else {
-            guard commentBubblePresetMode == .custom else { return }
-            updates.set(\.commentBubbleSelectedCustomStyleID, nil, field: "commentBubbleSelectedCustomStyleID")
-            updates.set(\.commentBubblePresetMode, .builtin, field: "commentBubblePresetMode")
-            return
-        }
-        guard ReaderCommentBubbleCustomStyleLibrary.validatedSelectedID(
-            selection,
-            in: commentBubbleCustomStyles
-        ) != nil else { return }
-        updates.set(\.commentBubbleSelectedCustomStyleID, selection, field: "commentBubbleSelectedCustomStyleID")
-        updates.set(\.commentBubblePresetMode, .custom, field: "commentBubblePresetMode")
-    }
-
-    private func stampCommentBubbleSelectionSyncClock() {
-        commentBubbleSelectionSyncClock = Date()
     }
 
     private static func saveCommentBubbleCustomStyles(
@@ -3019,42 +2875,6 @@ class GlobalSettings {
         chapterTitleCustomPresets = chapterTitleCustomPresets.filter { $0.id != id }
     }
 
-    @discardableResult
-    func saveReaderOverlayLayout(_ proposedLayout: ReaderOverlayLayout) -> Bool {
-        persistReaderOverlayLayout(proposedLayout, stampsSyncClock: true)
-    }
-
-    /// Applies the iCloud-merged header/footer layout. Deliberately does **not**
-    /// stamp the sync clock: the merged value already carries the winning
-    /// device's timestamp, and re-stamping it here would make every device
-    /// declare itself newest on the next pass.
-    func applyReaderOverlayLayoutFromSync(_ layout: ReaderOverlayLayout, modifiedAt: Date?) {
-        guard layout != readerOverlayLayout || modifiedAt != readerOverlayLayoutSyncClock else {
-            return
-        }
-        guard persistReaderOverlayLayout(layout, stampsSyncClock: false) else { return }
-        readerOverlayLayoutSyncClock = modifiedAt
-    }
-
-    @discardableResult
-    private func persistReaderOverlayLayout(
-        _ proposedLayout: ReaderOverlayLayout,
-        stampsSyncClock: Bool
-    ) -> Bool {
-        let result = ReaderOverlayLayoutPersistence.save(
-            current: readerOverlayLayout,
-            proposed: proposedLayout
-        ) { data in
-            Self.persistReaderOverlayLayoutData(data)
-        }
-        guard result.didPersist else { return false }
-        readerOverlayLayout = result.layout
-        if stampsSyncClock {
-            readerOverlayLayoutSyncClock = Date()
-        }
-        return true
-    }
-
     private static func persistReaderOverlayLayoutData(
         _ data: Data,
         defaults: UserDefaults = .standard
@@ -3070,58 +2890,19 @@ class GlobalSettings {
 
     @discardableResult
     func saveReaderBarLayout(_ proposedLayout: ReaderBarLayout) -> Bool {
-        persistReaderBarLayout(proposedLayout, stampsSyncClock: true)
+        persistReaderBarLayout(proposedLayout)
     }
 
     /// A theme switch or an import laying a stored layout over the live one. Same
-    /// persistence as an edit; a theme switch passes `stampsSyncClock: false`, since it
-    /// is this device changing *which* layout it wears rather than the user editing
-    /// one — stamping would push the theme's layout to every other device as the
-    /// newest edit.
+    /// persistence as an edit, for a change that is this device choosing *which* layout
+    /// it wears rather than the user editing one.
     @discardableResult
-    func writeReaderBarLayout(_ layout: ReaderBarLayout, stampsSyncClock: Bool) -> Bool {
-        persistReaderBarLayout(layout, stampsSyncClock: stampsSyncClock)
-    }
-
-    /// Applies the iCloud-merged bar layout. Deliberately does **not** stamp the
-    /// sync clock: the merged value already carries the winning device's
-    /// timestamp, and re-stamping it here would make every device declare itself
-    /// newest on the next pass.
-    ///
-    /// Recorded in the reading setup, so the next theme sync keeps it, but not noted as a
-    /// setting made here (`isApplyingReadingSettingsSync`). Noted, it was this device's
-    /// newest 頁首頁尾 row (`noteReadingSettingSync`), and every other device took this
-    /// one's header and footer settings with it (2026-10-05).
-    ///
-    /// - Returns: false when the layout could not be stored, and was not applied.
-    @discardableResult
-    func applyReaderBarLayoutFromSync(_ layout: ReaderBarLayout, modifiedAt: Date?) -> Bool {
-        guard layout != readerBarLayout || modifiedAt != readerBarLayoutSyncClock else {
-            return true
-        }
-        let wasApplying = isApplyingReadingSettingsSync
-        isApplyingReadingSettingsSync = true
-        defer { isApplyingReadingSettingsSync = wasApplying }
-        guard persistReaderBarLayout(layout, stampsSyncClock: false) else { return false }
-        readerBarLayoutSyncClock = modifiedAt
-        return true
-    }
-
-    /// Applies the iCloud-merged 閱讀時螢幕常亮 with the clock it won by. A reader on screen
-    /// follows at once (`ReaderView` watches the setting).
-    func applyReaderKeepsScreenAwakeFromSync(_ record: ReaderKeepsScreenAwakeSyncRecord) {
-        guard record.keepsScreenAwake != readerKeepsScreenAwake
-            || record.modifiedAt != readerKeepsScreenAwakeSyncClock else { return }
-        readerKeepsScreenAwake = record.keepsScreenAwake
-        // After the value, whose didSet stamped this device's clock as if flipped here.
-        readerKeepsScreenAwakeSyncClock = record.modifiedAt
+    func writeReaderBarLayout(_ layout: ReaderBarLayout) -> Bool {
+        persistReaderBarLayout(layout)
     }
 
     @discardableResult
-    private func persistReaderBarLayout(
-        _ proposedLayout: ReaderBarLayout,
-        stampsSyncClock: Bool
-    ) -> Bool {
+    private func persistReaderBarLayout(_ proposedLayout: ReaderBarLayout) -> Bool {
         let result = ReaderBarLayoutPersistence.save(
             current: readerBarLayout,
             proposed: proposedLayout
@@ -3130,9 +2911,6 @@ class GlobalSettings {
         }
         guard result.didPersist else { return false }
         readerBarLayout = result.layout
-        if stampsSyncClock {
-            readerBarLayoutSyncClock = Date()
-        }
         return true
     }
 

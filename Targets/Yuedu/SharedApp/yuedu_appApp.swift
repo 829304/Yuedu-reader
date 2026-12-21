@@ -15,15 +15,9 @@ struct yuedu_appApp: App {
     @StateObject private var subscriptionStore = SubscriptionStore.shared
     @StateObject private var bookSourceDeepLinkHandler = BookSourceDeepLinkHandler()
     @Environment(\.scenePhase) private var scenePhase
-    /// Set when the scene reaches the background, consumed by the next `.active`: only a
-    /// return from the background merges with the cloud. `.active` also follows every
-    /// `.inactive` — Control Center, a system alert, the app switcher left open — and none of
-    /// those is a time another device can have moved the reading on.
-    @State private var resumesFromBackground = false
-    /// Set by launch, whose own sync-then-refresh (`syncThenRefreshChapters`) owns the first
-    /// chapter check; consumed by the first `.active`, which would otherwise start the check
-    /// at once — beside the launch sync, while it is still on its way — and take the
-    /// throttle's allowance from the one ordered after it.
+    /// Set by launch, whose own refresh (`refreshChapters`) owns the first chapter check;
+    /// consumed by the first `.active`, which would otherwise start the check at once and
+    /// take the throttle's allowance from the one ordered after it.
     @State private var launchOwnsChapterRefresh = false
 
     #if DEBUG
@@ -103,7 +97,7 @@ struct yuedu_appApp: App {
         // shared and per-theme stores over those keys, so a value an earlier run left there
         // (a scroll-mode test's) would win. Emptied, the next read captures them from the keys.
         if ProcessInfo.processInfo.arguments.contains("-reset-reading-settings") {
-            for key in GlobalSettings.readingSettingsStoreKeys + [GlobalSettings.readingSettingSyncRecordsKey] {
+            for key in GlobalSettings.readingSettingsStoreKeys {
                 UserDefaults.standard.removeObject(forKey: key)
                 // Only the app's own domain empties. A simulator can also hold the app's keys in
                 // its device-level preferences (`simctl spawn … defaults write` without the
@@ -284,7 +278,6 @@ struct yuedu_appApp: App {
                             .appendingPathComponent("discover_cache")
                         try? FileManager.default.removeItem(at: dir)
                     }
-                    ICloudSyncManager.shared.bind(bookStore: bookStore)
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
                     WebDAVManager.shared.bind(bookStore: bookStore)
                     LocalBackupManager.shared.bind(bookStore: bookStore)
@@ -333,9 +326,9 @@ struct yuedu_appApp: App {
                     BookSourceStore.shared.whenLoaded { [bookStore] _ in
                         Task { await bookStore.returnTextDeclaredComicsToTextReader() }
                     }
-                    // Seamless iCloud: merge with the cloud on launch, then look for new chapters.
+                    // Look for new chapters on launch; the first `.active` leaves it to this.
                     launchOwnsChapterRefresh = true
-                    syncThenRefreshChapters(syncReason: GlobalSettings.shared.iCloudAutoSync ? "launch" : nil)
+                    refreshChapters()
                 }
         }
         // On the scene, not on the window's content: SwiftUI does not update a view out of the
@@ -358,11 +351,10 @@ struct yuedu_appApp: App {
                 // reliable moment to get buffered log lines onto disk.
                 switch newPhase {
                 case .background:
-                    resumesFromBackground = true
                     DiagnosticLog.shared.noteEnteredBackground()
-                    // Book-source persistence moved off the main thread to stop iCloud
-                    // sync blowing the scene-update watchdog; the cost is that a save
-                    // issued moments ago may still be in flight. This is the last
+                    // Book-source persistence moved off the main thread so a large
+                    // library save cannot blow the scene-update watchdog; the cost is that
+                    // a save issued moments ago may still be in flight. This is the last
                     // reliable moment to let it land.
                     BookSourceStore.shared.flushPendingWrites()
                     SourcePerfTrace.span("openIn.inbox.clean", thresholdMs: 5) {
@@ -396,25 +388,14 @@ struct yuedu_appApp: App {
                         await AppDependencies.live.offlineDownloadManager
                             .reconcileInterruptedDownloads(store: bookStore)
                     }
-                    // Back from the background, merge with the cloud before the book on
-                    // screen is read on: another device may have moved it on while this
-                    // one was suspended, unaware (feedback #6: read to 15% on an
-                    // iPhone, the iPad that had only been suspended opened chapter 1).
-                    // Returning to the foreground also checks online books for new
-                    // chapters (throttled). Cold launch already kicked one off in
-                    // onAppear, after its sync; the first `.active` leaves it to that.
-                    let syncReason = resumesFromBackground && GlobalSettings.shared.iCloudAutoSync
-                        ? "foreground" : nil
-                    resumesFromBackground = false
+                    // Returning to the foreground checks online books for new chapters
+                    // (throttled). Cold launch already kicked one off in onAppear; the first
+                    // `.active` leaves it to that.
                     let launchRefreshes = launchOwnsChapterRefresh
                     launchOwnsChapterRefresh = false
-                    if syncReason != nil || !launchRefreshes {
-                        syncThenRefreshChapters(syncReason: syncReason)
+                    if !launchRefreshes {
+                        refreshChapters()
                     }
-                }
-                // Seamless iCloud: push/merge when leaving the app, in background time.
-                if newPhase == .background, GlobalSettings.shared.iCloudAutoSync {
-                    ICloudSyncManager.shared.syncOnTheWayToTheBackground()
                 }
             }
         }
@@ -430,27 +411,13 @@ struct yuedu_appApp: App {
         bookSourceDeepLinkHandler.handle(url: url)
     }
 
-    /// The iCloud sync named by `syncReason` (none when nil), and the automatic chapter check
-    /// after it — never side by side. The sync applies the shelf it merged only if the shelf
-    /// did not change during the round trip (`BookStore.snapshotForSync`), and the check
-    /// changes every online book it finds new chapters for: run together, it voided the very
-    /// merge that brings another device's reading progress, which then waited for a later
-    /// sync. `metadataFill` changes the shelf in the foreground too and is not ordered here.
-    private func syncThenRefreshChapters(syncReason: String?) {
-        Task {
-            if let syncReason {
-                do {
-                    try await ICloudSyncManager.shared.sync(reason: syncReason)
-                } catch {
-                    AppLogger.sync("sync(\(syncReason)) ended: \(error.localizedDescription)", level: .notice)
-                }
-            }
-            // `.utility`: this walks every online book's table of contents through
-            // its source's bridge, and a chapter the reader opens meanwhile must
-            // not wait behind it (`BookSourceSession`'s turn queue).
-            Task(priority: .utility) {
-                await ChapterUpdater.refreshAll(bookStore: bookStore, auto: true)
-            }
+    /// The automatic chapter check after launch and on returning to the foreground.
+    /// `.utility`: this walks every online book's table of contents through its source's
+    /// bridge, and a chapter the reader opens meanwhile must not wait behind it
+    /// (`BookSourceSession`'s turn queue).
+    private func refreshChapters() {
+        Task(priority: .utility) {
+            await ChapterUpdater.refreshAll(bookStore: bookStore, auto: true)
         }
     }
 }

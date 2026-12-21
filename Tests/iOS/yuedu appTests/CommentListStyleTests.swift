@@ -106,10 +106,8 @@ struct CommentListStyleTests {
         let settings = GlobalSettings.shared
         let stores = ReadingSettingsStoresSnapshot()
         let saved = settings.commentListStyle
-        let records = settings.readingSettingSyncRecords
         defer {
             settings.commentListStyle = saved
-            settings.readingSettingSyncRecords = records
             stores.restore()
         }
 
@@ -126,42 +124,19 @@ struct CommentListStyleTests {
         #expect(settings.commentListSheet.declarations(for: .name, isDark: false).color != nil)
     }
 
-    @Test("a theme carries the list's style, and one from before it leaves the list as it was")
+    @Test("a theme carries the list's style")
     func themeCarriesIt() throws {
         let settings = GlobalSettings.shared
         let stores = ReadingSettingsStoresSnapshot()
         let saved = settings.commentListStyle
-        let records = settings.readingSettingSyncRecords
         defer {
             settings.commentListStyle = saved
-            settings.readingSettingSyncRecords = records
             stores.restore()
         }
-        settings.readingSettingSyncRecords = []
 
         let mine = CommentListStyle(cornerRadius: 6, css: ".user { color: #c00; }")
         settings.commentListStyle = mine
         #expect(settings.currentCommentBubbleSettings.list == mine)
         #expect(settings.commentListSheet.declarations(for: .name, isDark: false).color != nil, "the stylesheet is read when set")
-        let noted = try #require(settings.readingSettingSyncRecords.first { $0.item == "commentBubble" })
-        #expect(noted.values.commentBubble?.list == mine, "an edit is noted on the 段評氣泡 row")
-
-        var arriving = AppearanceThemeReadingSettings()
-        var bubble = settings.currentCommentBubbleSettings
-        bubble.list = CommentListStyle(avatarSize: 500, css: "glass: true;")
-        arriving.commentBubble = bubble
-        settings.applyReadingSettingsSync([
-            ReadingSettingSyncRecord(item: "commentBubble", values: arriving, editedAt: Date(timeIntervalSince1970: 1_900_000_000)),
-        ], in: .shared)
-        #expect(settings.commentListStyle == CommentListStyle(avatarSize: 60, css: "glass: true;"),
-                "worn, its values bounded first")
-        #expect(settings.commentListSheet.declarations(for: .card, isDark: false).glass == true)
-
-        bubble.list = nil
-        arriving.commentBubble = bubble
-        settings.applyReadingSettingsSync([
-            ReadingSettingSyncRecord(item: "commentBubble", values: arriving, editedAt: Date(timeIntervalSince1970: 1_900_000_100)),
-        ], in: .shared)
-        #expect(settings.commentListStyle.css == "glass: true;", "a setup without one changes nothing")
     }
 }

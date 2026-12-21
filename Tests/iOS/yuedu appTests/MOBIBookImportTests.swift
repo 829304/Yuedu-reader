@@ -73,14 +73,6 @@ struct MOBIBookImportTests {
         #expect(!book.isConvertedAtImport)
     }
 
-    @Test("iCloud syncs a MOBI book's EPUB, its original and its cover")
-    func syncedFiles() {
-        var book = ReadingBook(title: "題", source: "local_epub", contentFilename: "book.epub")
-        book.coverImagePath = "book_cover.jpg"
-        book.mobi = MOBIBookSource(originalFilename: "book.mobi.azw3", kind: .kf8)
-        #expect(ICloudSyncManager.syncableFiles(for: book).map(\.name) == ["book.epub", "book.mobi.azw3", "book_cover.jpg"])
-    }
-
     @Test("deleting the book deletes its original too")
     func delete() async throws {
         try await withStore { store, root in

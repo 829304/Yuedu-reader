@@ -92,7 +92,6 @@ struct OnboardingContent: Equatable {
                     : "內建 Open Library、Bangumi、AniList、openBD 等官方模組，也能自己加入更多"),
                 Row(titleKey: "遠端書庫", textKey: "連接 WebDAV、OPDS 或 Calibre，新書會出現在首頁的最新"),
                 Row(titleKey: "本機檔案", textKey: "TXT、EPUB、PDF、漫畫和有聲書，也能用電腦傳書從 Calibre 傳過來"),
-                Row(titleKey: "iCloud 同步", textKey: "書籍、閱讀進度、來源配置和閱讀設定，在你的裝置之間同步"),
             ]
         )
 

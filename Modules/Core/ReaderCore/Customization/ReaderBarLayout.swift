@@ -515,20 +515,3 @@ struct ReaderBarLayout: Codable, Equatable, Sendable {
             ?? ReaderBarEdgeDistances()
     }
 }
-
-// MARK: - Sync
-
-/// The iCloud-synced bar layout, replacing `ReaderOverlayLayoutSyncRecord`.
-///
-/// Synced as ONE always-present last-write-wins record for the same reason the
-/// free-position layout was: an *absent* record lets the merge's local-deletion
-/// loop tombstone the constant record id with `now` and destroy a layout a second
-/// device had just edited. `modifiedAt` advances only when the user edits the
-/// layout on that device.
-///
-/// Slots are symbolic, so unlike normalized coordinates they carry across screen
-/// sizes with no interpretation at all — an iPhone's 頁腳靠左 is an iPad's 頁腳靠左.
-struct ReaderBarLayoutSyncRecord: Codable, Equatable, Sendable {
-    var layout: ReaderBarLayout
-    var modifiedAt: Date?
-}

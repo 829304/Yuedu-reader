@@ -376,46 +376,6 @@ struct ShelfWorkTests {
         }
     }
 
-    @Test("the merged copy's deletion becomes an iCloud tombstone")
-    func mergedCopyIsTombstoned() async throws {
-        try await withFixture { store, positions, _ in
-            let older = store.addOnlineBook(
-                name: "三體", author: "劉慈欣", sourceId: sourceA.id,
-                bookInfoURL: "https://shelf-work-a.test/book", chapters: listA
-            )
-            let newer = store.addOnlineBook(
-                name: "三體", author: "劉慈欣", sourceId: sourceB.id,
-                bookInfoURL: "https://shelf-work-b.test/book", chapters: listB
-            )
-            setLastOpened(store, older.id, Date(timeIntervalSince1970: 1_000))
-            setLastOpened(store, newer.id, Date(timeIntervalSince1970: 2_000))
-            let synced = Date(timeIntervalSince1970: 3_000)
-            // Both were synced before the merge; the cloud still has the older copy.
-            let shadow = [
-                older.id.uuidString: SyncShadowEntry(updatedAt: synced, hash: "old", deleted: false),
-                newer.id.uuidString: SyncShadowEntry(updatedAt: synced, hash: "new", deleted: false),
-            ]
-            let remote = store.books.map {
-                SyncRecord(id: $0.id.uuidString, value: $0, updatedAt: synced, deleted: false)
-            }
-
-            await ShelfWorkMerger(store: store, positionStore: positions).mergeDuplicates()
-
-            let result = ICloudSyncManager.resolveMerge(
-                local: store.books,
-                remote: remote,
-                shadow: shadow,
-                id: { $0.id.uuidString },
-                hash: { $0.id == newer.id ? "new" : "old" },
-                fallbackUpdatedAt: { $0.addedDate },
-                now: Date(timeIntervalSince1970: 4_000)
-            )
-            #expect(result.shadow[older.id.uuidString]?.deleted == true)
-            #expect(!result.values.contains { $0.id == older.id })
-            #expect(result.values.contains { $0.id == newer.id })
-        }
-    }
-
     @Test("the survivor is the same whatever order the shelf is in; ties go to the lower id")
     func survivorIsDeterministic() async throws {
         try await withFixture { store, _, _ in

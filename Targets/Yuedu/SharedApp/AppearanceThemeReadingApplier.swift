@@ -336,8 +336,7 @@ extension GlobalSettings {
     /// this with the one field it set; it is a no-op while a setup is being applied.
     ///
     /// A setting that follows the theme is recorded on the worn theme, per field, so the
-    /// theme keeps saying nothing about the rest. A shared one goes into 全域. The edit is
-    /// also noted as this device's latest setting of its row, which iCloud syncs.
+    /// theme keeps saying nothing about the rest. A shared one goes into 全域.
     func recordReadingSettingEdit(_ mutate: (inout AppearanceThemeReadingSettings) -> Void) {
         guard !isApplyingAppearanceExtras else { return }
         var edit = AppearanceThemeReadingSettings()
@@ -355,11 +354,9 @@ extension GlobalSettings {
             edit = shown.overlaid(with: edit)
         }
         edit = edit.withImpliedExplicitRows()
-        if let book = bookReadingOverride, !isApplyingReadingSettingsSync {
+        if let book = bookReadingOverride, !isApplyingAutomaticReadingSetting {
             // The open book has a setup of its own: the edit is the book's, and neither
-            // the theme, the shared setup nor the other devices hear of it. Rows arriving
-            // from another device are the library's, never this book's: they go on to the
-            // stores below, and show once the book's own setup is out of the way.
+            // the theme nor the shared setup hears of it.
             let updated = book.overlaid(with: edit)
             if updated != book {
                 bookReadingOverride = updated
@@ -369,10 +366,6 @@ extension GlobalSettings {
         }
         let items = edit.items
         guard !items.isEmpty else { return }
-        if !isApplyingReadingSettingsSync {
-            noteReadingSettingSync(edit)
-        }
-
         let themeItems = items.intersection(readingSettingsScope.themeItems)
         let sharedItems = items.subtracting(themeItems)
         if !sharedItems.isEmpty {
@@ -485,7 +478,6 @@ extension GlobalSettings {
         _ reading: AppearanceThemeReadingSettings,
         origin: ReadingSettingsWriteOrigin
     ) throws {
-        let stamps = origin == .userImport
         var changed = false
         func assign<Value: Equatable>(_ path: ReferenceWritableKeyPath<GlobalSettings, Value>, _ value: Value?) {
             guard let value, self[keyPath: path] != value else { return }
@@ -494,7 +486,7 @@ extension GlobalSettings {
         }
 
         if let layout = reading.barLayout, layout != readerBarLayout {
-            if writeReaderBarLayout(layout, stampsSyncClock: stamps) {
+            if writeReaderBarLayout(layout) {
                 changed = true
             } else {
                 AppLogger.error("⟐ reading setup: header/footer layout not stored", context: [
@@ -587,8 +579,7 @@ extension GlobalSettings {
             if commentBubblePresetMode != mode || commentBubbleSelectedCustomStyleID != bubble.customStyleID {
                 applyCommentBubbleChoice(
                     presetMode: mode,
-                    customStyleID: bubble.customStyleID,
-                    stampsSyncClock: stamps
+                    customStyleID: bubble.customStyleID
                 )
                 changed = true
             }

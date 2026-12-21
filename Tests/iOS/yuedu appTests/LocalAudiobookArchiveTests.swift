@@ -173,24 +173,6 @@ struct LocalChapterAudioProviderTests {
     }
 }
 
-@Suite("iCloud audio sync exclusion")
-struct ICloudAudioSyncExclusionTests {
-
-    @Test("audio content is excluded but cover remains syncable")
-    func audioContentExcluded() {
-        var audio = ReadingBook(title: "Audio", source: "local_audio", contentFilename: "local_audio/book")
-        audio.contentPipelineKind = .audio
-        audio.coverImagePath = "audio-cover.jpg"
-
-        var text = ReadingBook(title: "Text", source: "local", contentFilename: "book.txt")
-        text.coverImagePath = "text-cover.jpg"
-
-        #expect(ICloudSyncManager.syncableContentFilename(for: audio) == nil)
-        #expect(audio.coverImagePath == "audio-cover.jpg")
-        #expect(ICloudSyncManager.syncableContentFilename(for: text) == "book.txt")
-    }
-}
-
 @Suite("BookStore audiobook import")
 @MainActor
 struct BookStoreAudiobookImportTests {

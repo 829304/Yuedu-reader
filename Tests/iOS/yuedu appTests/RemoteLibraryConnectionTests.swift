@@ -80,19 +80,6 @@ struct RemoteLibraryConnectionTests {
             try WebDAVBrowseClient.parseListing(data: Data("<html/>".utf8), collectionURL: URL(string: "https://example.com/dav/")!)
         }
     }
-    @Test("iCloud excludes remote caches and unshelved files but includes explicit shelf downloads")
-    func binarySyncExcludesCache() {
-        var book = ReadingBook(title: "Remote", source: "local_epub", contentFilename: "__remote_cache__/book.epub")
-        let format = RemoteLibraryFormat(url: URL(string: "https://example.com/book.epub")!, fileExtension: "epub", mimeType: "application/epub+zip")
-        book.remoteSource = RemoteBookReference(connectionID: "connection", entryID: "entry", format: format)
-        book.remoteSource?.cachedFilename = book.contentFilename
-        #expect(ICloudSyncManager.syncableContentFilename(for: book) == nil)
-        book.remoteSource?.offlineFilename = "owned.epub"
-        #expect(ICloudSyncManager.syncableContentFilename(for: book) == "owned.epub")
-        book.isInBookshelf = false
-        #expect(ICloudSyncManager.syncableContentFilename(for: book) == nil)
-    }
-
     @Test("WebDAV backup excludes unshelved records and automatic cache pointers")
     func webDAVBackupScope() throws {
         var shelf = ReadingBook(title: "Shelf", source: "local_epub", contentFilename: "__remote_cache__/device/book.epub")

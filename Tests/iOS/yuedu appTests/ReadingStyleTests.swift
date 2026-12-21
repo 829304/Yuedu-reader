@@ -385,28 +385,6 @@ struct ReadingStyleTests {
         settings.clearBookReadingOverride(bookID: book)
     }
 
-    /// Another device's rows are the library's. They are stored there and never become
-    /// part of the open book's own setup.
-    @Test func rowsFromAnotherDeviceNeverLandInTheOpenBook() {
-        let fixture = Fixture()
-        defer { fixture.restore() }
-        fixture.reset()
-        let settings = GlobalSettings.shared
-        let book = UUID()
-        var stored: AppearanceThemeReadingSettings?
-        settings.setBookReadingOverride(AppearanceThemeReadingSettings(), bookID: book) { stored = $0 }
-
-        var values = AppearanceThemeReadingSettings()
-        values.letterSpacing = 3
-        settings.applyReadingSettingsSync([
-            ReadingSettingSyncRecord(item: "letterSpacing", values: values, editedAt: Date()),
-        ], in: .layout)
-        #expect(stored == nil)
-        #expect(settings.bookReadingOverride?.letterSpacing == nil)
-        #expect(settings.themeReadingSettings(themeID: settings.readingSettingsThemeID)?.letterSpacing == 3)
-        settings.clearBookReadingOverride(bookID: book)
-    }
-
     /// A book is the kind its first open worked out, on every open after — and 直排 or
     /// 橫排 Japanese by how it is being read.
     @Test func aBookKeepsTheBaselineItsFirstOpenGaveIt() {

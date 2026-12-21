@@ -40,7 +40,7 @@ Yuedu 是一個專注於高品質本地與開放閱讀體驗的開源閱讀應�
 | **內容** | 本地書庫 · WebDAV · OPDS · Calibre · RSS · 來源配置（Legado 格式，含影片） · 模組 · 公有領域書庫（古騰堡計畫、青空文庫） |
 | **探索** | 自己編排的探索首頁 · 一次搜尋書架、來源配置、遠端書庫與模組 · 每部作品一頁作品詳情 · AI 推薦 |
 | **閱讀** | 直排 · 全書搜尋 · 語音朗讀 · 主題與主題包 · 高亮與筆記 · 書籤 |
-| **更多** | 閱讀統計 · iCloud 同步 · 小工具 · iPad 與 iPhone 橫向 |
+| **更多** | 閱讀統計 · 備份與同步 · 小工具 · iPad 與 iPhone 橫向 |
 
 ## 為什麼用 CoreText，而非 WebView
 
@@ -57,7 +57,7 @@ Parsers (EPUB / MOBI → EPUB / PDF / TXT / Markdown / CBZ / RSS / Audio)
   ↓
 Content (Local · Sources · Modules · OPDS / WebDAV / Calibre)
   ↓
-Storage (local-first) · Sync (iCloud / WebDAV)
+Storage (local-first) · Sync (WebDAV)
 ```
 
 ## 資料夾結構
