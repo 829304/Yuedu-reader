@@ -8,6 +8,44 @@ import UIKit
 struct RemoteLibraryHTTPTests {
     private let base = URL(string: "https://library.example/proxy/opds")!
 
+    @Test("a transient feed failure is retried before failing")
+    func transientFeedRetry() async throws {
+        let http = fixtureClient()
+        let client = OPDSClient(httpClient: http)
+        let requests = Locked(0)
+        LibraryHTTPProtocol.handler = { _ in
+            let count = requests.withLock { $0 += 1; return $0 }
+            if count == 1 { throw URLError(.timedOut) }
+            return (200, [:], Data("<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Recovered</title></feed>".utf8))
+        }
+        let feed = try await client.fetchFeed(base)
+        #expect(feed.title == "Recovered")
+        #expect(requests.withLock { $0 } == 2)
+
+        let statusRequests = Locked(0)
+        LibraryHTTPProtocol.handler = { _ in
+            let count = statusRequests.withLock { $0 += 1; return $0 }
+            if count == 1 { return (503, [:], Data()) }
+            return (200, [:], Data("<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Retried</title></feed>".utf8))
+        }
+        let retried = try await client.fetchFeed(base)
+        #expect(retried.title == "Retried")
+        #expect(statusRequests.withLock { $0 } == 2)
+    }
+
+    @Test("authentication failures are not retried")
+    func authenticationIsNotRetried() async throws {
+        let http = fixtureClient()
+        let client = OPDSClient(httpClient: http)
+        let requests = Locked(0)
+        LibraryHTTPProtocol.handler = { _ in
+            requests.withLock { $0 += 1 }
+            return (401, [:], Data("Login".utf8))
+        }
+        await #expect(throws: OPDSError.self) { try await client.fetchFeed(base) }
+        #expect(requests.withLock { $0 } == 1)
+    }
+
     @Test func feedRequestCountAndErrors() async throws {
         let http = fixtureClient()
         let client = OPDSClient(httpClient: http)

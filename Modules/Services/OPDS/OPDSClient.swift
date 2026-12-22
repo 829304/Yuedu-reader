@@ -184,23 +184,91 @@ struct OPDSClient {
         configuredTransport ?? RemoteLibraryHTTPClient(baseURL: url, username: username, password: password)
     }
 
+    /// Feed requests may carry a 300-book catalog; give them more time than a single book.
+    static let feedTimeout: TimeInterval = 60
+    static let feedMaxAttempts = 3
+
     func fetchFeed(_ url: URL, isSearch: Bool = false) async throws -> OPDSFeed {
         guard Self.url(from: url.absoluteString) != nil else { throw OPDSError.unsupportedScheme }
         let started = SourcePerfTrace.now
         defer { SourcePerfTrace.record("publicLibrary.opds.load", url.path, since: started, thresholdMs: 0) }
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        var request = URLRequest(url: url, timeoutInterval: Self.feedTimeout)
         // Atom stays preferred, so servers offering both keep answering as before.
         request.setValue("application/atom+xml,application/xml;q=0.9,application/opds+json;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        let (data, response) = try await transport(for: url).data(for: request)
-        // Calibre's OPDS search deliberately uses HTTP 404 for no matches. Only
-        // that documented search response is empty; unrelated 404s remain errors.
-        // Delete this compatibility branch when Calibre returns a valid empty feed.
-        if Self.isCalibreEmptySearch(data: data, status: response.statusCode, kind: kind, isSearch: isSearch) {
-            return OPDSFeed()
+        // Feeds parse the list around them; cover requests are bulk load.
+        request.networkServiceType = .responsiveData
+        let transport = transport(for: url)
+
+        var attempt = 0
+        while true {
+            attempt += 1
+            let requestStart = SourcePerfTrace.now
+            do {
+                let (data, response) = try await transport.data(for: request)
+                SourcePerfTrace.record(
+                    "opds.feed.network",
+                    "status=\(response.statusCode) bytes=\(data.count) attempt=\(attempt)",
+                    since: requestStart, thresholdMs: 0
+                )
+                // Calibre's OPDS search deliberately uses HTTP 404 for no matches. Only
+                // that documented search response is empty; unrelated 404s remain errors.
+                // Delete this compatibility branch when Calibre returns a valid empty feed.
+                if Self.isCalibreEmptySearch(data: data, status: response.statusCode, kind: kind, isSearch: isSearch) {
+                    return OPDSFeed()
+                }
+                if Self.isTransient(status: response.statusCode), attempt < Self.feedMaxAttempts, !Task.isCancelled {
+                    AppLogger.network(
+                        "OPDS feed transient HTTP status; retrying",
+                        context: ["url": url.absoluteString, "status": "\(response.statusCode)", "attempt": "\(attempt)"]
+                    )
+                    try await Self.retryDelay(after: attempt)
+                    continue
+                }
+                try RemoteLibraryHTTPClient.validate(response)
+                let parseStart = SourcePerfTrace.now
+                let feed = try Self.parseFeed(
+                    data: data,
+                    feedURL: response.url ?? url,
+                    contentType: response.value(forHTTPHeaderField: "Content-Type")
+                )
+                SourcePerfTrace.record(
+                    "opds.feed.parse",
+                    "bytes=\(data.count) entries=\(feed.entries.count) attempt=\(attempt) format=\(OPDS2FeedParser.handles(contentType: response.value(forHTTPHeaderField: "Content-Type")) ? "opds2" : "atom")",
+                    since: parseStart, thresholdMs: 0
+                )
+                return feed
+            } catch {
+                guard attempt < Self.feedMaxAttempts, !Task.isCancelled, Self.isTransient(error) else { throw error }
+                AppLogger.network(
+                    "OPDS feed transient error; retrying",
+                    error: SourceFailure.loggable(error),
+                    context: ["url": url.absoluteString, "attempt": "\(attempt)"]
+                )
+                try await Self.retryDelay(after: attempt)
+            }
         }
-        try RemoteLibraryHTTPClient.validate(response)
-        return try Self.parseFeed(data: data, feedURL: response.url ?? url,
-                                  contentType: response.value(forHTTPHeaderField: "Content-Type"))
+    }
+
+    /// Safe-to-retry GET statuses: request timeout, server temporary failures.
+    static func isTransient(status: Int) -> Bool {
+        [408, 500, 502, 503, 504].contains(status)
+    }
+
+    /// Safe-to-retry transport errors. Authentication/redirect/TLS failures are not here.
+    static func isTransient(_ error: Error) -> Bool {
+        guard let error = error as? URLError else { return false }
+        switch error.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost, .dnsLookupFailed,
+             .resourceUnavailable, .notConnectedToInternet:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func retryDelay(after attempt: Int) async throws {
+        // convention-allow: timing-wait bounded backoff between retries of an idempotent feed GET
+        try await Task.sleep(nanoseconds: UInt64(attempt) * 150_000_000)
     }
 
     static func isCalibreEmptySearch(data: Data, status: Int, kind: RemoteLibraryKind, isSearch: Bool) -> Bool {
@@ -300,15 +368,21 @@ struct OPDSClient {
     static func plainParagraphs(_ value: String, limit: Int) -> String {
         let bounded = String(value.prefix(limit * 4))
         let text: String
-        do {
-            let document = try SwiftSoup.parseBodyFragment(bounded)
-            for block in try document.select("p, div, br, li").array() {
-                _ = try block.after(TextNode(paragraphBreak, nil))
-            }
-            text = try document.text()
-        } catch {
-            AppLogger.error("Unable to sanitize OPDS metadata: \(error)")
+        if MetadataPlainText.isPlainText(bounded.replacingOccurrences(of: paragraphBreak, with: " ")) {
+            // Plain-text summaries (the common Talebook/Calibre shape) need no HTML parser;
+            // keep the paragraph breaks the Atom parser recorded and normalise each line.
             text = bounded
+        } else {
+            do {
+                let document = try SwiftSoup.parseBodyFragment(bounded)
+                for block in try document.select("p, div, br, li").array() {
+                    _ = try block.after(TextNode(paragraphBreak, nil))
+                }
+                text = try document.text()
+            } catch {
+                AppLogger.error("Unable to sanitize OPDS metadata: \(error)")
+                text = bounded
+            }
         }
         let paragraphs = text.components(separatedBy: paragraphBreak)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

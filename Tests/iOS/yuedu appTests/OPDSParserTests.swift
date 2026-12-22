@@ -48,6 +48,23 @@ struct OPDSParserTests {
         #expect(!unsupported.isSupported)
     }
 
+    @Test("plain metadata uses the fast path and HTML/entities are unchanged")
+    func plainMetadataFastPath() {
+        #expect(MetadataPlainText.isPlainText("The Great Book"))
+        #expect(MetadataPlainText.isPlainText("中文书名"))
+        #expect(!MetadataPlainText.isPlainText("A & B"))
+        #expect(!MetadataPlainText.isPlainText("<b>Bold</b>"))
+        #expect(!MetadataPlainText.isPlainText("Two  spaces"))
+        #expect(!MetadataPlainText.isPlainText(" leading"))
+        #expect(!MetadataPlainText.isPlainText("line\nbreak"))
+        #expect(OPDSClient.plainMetadata("The Great Book", limit: 100) == "The Great Book")
+        #expect(OPDSClient.plainMetadata("The Great Book", limit: 9) == "The Great")
+        #expect(OPDSClient.plainMetadata("A &amp; B", limit: 100) == "A & B")
+        #expect(OPDSClient.plainMetadata("<b>Bold</b>", limit: 100) == "Bold")
+        #expect(OPDSClient.plainParagraphs("Plain summary.", limit: 100) == "Plain summary.")
+        #expect(OPDSClient.plainParagraphs("First.\u{2029}Second.", limit: 100) == "First.\nSecond.")
+    }
+
     @Test("the newest additions: the feed's own sort/new link, or else a navigation entry's")
     func newestLink() throws {
         let entryOnly = """

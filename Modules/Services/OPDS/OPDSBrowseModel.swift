@@ -18,6 +18,10 @@ final class OPDSBrowseModel: ObservableObject {
     private var requestID = UUID()
     private let fetchOverride: ((URL) async throws -> OPDSFeed)?
     private let registry: SourceProviderRegistry
+    /// One network task per feed address while it is in flight: `.task`, a pull-to-refresh
+    /// and a source-change notification can ask for the same feed at once, and a 300-book
+    /// catalog is expensive to fetch and parse twice.
+    private var inFlight: [String: Task<OPDSFeed, Error>] = [:]
 
     /// - Parameter fetch: replaces the server request, for tests and previews.
     init(route: OPDSFeedRoute, fetch: ((URL) async throws -> OPDSFeed)? = nil, registry: SourceProviderRegistry? = nil) {
@@ -33,8 +37,18 @@ final class OPDSBrowseModel: ObservableObject {
     }
 
     private func fetch(_ url: URL, provider: any OPDSFeedProviding, isSearch: Bool) async throws -> OPDSFeed {
-        if let fetchOverride { return try await fetchOverride(url) }
-        return try await provider.feed(url, isSearch: isSearch)
+        let key = (isSearch ? "search:" : "feed:") + url.absoluteString
+        if let existing = inFlight[key] {
+            return try await existing.value
+        }
+        let fetchOverride = self.fetchOverride
+        let task = Task { () -> OPDSFeed in
+            if let fetchOverride { return try await fetchOverride(url) }
+            return try await provider.feed(url, isSearch: isSearch)
+        }
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        return try await task.value
     }
 
     func load(query: String = "") async {
