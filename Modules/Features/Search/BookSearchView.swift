@@ -515,7 +515,7 @@ struct BookSearchView: View {
         case .custom:
             return String(
                 format: localized("已選 %d 個來源配置"),
-                activeScope.resolvedSources(from: enabledSources).count
+                activeScope.resolvedSources(fromEnabled: enabledSources).count
             )
         }
     }
@@ -667,7 +667,7 @@ struct BookSearchView: View {
     private func doSearch() {
         let q = trimmedQuery
         guard !q.isEmpty else { return }
-        let sources = activeScope.resolvedSources(from: enabledSources)
+        let sources = activeScope.resolvedSources(fromEnabled: enabledSources)
         guard !sources.isEmpty else {
             errorMsg = activeScope.mode == .custom
                 ? localized("請至少選擇一個可用來源配置")

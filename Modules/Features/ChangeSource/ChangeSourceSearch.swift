@@ -71,23 +71,29 @@ enum ChangeSourceRanking {
     /// (over 1000 characters) first, the further its index the better, then the longer;
     /// otherwise the fastest source; and arrival order last.
     static func ordered(_ candidates: [Candidate], byWordCount: Bool) -> [BookOrigin] {
-        candidates.sorted { a, b in
-            if a.isFailed != b.isFailed { return !a.isFailed }
-            if a.bookScore != b.bookScore { return a.bookScore > b.bookScore }
-            if a.sourceScore != b.sourceScore { return a.sourceScore > b.sourceScore }
-            let aPin = pinRank(a.pin), bPin = pinRank(b.pin)
-            if aPin != bPin { return aPin < bPin }
-            if byWordCount {
-                let aCount = a.probe?.wordCount ?? -1, bCount = b.probe?.wordCount ?? -1
-                let aReal = aCount > 1000, bReal = bCount > 1000
-                if aReal != bReal { return aReal }
-                let aIndex = a.probe?.chapterIndex ?? -1, bIndex = b.probe?.chapterIndex ?? -1
-                if aIndex != bIndex { return aIndex > bIndex }
-                if aCount != bCount { return aCount > bCount }
-            }
-            if a.responseKey != b.responseKey { return a.responseKey < b.responseKey }
-            return a.arrival < b.arrival
-        }.map(\.origin)
+        sorted(candidates, byWordCount: byWordCount).map(\.origin)
+    }
+
+    static func sorted(_ candidates: [Candidate], byWordCount: Bool) -> [Candidate] {
+        candidates.sorted { precedes($0, $1, byWordCount: byWordCount) }
+    }
+
+    static func precedes(_ a: Candidate, _ b: Candidate, byWordCount: Bool) -> Bool {
+        if a.isFailed != b.isFailed { return !a.isFailed }
+        if a.bookScore != b.bookScore { return a.bookScore > b.bookScore }
+        if a.sourceScore != b.sourceScore { return a.sourceScore > b.sourceScore }
+        let aPin = pinRank(a.pin), bPin = pinRank(b.pin)
+        if aPin != bPin { return aPin < bPin }
+        if byWordCount {
+            let aCount = a.probe?.wordCount ?? -1, bCount = b.probe?.wordCount ?? -1
+            let aReal = aCount > 1000, bReal = bCount > 1000
+            if aReal != bReal { return aReal }
+            let aIndex = a.probe?.chapterIndex ?? -1, bIndex = b.probe?.chapterIndex ?? -1
+            if aIndex != bIndex { return aIndex > bIndex }
+            if aCount != bCount { return aCount > bCount }
+        }
+        if a.responseKey != b.responseKey { return a.responseKey < b.responseKey }
+        return a.arrival < b.arrival
     }
 
     /// 篩選: the source's name or the latest chapter contains the text.
@@ -287,6 +293,9 @@ final class ChangeSourceSearch: ObservableObject {
     private let sourceStore: BookSourceStore
 
     private var searchTask: Task<Void, Never>?
+    /// Candidates kept in list order, so a new source's batch can be merged into the
+    /// already-ranked list instead of sorting every arrived origin again.
+    private var rankedCandidates: [ChangeSourceRanking.Candidate] = []
     private var enrichTask: Task<Void, Never>?
     private var enrichQueue: [String] = []
     /// The deepest enrichment each origin key has had.
@@ -429,6 +438,7 @@ final class ChangeSourceSearch: ObservableObject {
 
         origins = []
         ranked = []
+        rankedCandidates = []
         probes = [:]
         enrichedLevel = [:]
         // Keep prior failure flags across a re-search so a known-bad source stays marked.
@@ -503,8 +513,21 @@ final class ChangeSourceSearch: ObservableObject {
     }
 
     private func receive(_ batch: [BookOrigin]) {
+        guard !batch.isEmpty else { return }
+        let startIndex = origins.count
         origins.append(contentsOf: batch)
-        rerank()
+        if rankedCandidates.count == startIndex {
+            let incoming = batch.enumerated().map { offset, origin in
+                candidate(for: origin, arrival: startIndex + offset)
+            }
+            let sortedIncoming = ChangeSourceRanking.sorted(incoming, byWordCount: loadWordCount)
+            rankedCandidates = startIndex == 0
+                ? sortedIncoming
+                : Self.merge(rankedCandidates, sortedIncoming, byWordCount: loadWordCount)
+            ranked = rankedCandidates.map(\.origin)
+        } else {
+            rerank()
+        }
         for origin in batch {
             enqueueEnrichment(origin)
             for continuation in arrivalContinuations.values { continuation.yield(origin) }
@@ -515,6 +538,7 @@ final class ChangeSourceSearch: ObservableObject {
         stop()
         origins = []
         ranked = []
+        rankedCandidates = []
         probes = [:]
         enrichedLevel = [:]
         failedKeys = []
@@ -527,23 +551,58 @@ final class ChangeSourceSearch: ObservableObject {
     // MARK: Ranking
 
     func rerank() {
-        let failed = failedKeys
-        let health = SourceHealthStore.shared
-        let title = target?.title ?? ""
-        let author = target?.author ?? ""
         let candidates = origins.enumerated().map { offset, origin in
-            ChangeSourceRanking.Candidate(
-                origin: origin,
-                arrival: offset,
-                isFailed: Self.isFailed(origin, in: failed),
-                bookScore: scores.bookScore(sourceId: origin.sourceId, name: title, author: author),
-                sourceScore: scores.sourceScore(sourceId: origin.sourceId),
-                pin: sourceStore.pinRecord(for: origin.sourceId)?.position,
-                responseKey: health.responseSortKey(origin.sourceId),
-                probe: probes[Self.key(origin)]
-            )
+            candidate(for: origin, arrival: offset)
         }
-        ranked = ChangeSourceRanking.ordered(candidates, byWordCount: loadWordCount)
+        rankedCandidates = ChangeSourceRanking.sorted(candidates, byWordCount: loadWordCount)
+        ranked = rankedCandidates.map(\.origin)
+    }
+
+    private func candidate(
+        for origin: BookOrigin,
+        arrival: Int
+    ) -> ChangeSourceRanking.Candidate {
+        ChangeSourceRanking.Candidate(
+            origin: origin,
+            arrival: arrival,
+            isFailed: Self.isFailed(origin, in: failedKeys),
+            bookScore: scores.bookScore(
+                sourceId: origin.sourceId,
+                name: target?.title ?? "",
+                author: target?.author ?? ""
+            ),
+            sourceScore: scores.sourceScore(sourceId: origin.sourceId),
+            pin: sourceStore.pinRecord(for: origin.sourceId)?.position,
+            responseKey: SourceHealthStore.shared.responseSortKey(origin.sourceId),
+            probe: probes[Self.key(origin)]
+        )
+    }
+
+    private static func merge(
+        _ existing: [ChangeSourceRanking.Candidate],
+        _ incoming: [ChangeSourceRanking.Candidate],
+        byWordCount: Bool
+    ) -> [ChangeSourceRanking.Candidate] {
+        var merged: [ChangeSourceRanking.Candidate] = []
+        merged.reserveCapacity(existing.count + incoming.count)
+        var left = 0
+        var right = 0
+        while left < existing.count, right < incoming.count {
+            if ChangeSourceRanking.precedes(
+                incoming[right],
+                existing[left],
+                byWordCount: byWordCount
+            ) {
+                merged.append(incoming[right])
+                right += 1
+            } else {
+                merged.append(existing[left])
+                left += 1
+            }
+        }
+        if left < existing.count { merged.append(contentsOf: existing[left...]) }
+        if right < incoming.count { merged.append(contentsOf: incoming[right...]) }
+        return merged
     }
 
     static func key(_ origin: BookOrigin) -> String {

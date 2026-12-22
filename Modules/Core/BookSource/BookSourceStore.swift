@@ -78,9 +78,11 @@ class BookSourceStore: @MainActor ObservableObject {
         didSet {
             let library = self.library
             let positions = Self.positions(of: library)
+            let enabled = Self.enabledSources(of: library)
             snapshot.withLock {
                 $0.library = library
                 $0.positions = positions
+                $0.enabled = enabled
                 $0.mutationRevision += 1
             }
         }
@@ -96,6 +98,9 @@ class BookSourceStore: @MainActor ObservableObject {
         /// Nil between the file read and its apply on the main thread, which builds it; a
         /// background lookup in that window scans, as it did before.
         var positions: [UUID: Int]? = [:]
+        /// Derived once at the library's single write point, so search and scope views do not
+        /// filter all sources on every body evaluation.
+        var enabled: [BookSource] = []
         var mutationRevision = 0
     }
     private nonisolated let snapshot = OSAllocatedUnfairLock(initialState: Snapshot())
@@ -107,6 +112,10 @@ class BookSourceStore: @MainActor ObservableObject {
             positions[source.id] = position
         }
         return positions
+    }
+
+    private nonisolated static func enabledSources(of library: [BookSource]) -> [BookSource] {
+        library.filter(\.enabled)
     }
 
     /// The source with this id, without scanning the library.
@@ -165,9 +174,11 @@ class BookSourceStore: @MainActor ObservableObject {
         let url = fileURL
         loadQueue.async { [weak self] in
             let read = readLibrary(url)
+            let enabled = Self.enabledSources(of: read)
             self?.snapshot.withLock {
                 $0.library = read
                 $0.positions = nil
+                $0.enabled = enabled
             }
             self?.loadState.withLock { $0.read = read }
             self?.readDone.leave()
@@ -714,7 +725,8 @@ class BookSourceStore: @MainActor ObservableObject {
     }
 
     nonisolated var enabledSources: [BookSource] {
-        sources.filter { $0.enabled }
+        waitForRead()
+        return snapshot.withLock { $0.enabled }
     }
 
     /// 按域名分組 (Legado's menu action): rewrites every source's `bookSourceGroup`

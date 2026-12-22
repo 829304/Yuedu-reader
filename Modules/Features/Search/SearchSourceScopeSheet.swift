@@ -20,6 +20,7 @@ struct SearchSourceScopeCapsule: View {
 struct SearchSourceScopeSheet: View {
     let enabledSources: [BookSource]
     let onSave: (SearchSourceScope) -> Void
+    private let enabledSourceKeys: Set<String>
 
     @Environment(\.dismiss) private var dismiss
     @State private var mode: SearchSourceScope.Mode
@@ -33,11 +34,17 @@ struct SearchSourceScopeSheet: View {
     ) {
         self.enabledSources = enabledSources
         self.onSave = onSave
+        self.enabledSourceKeys = Set(enabledSources.compactMap { source in
+            let key = SearchSourceScope.sourceKey(for: source)
+            return key.isEmpty ? nil : key
+        })
         _mode = State(initialValue: initialScope.mode)
         _selectedSourceURLs = State(initialValue: initialScope.selectedSourceURLs)
     }
 
     var body: some View {
+        let shownSources = filteredSources
+        let canSave = self.canSave
         NavigationStack {
             List {
                 Section(localized("搜索範圍")) {
@@ -51,7 +58,7 @@ struct SearchSourceScopeSheet: View {
 
                 if mode == .custom {
                     quickSelectionSection
-                    sourceSection
+                    sourceSection(shownSources, canSave: canSave)
                 }
             }
             .softScrollEdges()
@@ -91,10 +98,7 @@ struct SearchSourceScopeSheet: View {
     private var quickSelectionSection: some View {
         Section(localized("快速選擇")) {
             Button(localized("全選")) {
-                selectedSourceURLs = Set(enabledSources.compactMap { source in
-                    let key = SearchSourceScope.sourceKey(for: source)
-                    return key.isEmpty ? nil : key
-                })
+                selectedSourceURLs = enabledSourceKeys
             }
             .listRowBackground(DSColor.surface)
 
@@ -106,18 +110,18 @@ struct SearchSourceScopeSheet: View {
     }
 
     @ViewBuilder
-    private var sourceSection: some View {
+    private func sourceSection(_ sources: [BookSource], canSave: Bool) -> some View {
         Section {
             if enabledSources.isEmpty {
                 ContentUnavailableView {
                     UnavailableLabel(localized("尚未設置來源配置"), systemImage: "exclamationmark.triangle")
                 }
                 .listRowBackground(Color.clear)
-            } else if filteredSources.isEmpty {
+            } else if sources.isEmpty {
                 UnavailableSearchView(text: sourceQuery)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(filteredSources) { source in
+                ForEach(sources) { source in
                     sourceRow(source)
                 }
             }
@@ -176,15 +180,11 @@ struct SearchSourceScopeSheet: View {
     }
 
     private var validSelectedSourceURLs: Set<String> {
-        let enabledURLs = Set(enabledSources.compactMap { source in
-            let key = SearchSourceScope.sourceKey(for: source)
-            return key.isEmpty ? nil : key
-        })
-        return selectedSourceURLs.intersection(enabledURLs)
+        selectedSourceURLs.intersection(enabledSourceKeys)
     }
 
     private var canSave: Bool {
-        mode == .all || !validSelectedSourceURLs.isEmpty
+        mode == .all || !selectedSourceURLs.isDisjoint(with: enabledSourceKeys)
     }
 
     private func saveAndDismiss() {

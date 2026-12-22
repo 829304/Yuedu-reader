@@ -58,6 +58,29 @@ struct BookSourceStoreTests {
         #expect(store.sources.map(\.id) == sources.map(\.id))
     }
 
+    @Test("enabledSources stays in sync with library writes")
+    func enabledSourcesFollowLibraryWrites() {
+        let store = BookSourceStore.shared
+        let previousSources = store.sources
+        defer { store.replaceSourcesFromSync(previousSources) }
+
+        var first = makeSource(index: 1)
+        first.enabled = true
+        var second = makeSource(index: 2)
+        second.enabled = false
+        store.replaceSourcesFromSync([first, second])
+        #expect(store.enabledSources.map(\.id) == [first.id])
+
+        store.setEnabled(id: second.id, enabled: true)
+        #expect(store.enabledSources.map(\.id) == [first.id, second.id])
+
+        store.toggle(id: first.id)
+        #expect(store.enabledSources.map(\.id) == [second.id])
+
+        store.delete(id: second.id)
+        #expect(store.enabledSources.isEmpty)
+    }
+
     @Test("dedupedByURL collapses same-URL copies to the newest, keeping order")
     func dedupedByURLKeepsNewestPerURL() throws {
         var older = BookSource()

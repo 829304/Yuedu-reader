@@ -68,13 +68,152 @@ final class SearchBook: Identifiable {
     /// Snapshots are index-aligned with `origins`. Production search batches build
     /// them off the main actor before constructing or mutating a `SearchBook`.
     private var originPresentations: [SearchOriginPresentation]
-    private var rowPresentation: RowPresentation
+
+    /// Source-qualified duplicate keys, maintained incrementally as origins are appended.
+    private var originKeys: Set<OriginKey>
+
+    private struct OriginKey: Hashable {
+        let sourceId: UUID
+        let bookUrl: String
+    }
+
+    private var rowState: RowState
+
+    private var rowPresentation: RowPresentation {
+        rowState.presentation
+    }
 
     private struct RowPresentation {
         let displayName: String
         let displayIntro: String
         let contentKind: OnlineBookContentKind
         let primaryIntroIndex: Int?
+    }
+
+    /// Values needed to update the row presentation in O(1) when another source's origin
+    /// is merged into this book. Rebuilding `resolveRowPresentation` over every origin on
+    /// each append made a popular book across thousands of sources O(k²).
+    private struct RowState {
+        var presentation: RowPresentation
+        var primaryIntroIndex: Int?
+        var primaryIntroCharacterCount: Int
+        var primaryIntroTitleCandidate: String
+        var primaryIntroDisplayIntro: String
+        var firstLastChapterCandidate: String?
+        var hasAudioOrigin: Bool
+        var hasMangaOrigin: Bool
+        var firstOriginKind: OnlineBookContentKind
+
+        init(name: String, preparedOrigins: [PreparedSearchOrigin]) {
+            var primaryIndex: Int?
+            var primaryCount = -1
+            var primaryCandidate = ""
+            var primaryDisplayIntro = ""
+            var firstLastChapter: String?
+            var hasAudio = false
+            var hasManga = false
+            var firstKind = OnlineBookContentKind.text
+
+            for (index, prepared) in preparedOrigins.enumerated() {
+                let presentation = prepared.presentation
+                if index == 0 { firstKind = presentation.contentKind }
+                if presentation.contentKind == .audio { hasAudio = true }
+                if presentation.contentKind == .manga { hasManga = true }
+                if firstLastChapter == nil, !prepared.origin.lastChapter.isEmpty {
+                    firstLastChapter = presentation.lastChapterTitleCandidate
+                }
+                // Strictly greater keeps the first origin on equal intro lengths, matching
+                // Sequence.max(by:) over all prepared origins.
+                if index == 0 || presentation.introCharacterCount > primaryCount {
+                    primaryCount = presentation.introCharacterCount
+                    primaryIndex = index
+                    primaryCandidate = presentation.introTitleCandidate
+                    primaryDisplayIntro = presentation.displayIntro
+                }
+            }
+
+            let kind: OnlineBookContentKind
+            if hasAudio {
+                kind = .audio
+            } else if hasManga {
+                kind = .manga
+            } else {
+                kind = preparedOrigins.isEmpty ? .text : firstKind
+            }
+            self.presentation = RowPresentation(
+                displayName: Self.makeDisplayName(
+                    name: name,
+                    firstLastChapterCandidate: firstLastChapter,
+                    primaryIntroTitleCandidate: primaryCandidate
+                ),
+                displayIntro: primaryDisplayIntro,
+                contentKind: kind,
+                primaryIntroIndex: primaryIndex
+            )
+            self.primaryIntroIndex = primaryIndex
+            primaryIntroCharacterCount = primaryCount
+            primaryIntroTitleCandidate = primaryCandidate
+            primaryIntroDisplayIntro = primaryDisplayIntro
+            firstLastChapterCandidate = firstLastChapter
+            hasAudioOrigin = hasAudio
+            hasMangaOrigin = hasManga
+            firstOriginKind = firstKind
+        }
+
+        mutating func append(_ prepared: PreparedSearchOrigin, at index: Int, name: String) {
+            let origin = prepared.origin
+            let preparedPresentation = prepared.presentation
+            if index == 0 { firstOriginKind = preparedPresentation.contentKind }
+            if preparedPresentation.contentKind == .audio { hasAudioOrigin = true }
+            if preparedPresentation.contentKind == .manga { hasMangaOrigin = true }
+            if firstLastChapterCandidate == nil, !origin.lastChapter.isEmpty {
+                firstLastChapterCandidate = preparedPresentation.lastChapterTitleCandidate
+            }
+            if index == 0 || preparedPresentation.introCharacterCount > primaryIntroCharacterCount {
+                primaryIntroIndex = index
+                primaryIntroCharacterCount = preparedPresentation.introCharacterCount
+                primaryIntroTitleCandidate = preparedPresentation.introTitleCandidate
+                primaryIntroDisplayIntro = preparedPresentation.displayIntro
+            }
+
+            let kind: OnlineBookContentKind
+            if hasAudioOrigin {
+                kind = .audio
+            } else if hasMangaOrigin {
+                kind = .manga
+            } else {
+                kind = firstOriginKind
+            }
+            presentation = RowPresentation(
+                displayName: Self.makeDisplayName(
+                    name: name,
+                    firstLastChapterCandidate: firstLastChapterCandidate,
+                    primaryIntroTitleCandidate: primaryIntroTitleCandidate
+                ),
+                displayIntro: primaryIntroDisplayIntro,
+                contentKind: kind,
+                primaryIntroIndex: primaryIntroIndex
+            )
+        }
+
+        private static func makeDisplayName(
+            name: String,
+            firstLastChapterCandidate: String?,
+            primaryIntroTitleCandidate: String
+        ) -> String {
+            let cleanedName = SearchResultPresentationBuilder.cleanDisplayTitle(name)
+            if !cleanedName.isEmpty,
+               !SearchResultPresentationBuilder.isOnlyListNumber(cleanedName) {
+                return cleanedName
+            }
+            if let firstLastChapterCandidate {
+                return firstLastChapterCandidate
+            }
+            if !primaryIntroTitleCandidate.isEmpty {
+                return primaryIntroTitleCandidate
+            }
+            return name.isEmpty ? "未知書名" : cleanedName
+        }
     }
 
     /// Normalized key for deduplication
@@ -230,10 +369,8 @@ final class SearchBook: Identifiable {
         self.author = author
         self.origins = origins
         self.originPresentations = preparedOrigins.map(\.presentation)
-        self.rowPresentation = Self.resolveRowPresentation(
-            name: name,
-            preparedOrigins: preparedOrigins
-        )
+        self.originKeys = Set(origins.map { OriginKey(sourceId: $0.sourceId, bookUrl: $0.bookUrl) })
+        self.rowState = RowState(name: name, preparedOrigins: preparedOrigins)
     }
 
     init(
@@ -253,27 +390,25 @@ final class SearchBook: Identifiable {
         self.author = author
         self.origins = origins
         self.originPresentations = presentations
-        self.rowPresentation = Self.resolveRowPresentation(
-            name: name,
-            preparedOrigins: preparedOrigins
-        )
+        self.originKeys = Set(origins.map { OriginKey(sourceId: $0.sourceId, bookUrl: $0.bookUrl) })
+        self.rowState = RowState(name: name, preparedOrigins: preparedOrigins)
     }
 
     func append(_ preparedOrigin: PreparedSearchOrigin) {
         assert(origins.count == originPresentations.count)
-        let preparedOrigins = zip(origins, originPresentations).map {
-            PreparedSearchOrigin(origin: $0.0, presentation: $0.1)
-        } + [preparedOrigin]
-
-        // Refresh the lightweight snapshot before the authoritative origin array.
-        // The aggregator publishes the resulting row state on its bounded cadence.
-        rowPresentation = Self.resolveRowPresentation(
-            name: name,
-            preparedOrigins: preparedOrigins
-        )
-        originPresentations.append(preparedOrigin.presentation)
+        let index = origins.count
         origins.append(preparedOrigin.origin)
+        originPresentations.append(preparedOrigin.presentation)
+        originKeys.insert(OriginKey(
+            sourceId: preparedOrigin.origin.sourceId,
+            bookUrl: preparedOrigin.origin.bookUrl
+        ))
+        rowState.append(preparedOrigin, at: index, name: name)
         assert(origins.count == originPresentations.count)
+    }
+
+    func containsOrigin(sourceId: UUID, bookUrl: String) -> Bool {
+        originKeys.contains(OriginKey(sourceId: sourceId, bookUrl: bookUrl))
     }
 
     /// Freeze the current row values for the next UI publication. The stable id
@@ -284,10 +419,12 @@ final class SearchBook: Identifiable {
             id: id,
             name: name,
             author: author,
+            normalizedName: normalizedName,
             workKeys: workKeys,
             origins: origins,
             originPresentations: originPresentations,
-            rowPresentation: rowPresentation
+            originKeys: originKeys,
+            rowState: rowState
         )
     }
 
@@ -295,67 +432,22 @@ final class SearchBook: Identifiable {
         id: UUID,
         name: String,
         author: String,
+        normalizedName: String,
         workKeys: SearchWorkKeys?,
         origins: [BookOrigin],
         originPresentations: [SearchOriginPresentation],
-        rowPresentation: RowPresentation
+        originKeys: Set<OriginKey>,
+        rowState: RowState
     ) {
         self.id = id
         self.name = name
-        self.normalizedName = Self.normalize(name)
+        self.normalizedName = normalizedName
         self.workKeys = workKeys
         self.author = author
         self.origins = origins
         self.originPresentations = originPresentations
-        self.rowPresentation = rowPresentation
-    }
-
-    private static func resolveRowPresentation(
-        name: String,
-        preparedOrigins: [PreparedSearchOrigin]
-    ) -> RowPresentation {
-        let primaryIntroIndex = preparedOrigins.indices.max { lhs, rhs in
-            preparedOrigins[lhs].presentation.introCharacterCount
-                < preparedOrigins[rhs].presentation.introCharacterCount
-        }
-
-        let kinds = preparedOrigins.map(\.presentation.contentKind)
-        let contentKind: OnlineBookContentKind
-        if kinds.contains(.audio) {
-            contentKind = .audio
-        } else if kinds.contains(.manga) {
-            contentKind = .manga
-        } else {
-            contentKind = kinds.first ?? .text
-        }
-
-        let cleanedName = SearchResultPresentationBuilder.cleanDisplayTitle(name)
-        let displayName: String
-        if !cleanedName.isEmpty,
-           !SearchResultPresentationBuilder.isOnlyListNumber(cleanedName) {
-            displayName = cleanedName
-        } else if let firstChapter = preparedOrigins.first(where: {
-            !$0.origin.lastChapter.isEmpty
-        }) {
-            displayName = firstChapter.presentation.lastChapterTitleCandidate
-        } else if let primaryIntroIndex,
-                  !preparedOrigins[primaryIntroIndex].presentation.introTitleCandidate.isEmpty {
-            displayName = preparedOrigins[primaryIntroIndex]
-                .presentation.introTitleCandidate
-        } else {
-            displayName = name.isEmpty ? "未知書名" : cleanedName
-        }
-
-        let displayIntro = primaryIntroIndex.map {
-            preparedOrigins[$0].presentation.displayIntro
-        } ?? ""
-
-        return RowPresentation(
-            displayName: displayName,
-            displayIntro: displayIntro,
-            contentKind: contentKind,
-            primaryIntroIndex: primaryIntroIndex
-        )
+        self.originKeys = originKeys
+        self.rowState = rowState
     }
 }
 
@@ -467,6 +559,10 @@ class SearchAggregator: ObservableObject {
     private var internalProgress = SearchProgress()
     /// Set by a merge, consumed by the next publication — see `mergeBatch`.
     private var resultsNeedSort = false
+    /// Source-hit counts for `SearchAutoPausePolicy`, maintained incrementally as origins merge
+    /// instead of re-scanning every result on each source answer.
+    private var autoPauseExactHits = 0
+    private var autoPauseFuzzyHits = 0
 
     /// Single publication path (`internalResults` → `results`). The retained task
     /// provides one cancellable trailing update; the pure gate owns cadence and
@@ -572,6 +668,8 @@ class SearchAggregator: ObservableObject {
         internalProgress = SearchProgress(total: activeSources.count)
         requestResultsPublication(force: true, reason: "reset")
         deduplicationMap = [:]
+        autoPauseExactHits = 0
+        autoPauseFuzzyHits = 0
         answerTally = SourceAnswerTally()
         completedSourceIds = []
         searchPage = 1
@@ -834,6 +932,8 @@ class SearchAggregator: ObservableObject {
         resultsNeedSort = false
         internalProgress = SearchProgress()
         deduplicationMap = [:]
+        autoPauseExactHits = 0
+        autoPauseFuzzyHits = 0
         allSources = []
         completedSourceIds = []
         currentQuery = ""
@@ -946,26 +1046,9 @@ class SearchAggregator: ObservableObject {
         )
     }
 
-    private func shouldAutoPause(query: String, policy: SearchAutoPausePolicy) -> Bool {
+    private func shouldAutoPause(query _: String, policy: SearchAutoPausePolicy) -> Bool {
         guard policy.isEnabled else { return false }
-        // Normalize the query the same way `sortResults` does, otherwise an exact
-        // title (in a different case/width) is scored as fuzzy and undercounts.
-        let normalizedQuery = queryKey(query)
-        var exactCount = 0
-        var fuzzyCount = 0
-        // Count source hits (origins), not deduplicated titles. A single-title
-        // search collapses every source into one `SearchBook`, so counting books
-        // would stay at ~1 and the threshold would never be reached — that was
-        // why auto-pause appeared to do nothing ("自動暫停不生效").
-        for result in internalResults {
-            let hits = result.origins.count
-            if Self.matchScore(normalizedName: rowKey(result), query: normalizedQuery) == 3 {
-                exactCount += hits
-            } else {
-                fuzzyCount += hits
-            }
-        }
-        return policy.shouldPause(exactCount: exactCount, fuzzyCount: fuzzyCount)
+        return policy.shouldPause(exactCount: autoPauseExactHits, fuzzyCount: autoPauseFuzzyHits)
     }
 
     // MARK: - Merge a batch of results (dedup + aggregate)
@@ -1078,12 +1161,17 @@ class SearchAggregator: ObservableObject {
         if let existingIndex {
             // Same origin already merged (a later page repeating page-1 items,
             // or an aggregate channel echoing) → not new information.
-            let duplicate = internalResults[existingIndex].origins.contains {
-                $0.sourceId == origin.sourceId && $0.bookUrl == origin.bookUrl
-            }
+            let duplicate = internalResults[existingIndex].containsOrigin(
+                sourceId: origin.sourceId,
+                bookUrl: origin.bookUrl
+            )
             guard !duplicate else { return false }
             // Compatible match -> merge into existing result's origin array.
             internalResults[existingIndex].append(preparedOrigin)
+            recordAutoPauseHit(score: Self.matchScore(
+                normalizedName: rowKey(internalResults[existingIndex]),
+                query: q
+            ))
         } else {
             let searchBook = SearchBook(
                 name: book.name,
@@ -1093,8 +1181,21 @@ class SearchAggregator: ObservableObject {
             )
             deduplicationMap[titleKey, default: []].append(internalResults.count)
             internalResults.append(searchBook)
+            recordAutoPauseHit(score: Self.matchScore(normalizedName: keys.title, query: q))
         }
         return true
+    }
+
+    private func recordAutoPauseHit(score: Int) {
+        // Count source hits (origins), not deduplicated titles. A single-title
+        // search collapses every source into one `SearchBook`, so counting books
+        // would stay at ~1 and the threshold would never be reached — that was
+        // why auto-pause appeared to do nothing ("自動暫停不生效").
+        if score == 3 {
+            autoPauseExactHits += 1
+        } else {
+            autoPauseFuzzyHits += 1
+        }
     }
 
     // MARK: - Three-tier Sorting

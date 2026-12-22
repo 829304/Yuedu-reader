@@ -122,7 +122,7 @@ struct SearchFirstResultSpanTests {
     /// among earlier launches' rather than after them.
     private func spanLines(after mark: Set<UUID>) -> [String] {
         DiagnosticLog.shared.snapshot()
-            .filter { !mark.contains($0.id) && $0.message.contains("⏱ search.firstResult") }
+            .filter { !mark.contains($0.id) && $0.message.hasPrefix("⏱ search.firstResult") }
             .map(\.message)
     }
 

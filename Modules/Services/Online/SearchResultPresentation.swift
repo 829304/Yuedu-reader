@@ -339,12 +339,14 @@ enum SearchResultPresentationBuilder {
         return text
     }
 
+    private static let listNumberRegex = try? NSRegularExpression(
+        pattern: #"^\s*\d+[\.\、．]?\s*$"#
+    )
+
     static func isOnlyListNumber(_ value: String) -> Bool {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return true }
-        guard let regex = try? NSRegularExpression(pattern: #"^\s*\d+[\.\、．]?\s*$"#) else {
-            return false
-        }
+        guard let regex = Self.listNumberRegex else { return false }
         return regex.firstMatch(
             in: text,
             range: NSRange(text.startIndex..., in: text)

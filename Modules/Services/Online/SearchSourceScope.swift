@@ -18,7 +18,11 @@ struct SearchSourceScope: Equatable {
     }
 
     func resolvedSources(from sources: [BookSource]) -> [BookSource] {
-        let enabledSources = sources.filter(\.enabled)
+        resolvedSources(fromEnabled: sources.filter(\.enabled))
+    }
+
+    /// Scope resolution when the caller already has `BookSourceStore.enabledSources`.
+    func resolvedSources(fromEnabled enabledSources: [BookSource]) -> [BookSource] {
         guard mode == .custom else { return enabledSources }
 
         return enabledSources.filter { source in
