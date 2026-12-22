@@ -18,6 +18,7 @@ private struct RemoteLibraryDestinations: ViewModifier {
                     switch route.presentation {
                     case .list: OPDSFeedView(route: route)
                     case .storefront: PublicLibraryFeedView(route: route)
+                    case .library: OPDSLibraryView(route: route)
                     }
                 }
                 .exploreZoomDestination(route, zoom: zoom)

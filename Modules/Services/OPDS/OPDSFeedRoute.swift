@@ -8,6 +8,9 @@ struct OPDSFeedRoute: Hashable {
     enum Presentation: Hashable {
         case list
         case storefront
+        /// A saved OPDS/Calibre library's root: opens on its newest-arrivals feed and
+        /// keeps the sort destinations in the ••• menu.
+        case library
     }
 
     let catalogID: String

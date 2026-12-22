@@ -250,7 +250,7 @@ enum ExplorePlace {
             return .explore(.source(sourceURL: source.id))
         case .opds, .calibre:
             guard let connection = connections.connection(id: source.id) else { return nil }
-            return .feed(OPDSFeedRoute(catalogID: connection.id, url: connection.url, title: name))
+            return .feed(OPDSFeedRoute(catalogID: connection.id, url: connection.url, title: name, presentation: .library))
         case .webDAV:
             guard let connection = connections.connection(id: source.id),
                   let root = connections.webDAVClient(for: connection).rootURL else { return nil }

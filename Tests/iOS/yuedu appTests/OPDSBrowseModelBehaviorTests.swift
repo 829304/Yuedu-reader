@@ -84,6 +84,128 @@ struct OPDSBrowseModelBehaviorTests {
         #expect(model.loadError == URLError(.networkConnectionLost).localizedDescription)
     }
 
+    @Test("a saved library opens on its newest sort feed and keeps the sort destinations")
+    func libraryOpensOnNewest() async throws {
+        let store = RemoteLibraryConnectionStore.shared
+        let connection = store.add(name: "Library fixture", url: "https://opds.example/root", username: nil, password: nil, kind: .opds)
+        defer { store.remove(connection) }
+        let rootURL = URL(string: "https://opds.example/root")!
+        let newestURL = URL(string: "https://opds.example/root/newest")!
+        let titleURL = URL(string: "https://opds.example/root/title")!
+        let route = OPDSFeedRoute(catalogID: connection.id, url: rootURL.absoluteString, title: "Library", presentation: .library)
+        var requested: [URL] = []
+        let model = OPDSBrowseModel(route: route) { url in
+            requested.append(url)
+            if url == rootURL {
+                var feed = OPDSFeed()
+                feed.entries = [
+                    OPDSEntry(id: titleURL.absoluteString, title: "By Title", navigationURL: titleURL),
+                    OPDSEntry(id: newestURL.absoluteString, title: "By Newest", navigationURL: newestURL),
+                ]
+                return feed
+            }
+            if url == newestURL {
+                var feed = OPDSFeed()
+                feed.entries = [OPDSEntry(id: "newest-book", title: "Newest Book")]
+                return feed
+            }
+            var feed = OPDSFeed()
+            feed.entries = [OPDSEntry(id: "title-book", title: "Title Book")]
+            return feed
+        }
+        await model.loadLibrary()
+        #expect(requested == [rootURL, newestURL])
+        #expect(model.sortOptions.map(\.title) == ["By Title", "By Newest"])
+        #expect(model.selectedSortID == newestURL.absoluteString)
+        #expect(model.entries.map(\.title) == ["Newest Book"])
+
+        let titleOption = try #require(model.sortOptions.first { $0.title == "By Title" })
+        await model.selectSort(titleOption)
+        #expect(requested == [rootURL, newestURL, titleURL])
+        #expect(model.selectedSortID == titleURL.absoluteString)
+        #expect(model.entries.map(\.title) == ["Title Book"])
+    }
+
+    @Test("a library root that already lists books is shown without a second request")
+    func libraryRootOfBooks() async {
+        let store = RemoteLibraryConnectionStore.shared
+        let connection = store.add(name: "Book root fixture", url: "https://opds.example/root", username: nil, password: nil, kind: .opds)
+        defer { store.remove(connection) }
+        let route = OPDSFeedRoute(catalogID: connection.id, url: "https://opds.example/root", title: "Root", presentation: .library)
+        let requests = Locked(0)
+        let model = OPDSBrowseModel(route: route) { _ in
+            requests.withLock { $0 += 1 }
+            var feed = OPDSFeed()
+            feed.entries = [OPDSEntry(id: "root-book", title: "Root Book")]
+            return feed
+        }
+        await model.loadLibrary()
+        #expect(requests.withLock { $0 } == 1)
+        #expect(model.sortOptions.isEmpty)
+        #expect(model.selectedSortID == nil)
+        #expect(model.entries.map(\.title) == ["Root Book"])
+    }
+
+    @Test("the root's newest link wins, then a newest title, then the first destination")
+    func libraryDefaultSortPreference() {
+        let rootURL = URL(string: "https://opds.example/root")!
+        let newestURL = URL(string: "https://opds.example/root/newest")!
+        let titleURL = URL(string: "https://opds.example/root/title")!
+        let titleEntry = OPDSEntry(id: titleURL.absoluteString, title: "By Title", navigationURL: titleURL)
+        let newestEntry = OPDSEntry(id: newestURL.absoluteString, title: "Recently Added", navigationURL: newestURL)
+
+        var noLinks = OPDSFeed()
+        noLinks.entries = [titleEntry, newestEntry]
+        let withTitle = OPDSBrowseModel.librarySortOptions(from: noLinks)
+        #expect(OPDSBrowseModel.defaultLibrarySort(from: noLinks, options: withTitle)?.title == "Recently Added")
+
+        var withLink = noLinks
+        withLink.newestURL = newestURL
+        let withLinkOptions = OPDSBrowseModel.librarySortOptions(from: withLink)
+        #expect(withLinkOptions.count == 2, "the newest URL already named by an entry is not duplicated")
+        #expect(OPDSBrowseModel.defaultLibrarySort(from: withLink, options: withLinkOptions)?.url == newestURL)
+
+        var firstOnly = OPDSFeed()
+        firstOnly.entries = [titleEntry]
+        let firstOptions = OPDSBrowseModel.librarySortOptions(from: firstOnly)
+        #expect(OPDSBrowseModel.defaultLibrarySort(from: firstOnly, options: firstOptions)?.title == "By Title")
+
+        #expect(OPDSBrowseModel.isNewestTitle("By Newest"))
+        #expect(OPDSBrowseModel.isNewestTitle("最新上架"))
+        #expect(!OPDSBrowseModel.isNewestTitle("By Title"))
+    }
+
+    @Test("search inside a library uses its root search and clearing returns to the selected sort")
+    func librarySearchReturnsToSelectedSort() async throws {
+        let store = RemoteLibraryConnectionStore.shared
+        let connection = store.add(name: "Search fixture", url: "https://opds.example/root", username: nil, password: nil, kind: .opds)
+        defer { store.remove(connection) }
+        let rootURL = URL(string: "https://opds.example/root")!
+        let newestURL = URL(string: "https://opds.example/root/newest")!
+        let searchURL = URL(string: "https://opds.example/search?q=dune")!
+        let route = OPDSFeedRoute(catalogID: connection.id, url: rootURL.absoluteString, title: "Library", presentation: .library)
+        var requested: [URL] = []
+        let model = OPDSBrowseModel(route: route) { url in
+            requested.append(url)
+            var feed = OPDSFeed()
+            if url == rootURL {
+                feed.search = .template("https://opds.example/search?q={searchTerms}", baseURL: rootURL)
+                feed.entries = [OPDSEntry(id: newestURL.absoluteString, title: "By Newest", navigationURL: newestURL)]
+            } else if url == searchURL {
+                feed.entries = [OPDSEntry(id: "search-book", title: "Dune")]
+            } else {
+                feed.entries = [OPDSEntry(id: "newest-book", title: "Newest Book")]
+            }
+            return feed
+        }
+        await model.loadLibrary()
+        await model.loadLibrary(query: "dune")
+        #expect(model.entries.map(\.title) == ["Dune"])
+        await model.loadLibrary(query: "")
+        #expect(requested == [rootURL, newestURL, searchURL, newestURL])
+        #expect(model.entries.map(\.title) == ["Newest Book"])
+    }
+
     private var gutenbergRoute: OPDSFeedRoute {
         OPDSFeedRoute(catalogID: PublicLibraryID.gutenberg.rawValue, url: "https://www.gutenberg.org/ebooks/search.opds/", title: "Gutenberg")
     }

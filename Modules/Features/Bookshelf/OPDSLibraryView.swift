@@ -1,0 +1,407 @@
+import SwiftUI
+
+/// Display preference for saved OPDS/Calibre libraries (`...` menu): list or cover grid.
+enum RemoteLibraryLayoutSettings {
+    static let showsGridKey = "remote_library_shows_grid"
+}
+
+/// The page a saved OPDS/Calibre library opens on: its newest-arrivals feed directly, with
+/// sorting and display choices in the top-right ••• menu.
+struct OPDSLibraryView: View {
+    let route: OPDSFeedRoute
+    @ObservedObject private var catalogStore = RemoteLibraryConnectionStore.shared
+    @EnvironmentObject private var store: BookStore
+    @StateObject private var model: OPDSBrowseModel
+    @AppStorage(RemoteLibraryLayoutSettings.showsGridKey) private var showsGrid = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var searchText = ""
+    @State private var requestTask: Task<Void, Never>?
+    /// Selecting a sort clears an active search; its empty-text change is part of that switch.
+    @State private var skipsNextSearchClear = false
+
+    init(route: OPDSFeedRoute) {
+        self.route = route
+        _model = StateObject(wrappedValue: OPDSBrowseModel(route: route))
+    }
+
+    private var entries: [OPDSEntry] { model.entries }
+    private var connection: RemoteLibraryConnection? {
+        catalogStore.connection(id: route.catalogID)
+    }
+
+    var body: some View {
+        Group {
+            if showsGrid {
+                gridContent
+            } else {
+                listContent
+            }
+        }
+        .softScrollEdges()
+        .navigationTitle(route.title)
+        .toolbarTitleDisplayMode(.inline)
+        .themedAppSurface(for: .bookshelf)
+        .searchable(text: $searchText, prompt: localized("搜尋此目錄"))
+        .onSubmit(of: .search, submitSearch)
+        .submitScope()
+        .onChange(of: searchText) { oldValue, newValue in
+            guard !oldValue.isEmpty && newValue.isEmpty else { return }
+            if skipsNextSearchClear {
+                skipsNextSearchClear = false
+            } else {
+                submitSearch()
+            }
+        }
+        .toolbar { toolbarContent }
+        .onReceive(NotificationCenter.default.publisher(for: .remoteLibraryDidChange)) { note in
+            guard note.userInfo?["connectionID"] as? String == route.catalogID else { return }
+            reload()
+        }
+        .refreshable { await model.loadLibrary(query: searchText, reloadRoot: true) }
+        .task(id: route.url) {
+            guard !model.didLoad else { return }
+            await model.loadLibrary(query: searchText)
+        }
+    }
+
+    // MARK: - Layout
+
+    private var gridColumns: [GridItem] {
+        if dynamicTypeSize.isAccessibilitySize {
+            return [GridItem(.flexible(), spacing: DSSpacing.md, alignment: .top)]
+        }
+        return [GridItem(.adaptive(minimum: DSLayout.homeCompactCoverWidth), spacing: DSSpacing.md, alignment: .top)]
+    }
+
+    private var listContent: some View {
+        List {
+            if let loadError = model.loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(DSColor.textSecondary)
+                    Button(localized("重試")) { retry() }
+                        .disabled(model.isLoading || model.isLoadingMore)
+                }
+                .interfaceSectionSurface()
+            }
+            Section {
+                ForEach(entries) { entry in
+                    OPDSFeedEntryRow(entry: entry, catalogID: route.catalogID, connection: connection, store: store)
+                }
+                if model.nextPageURL != nil {
+                    Button {
+                        requestTask?.cancel()
+                        requestTask = Task { await model.loadMore() }
+                    } label: {
+                        HStack {
+                            Text(localized("載入更多"))
+                            Spacer()
+                            if model.isLoadingMore { ProgressView() }
+                        }
+                    }
+                    .disabled(model.isLoadingMore || model.isLoading)
+                }
+            }
+            .interfaceSectionSurface()
+        }
+        .overlay { libraryOverlay }
+    }
+
+    private var gridContent: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: DSSpacing.lg) {
+                if let loadError = model.loadError {
+                    HStack(alignment: .top, spacing: DSSpacing.sm) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(DSColor.textSecondary)
+                            .accessibilityHidden(true)
+                        Text(loadError)
+                            .font(DSFont.footnote)
+                            .foregroundStyle(DSColor.textSecondary)
+                        Spacer(minLength: DSSpacing.sm)
+                        Button(localized("重試")) { retry() }
+                            .disabled(model.isLoading || model.isLoadingMore)
+                    }
+                    .padding(DSSpacing.md)
+                    .interfaceSectionSurface()
+                }
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: DSSpacing.xl) {
+                    ForEach(entries) { entry in
+                        OPDSLibraryEntryCard(entry: entry, catalogID: route.catalogID,
+                                             connection: connection, store: store)
+                    }
+                }
+                if model.nextPageURL != nil {
+                    HStack {
+                        Spacer()
+                        Button {
+                            requestTask?.cancel()
+                            requestTask = Task { await model.loadMore() }
+                        } label: {
+                            if model.isLoadingMore {
+                                ProgressView()
+                            } else {
+                                Text(localized("載入更多"))
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .disabled(model.isLoadingMore || model.isLoading)
+                        Spacer()
+                    }
+                }
+            }
+            .padding(.horizontal, DSSpacing.lg)
+            .padding(.vertical, DSSpacing.sm)
+        }
+        .overlay { libraryOverlay }
+    }
+
+    @ViewBuilder
+    private var libraryOverlay: some View {
+        if model.isLoading && entries.isEmpty && model.loadError == nil {
+            ProgressView(localized("正在載入書庫"))
+        } else if !model.isLoading && entries.isEmpty && model.loadError == nil {
+            ContentUnavailableView {
+                UnavailableLabel(localized("此目錄沒有內容"), systemImage: "books.vertical")
+            }
+        }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Picker(localized("顯示方式"), selection: $showsGrid) {
+                    Label(localized("列表"), systemImage: "list.bullet").tag(false)
+                    Label(localized("格狀"), systemImage: "square.grid.2x2").tag(true)
+                }
+                if !model.sortOptions.isEmpty {
+                    Picker(localized("排序"), selection: sortSelection) {
+                        ForEach(model.sortOptions) { option in
+                            Text(option.title).tag(Optional(option.id))
+                        }
+                    }
+                }
+                Divider()
+                if let connection, PublicLibrary.connection(id: connection.id) == nil {
+                    if let url = URL(string: route.url) {
+                        NavigationLink(localized("管理遠端書庫")) {
+                            RemoteLibraryManagementView(connectionID: connection.id, directoryURL: url)
+                        }
+                    }
+                    NavigationLink {
+                        RemoteLibraryConnectionEditor(kind: connection.kind, connection: connection)
+                    } label: {
+                        Label(localized("編輯伺服器"), systemImage: "slider.horizontal.3")
+                    }
+                    Divider()
+                    Button { reload() } label: {
+                        Label(localized("重新整理"), systemImage: "arrow.clockwise")
+                    }
+                }
+            } label: {
+                Label(localized("書庫操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private var sortSelection: Binding<String?> {
+        Binding(
+            get: { model.selectedSortID },
+            set: { newValue in
+                guard newValue != model.selectedSortID,
+                      let option = model.sortOptions.first(where: { $0.id == newValue }) else { return }
+                requestTask?.cancel()
+                if !searchText.isEmpty {
+                    skipsNextSearchClear = true
+                    searchText = ""
+                }
+                requestTask = Task { await model.selectSort(option) }
+            }
+        )
+    }
+
+    // MARK: - Actions
+
+    private func submitSearch() {
+        requestTask?.cancel()
+        requestTask = Task { await model.loadLibrary(query: searchText) }
+    }
+
+    private func retry() {
+        requestTask?.cancel()
+        requestTask = Task { await model.loadLibrary(query: searchText, reloadRoot: true) }
+    }
+
+    private func reload() {
+        requestTask?.cancel()
+        requestTask = Task { await model.loadLibrary(query: searchText, reloadRoot: true) }
+    }
+}
+
+/// A feed row, shared by the saved-library list and sub-feed pages.
+struct OPDSFeedEntryRow: View {
+    let entry: OPDSEntry
+    let catalogID: String
+    let connection: RemoteLibraryConnection?
+    let store: BookStore
+
+    var body: some View {
+        if entry.isNavigation, let dest = entry.navigationURL {
+            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: entry.title)) {
+                if let thumbnail = PublicLibrary.listCoverURL(for: entry, connectionID: catalogID) {
+                    HStack(spacing: DSSpacing.md) {
+                        BookCoverImage(coverURL: thumbnail.absoluteString, title: entry.title, author: entry.author,
+                                       session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session })
+                            .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
+                            .accessibilityHidden(true)
+                        Text(entry.title).foregroundStyle(DSColor.textPrimary)
+                    }
+                } else {
+                    Label(entry.title, systemImage: "folder.fill").foregroundStyle(DSColor.textPrimary)
+                }
+            }
+        } else {
+            RemoteLibraryWorkLink(route: SourceProviderRegistry.shared.opdsProvider(catalogID: catalogID)
+                .flatMap { WorkDetailRoute(entry, provider: $0) }) {
+                HStack(spacing: DSSpacing.md) {
+                    BookCoverImage(
+                        coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
+                        title: entry.title,
+                        author: entry.author,
+                        session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
+                    )
+                    .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: DSRadius.sm))
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                        Text(entry.title).foregroundStyle(DSColor.textPrimary).lineLimit(2)
+                        if let author = entry.author {
+                            Text(author).font(DSFont.caption).foregroundStyle(DSColor.textSecondary).lineLimit(1)
+                        }
+                        if entry.bestAcquisition == nil {
+                            Text(localized("此格式暫不支援閱讀")).font(DSFont.caption).foregroundStyle(DSColor.textSecondary)
+                        }
+                        if let status = shelfStatus {
+                            Text(status.title).font(DSFont.caption).foregroundStyle(DSColor.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var shelfStatus: CopyLookup.Status? {
+        let key = SourceRecord.derived(from: entry, connectionID: catalogID, connectionKind: connection?.kind ?? .opds).key
+        return store.copyLookup(connections: RemoteLibraryConnectionStore.shared).status(for: key)
+    }
+}
+
+/// A book or navigation entry as a cover card in the saved-library grid.
+struct OPDSLibraryEntryCard: View {
+    let entry: OPDSEntry
+    let catalogID: String
+    let connection: RemoteLibraryConnection?
+    let store: BookStore
+
+    var body: some View {
+        if entry.isNavigation, let dest = entry.navigationURL {
+            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: entry.title)) {
+                card
+            }
+            .buttonStyle(ExploreTileButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(entry.title)
+        } else {
+            RemoteLibraryWorkLink(route: SourceProviderRegistry.shared.opdsProvider(catalogID: catalogID)
+                .flatMap { WorkDetailRoute(entry, provider: $0) }) {
+                card
+            }
+            .buttonStyle(ExploreTileButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(entry.title)
+            .accessibilityValue(accessibilityValue)
+        }
+    }
+
+    private var accessibilityValue: String {
+        [entry.author, shelfStatus?.title, entry.bestAcquisition == nil ? localized("此格式暫不支援閱讀") : nil]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Group {
+                if entry.isNavigation {
+                    RoundedRectangle(cornerRadius: DSRadius.searchListCover)
+                        .fill(DSColor.neutralControlFill)
+                        .overlay {
+                            Image(systemName: "folder.fill")
+                                .font(DSFont.title2)
+                                .foregroundStyle(DSColor.textSecondary)
+                        }
+                } else {
+                    BookCoverImage(
+                        coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
+                        title: entry.title,
+                        author: entry.author,
+                        session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: DSRadius.searchListCover))
+                }
+            }
+            .aspectRatio(DSLayout.discoverCoverAspectRatio, contentMode: .fit)
+            .accessibilityHidden(true)
+
+            Text(entry.title)
+                .font(DSFont.headline)
+                .foregroundStyle(DSColor.textPrimary)
+                .lineLimit(2, reservesSpace: true)
+            if let author = entry.author, !entry.isNavigation {
+                Text(author)
+                    .font(DSFont.subheadline)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .lineLimit(1, reservesSpace: true)
+            }
+            if !entry.isNavigation, entry.bestAcquisition == nil {
+                Text(localized("此格式暫不支援閱讀"))
+                    .font(DSFont.caption)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .lineLimit(1)
+            }
+            if let status = shelfStatus, !entry.isNavigation {
+                Text(status.title)
+                    .font(DSFont.caption.weight(.semibold))
+                    .foregroundStyle(DSColor.textPrimary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var shelfStatus: CopyLookup.Status? {
+        let key = SourceRecord.derived(from: entry, connectionID: catalogID, connectionKind: connection?.kind ?? .opds).key
+        return store.copyLookup(connections: RemoteLibraryConnectionStore.shared).status(for: key)
+    }
+}
+
+#Preview("遠端書庫列表列") {
+    let entry = OPDSEntry(id: "urn:preview:1", title: "三體", author: "劉慈欣")
+    List {
+        OPDSFeedEntryRow(entry: entry, catalogID: "preview", connection: nil, store: BookStore())
+    }
+}
+
+#Preview("遠端書庫卡片") {
+    let entry = OPDSEntry(id: "urn:preview:1", title: "三體", author: "劉慈欣")
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: DSLayout.homeCompactCoverWidth), spacing: DSSpacing.md)]) {
+        OPDSLibraryEntryCard(entry: entry, catalogID: "preview", connection: nil, store: BookStore())
+    }
+    .padding()
+}
