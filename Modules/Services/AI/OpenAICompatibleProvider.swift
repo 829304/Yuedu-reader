@@ -110,6 +110,20 @@ final class OpenAICompatibleProvider: LLMProviding, @unchecked Sendable {
         let message: String?
     }
 
+    /// Sent on every OpenCode Console request (Zen and Go). Go refuses requests without it;
+    /// Console also uses a stable session id for routing and prompt-cache reuse
+    /// (https://opencode.ai/docs/console/go/). One id per install is enough for this app's
+    /// request shape.
+    private static let openCodeSessionID: String = {
+        let key = "yd_opencode_session_id"
+        if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
+            return existing
+        }
+        let made = "ses_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(made, forKey: key)
+        return made
+    }()
+
     func makeURLRequest(
         for request: LLMGenerationRequest,
         model: String,
@@ -119,6 +133,9 @@ final class OpenAICompatibleProvider: LLMProviding, @unchecked Sendable {
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if endpoint.host?.lowercased() == "opencode.ai" {
+            urlRequest.setValue(Self.openCodeSessionID, forHTTPHeaderField: "x-opencode-session")
+        }
         // DeepSeek thinks by default, at high, and max_tokens covers the thinking as well as
         // the answer (https://api-docs.deepseek.com/guides/thinking_mode). Every model on its
         // endpoint is sent the feature's choice: one the list of model names missed thought at

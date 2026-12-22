@@ -61,6 +61,11 @@ struct AIProviderPresetTests {
             AIProviderPreset.matching(baseURL: "https://opencode.ai/inference/openai/v1/chat/completions").id
                 == "opencode"
         )
+        #expect(AIProviderPreset.matching(baseURL: "https://opencode.ai/inference/go/openai/v1").id == "opencode-go")
+        #expect(
+            AIProviderPreset.matching(baseURL: "https://opencode.ai/inference/go/openai/v1/chat/completions").id
+                == "opencode-go"
+        )
     }
 
     @Test("every preset has a usable base URL and a starting model")
@@ -81,6 +86,34 @@ struct AIProviderPresetTests {
     func defaultConfigurationIsAPreset() {
         #expect(AIProviderConfiguration.default.preset.id != "custom")
         #expect(AIProviderConfiguration.default.endpointURL != nil)
+    }
+
+    @Test("OpenCode endpoints send a stable session header; other providers do not")
+    func openCodeSessionHeader() throws {
+        let request = LLMGenerationRequest(messages: [LLMMessage(role: .user, content: "hi")], maxTokens: 8)
+        let go = OpenAICompatibleProvider(
+            endpoint: URL(string: "https://opencode.ai/inference/go/openai/v1/chat/completions")!,
+            apiKey: "key", defaultModel: "deepseek-v4.1-flash"
+        )
+        let first = try go.makeURLRequest(for: request, model: "deepseek-v4.1-flash", stream: true)
+        let second = try go.makeURLRequest(for: request, model: "deepseek-v4.1-flash", stream: true)
+        let session = try #require(first.value(forHTTPHeaderField: "x-opencode-session"))
+        #expect(session.hasPrefix("ses_"))
+        #expect(second.value(forHTTPHeaderField: "x-opencode-session") == session)
+
+        let zen = OpenAICompatibleProvider(
+            endpoint: URL(string: "https://opencode.ai/inference/openai/v1/chat/completions")!,
+            apiKey: "key", defaultModel: "gpt-5.4-mini"
+        )
+        #expect(try zen.makeURLRequest(for: request, model: "gpt-5.4-mini", stream: false)
+            .value(forHTTPHeaderField: "x-opencode-session") == session)
+
+        let other = OpenAICompatibleProvider(
+            endpoint: URL(string: "https://api.deepseek.com/v1/chat/completions")!,
+            apiKey: "key", defaultModel: "deepseek-chat"
+        )
+        #expect(try other.makeURLRequest(for: request, model: "deepseek-chat", stream: false)
+            .value(forHTTPHeaderField: "x-opencode-session") == nil)
     }
 
     // MARK: - Model list ordering

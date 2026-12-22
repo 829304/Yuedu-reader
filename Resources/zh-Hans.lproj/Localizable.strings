@@ -2549,7 +2549,7 @@
 
 /* AI provider presets */
 "Base URL" = "Base URL";
-"供應商" = "供应商";
+"供應商" = "服务商";
 "模型名稱" = "模型名称";
 "選擇模型" = "选择模型";
 "重新取得模型清單" = "重新获取模型列表";
@@ -4438,3 +4438,4 @@
 "找不到線上書籍" = "找不到线上书籍";
 "缺少書籍詳情頁 URL" = "缺少书籍详情页 URL";
 "OpenCode Zen" = "OpenCode Zen";
+"OpenCode Go" = "OpenCode Go";

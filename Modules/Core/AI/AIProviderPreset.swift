@@ -122,6 +122,17 @@ struct AIProviderPreset: Identifiable, Equatable, Sendable {
             suggestedModel: "gpt-5.4-mini",
             symbol: "chevron.left.forwardslash.chevron.right"
         ),
+        // The OpenCode Go subscription is served from the `/inference/go` prefix; its
+        // OpenAI-compatible endpoint is `/openai/v1/chat/completions` under that base and
+        // its `/models` list works there too. Go requires `x-opencode-session`, which
+        // `OpenAICompatibleProvider` sends for every opencode.ai endpoint.
+        AIProviderPreset(
+            id: "opencode-go",
+            displayName: "OpenCode Go",
+            baseURL: "https://opencode.ai/inference/go/openai/v1",
+            suggestedModel: "deepseek-v4.1-flash",
+            symbol: "chevron.left.forwardslash.chevron.right"
+        ),
         custom,
     ]
 
