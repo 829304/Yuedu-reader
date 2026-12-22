@@ -111,6 +111,17 @@ struct AIProviderPreset: Identifiable, Equatable, Sendable {
             suggestedModel: "openai/gpt-4o-mini",
             symbol: "arrow.triangle.branch"
         ),
+        // OpenCode Zen serves many vendors behind one OpenAI-compatible gateway
+        // (`https://opencode.ai/docs/console/harnesses/`). Pay-as-you-go keys use the
+        // `/inference/openai/v1` base; its `/models` list carries non-chat entries whose
+        // explicit `type` AIModelCatalog uses to keep them below the chat models.
+        AIProviderPreset(
+            id: "opencode",
+            displayName: "OpenCode Zen",
+            baseURL: "https://opencode.ai/inference/openai/v1",
+            suggestedModel: "gpt-5.4-mini",
+            symbol: "chevron.left.forwardslash.chevron.right"
+        ),
         custom,
     ]
 

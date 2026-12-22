@@ -56,6 +56,11 @@ struct AIProviderPresetTests {
         )
         #expect(AIProviderPreset.matching(baseURL: "https://my-proxy.example/v1").id == "custom")
         #expect(AIProviderPreset.matching(baseURL: "").id == "custom")
+        #expect(AIProviderPreset.matching(baseURL: "https://opencode.ai/inference/openai/v1").id == "opencode")
+        #expect(
+            AIProviderPreset.matching(baseURL: "https://opencode.ai/inference/openai/v1/chat/completions").id
+                == "opencode"
+        )
     }
 
     @Test("every preset has a usable base URL and a starting model")
@@ -101,5 +106,21 @@ struct AIProviderPresetTests {
     func sortsAlphabeticallyWithinGroups() {
         #expect(AIModelCatalog.sorted(["gpt-4o", "gpt-4o-mini"]) == ["gpt-4o", "gpt-4o-mini"])
         #expect(AIModelCatalog.sorted([]).isEmpty)
+    }
+
+    @Test("explicit OpenCode model types put chat models before image, video and speech")
+    func sortsExplicitModelTypes() {
+        let entries: [(id: String, type: String?)] = [
+            ("seedream-5.5", "image"),
+            ("gpt-5.4-mini", "chat"),
+            ("veo-3.1", "video"),
+            ("claude-sonnet-5", "chat"),
+            ("kokoro-82m", "speech"),
+            ("gpt-5.4-nano", nil),
+        ]
+        #expect(AIModelCatalog.sorted(entries: entries) == [
+            "claude-sonnet-5", "gpt-5.4-mini", "gpt-5.4-nano",
+            "kokoro-82m", "seedream-5.5", "veo-3.1",
+        ])
     }
 }

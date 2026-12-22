@@ -22,7 +22,12 @@ final class AIModelCatalog: ObservableObject {
     private var task: Task<Void, Never>?
 
     private struct ModelList: Decodable {
-        struct Entry: Decodable { let id: String }
+        struct Entry: Decodable {
+            let id: String
+            /// OpenCode Zen's list names each entry's kind (`chat`, `image`, `video`…);
+            /// providers that only send an id leave it nil.
+            let type: String?
+        }
         let data: [Entry]?
         /// Some gateways answer with a bare array rather than `{"data": …}`.
         let models: [Entry]?
@@ -80,13 +85,14 @@ final class AIModelCatalog: ObservableObject {
                     return
                 }
                 let decoded = try JSONDecoder().decode(ModelList.self, from: data)
-                let ids = (decoded.data ?? decoded.models ?? []).map(\.id)
-                    .filter { !$0.isEmpty }
-                guard !ids.isEmpty else {
+                let entries = (decoded.data ?? decoded.models ?? [])
+                    .map { (id: $0.id, type: $0.type) }
+                    .filter { !$0.id.isEmpty }
+                guard !entries.isEmpty else {
                     self?.finish(base: scope, failure: localized("這個服務沒有回報任何模型"))
                     return
                 }
-                self?.finish(base: scope, models: Self.sorted(ids))
+                self?.finish(base: scope, models: Self.sorted(entries: entries))
             } catch is CancellationError {
                 // Superseded by a newer request.
             } catch {
@@ -134,5 +140,20 @@ final class AIModelCatalog: ObservableObject {
         let chat = ids.filter(isLikelyChat).sorted()
         let rest = ids.filter { !isLikelyChat($0) }.sorted()
         return chat + rest
+    }
+
+    /// The same ordering when a catalog states each model's kind explicitly.
+    ///
+    /// OpenCode Zen returns image, video, speech, transcription, embedding and decision
+    /// models beside its chat models under ids like `seedream-5.5` or `veo-3.1` that no
+    /// naming heuristic catches. When any entry carries `type`, only `chat` (and untyped)
+    /// entries go through the heuristic; everything else follows, sorted by id.
+    nonisolated static func sorted(entries: [(id: String, type: String?)]) -> [String] {
+        guard entries.contains(where: { $0.type != nil }) else {
+            return sorted(entries.map(\.id))
+        }
+        let chat = entries.filter { $0.type == nil || $0.type == "chat" }.map(\.id)
+        let rest = entries.filter { $0.type != nil && $0.type != "chat" }.map(\.id).sorted()
+        return sorted(chat) + rest
     }
 }
