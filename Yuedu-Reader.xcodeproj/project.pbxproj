@@ -298,6 +298,7 @@
 				460D36572F51C5B8006E774C /* Resources */,
 				5FFE0D9ED24A85A7ACED161A /* Embed Foundation Extensions */,
 				46C7A512D5F0480000000002 /* Inject Git Commit SHA */,
+				4F0D5A1E2B7C4D3A9E6F0001 /* Trim iosMath Fonts */,
 			);
 			buildRules = (
 			);
@@ -555,6 +556,21 @@
 			shellPath = /bin/sh;
 			shellScript = "if [ \"${CONFIGURATION}\" = \"Debug\" ]; then\n  GIT_SHA=$(git -C \"$SRCROOT\" rev-parse --short HEAD 2>/dev/null || echo unknown)\n  for PLIST in \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\" \"$BUILT_PRODUCTS_DIR/$INFOPLIST_FOLDER_PATH/Info.plist\"; do\n    if [ -f \"$PLIST\" ]; then\n      /usr/libexec/PlistBuddy -c \"Set :GitCommitSHA $GIT_SHA\" \"$PLIST\" 2>/dev/null || true\n    fi\n  done\nfi\n";
 		};
+		4F0D5A1E2B7C4D3A9E6F0001 /* Trim iosMath Fonts */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Trim iosMath Fonts";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The reader only uses iosMath's default font (Latin Modern); drop the seven other bundled\n# TeX fonts and their metrics so they stay out of the app. Keep the Latin Modern license files.\nFONTS_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/iosMath_iosMath.bundle/fonts\"\nif [ -d \"$FONTS_DIR\" ]; then\n  find \"$FONTS_DIR\" -type f \\\n    ! -name 'latinmodern-math.otf' \\\n    ! -name 'latinmodern-math.plist' \\\n    ! -name 'README-Latin-Modern-Math.txt' \\\n    ! -name 'OFL.txt' \\\n    -delete\nfi\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -780,7 +796,9 @@
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				ASSETCATALOG_COMPILER_OPTIMIZATION = space;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
