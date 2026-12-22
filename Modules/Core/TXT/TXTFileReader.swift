@@ -38,7 +38,9 @@ enum TXTFileReader {
         return digest.map { String(format: "%02x", $0) }.joined() + "_\(data.count)"
     }
 
-    static func readMappedTextFile(url: URL) throws -> TXTMappedTextFile {
+    /// Maps the file without detecting its encoding. A reopen whose chapter cache is still
+    /// valid already knows the encoding, so detection's 512 KB sample scan is skipped.
+    static func readMappedData(url: URL) throws -> Data {
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         // In every crash report from here on: a mapping whose file locks with the device
         // faults (SIGBUS) on the first page read behind the lock screen, and the report
@@ -47,8 +49,17 @@ enum TXTFileReader {
             "txt mapped: bytes=\(data.count) protection="
                 + BookFileProtection.name(BookFileProtection.Volume.live.protection(url))
         )
+        return data
+    }
+
+    static func detectEncoding(of data: Data) throws -> String.Encoding {
         // Detection stays bounded even for a memory-mapped multi-gigabyte book.
-        let encoding = try detectEncoding(fromSample: data.prefix(TXTEncodingDetector.maximumSampleBytes))
+        try detectEncoding(fromSample: data.prefix(TXTEncodingDetector.maximumSampleBytes))
+    }
+
+    static func readMappedTextFile(url: URL) throws -> TXTMappedTextFile {
+        let data = try readMappedData(url: url)
+        let encoding = try detectEncoding(of: data)
         return TXTMappedTextFile(data: data, encoding: encoding)
     }
 

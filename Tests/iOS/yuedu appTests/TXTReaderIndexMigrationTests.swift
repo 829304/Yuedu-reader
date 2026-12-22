@@ -157,6 +157,7 @@ struct TXTReaderIndexMigrationTests {
         #expect(result.restoredPosition == nil)
         let reopened = try TXTReaderPreparationService.prepare(url: file, bookId: book.id, bookTitle: book.title)
         #expect(reopened.cachedChapterIndexes == result.indexes)
+        #expect(reopened.cachedIndexStamp == TXTIndexIdentity.stamp(of: result.indexes, version: TXTChapterParser.indexVersion))
         #expect(reopened.previewText.isEmpty)
     }
 

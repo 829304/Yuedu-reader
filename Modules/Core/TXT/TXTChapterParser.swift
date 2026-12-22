@@ -40,6 +40,16 @@ enum TXTChapterParser {
         let paragraphs: [String]
     }
 
+    /// What stat says about a book's cache file. The process memory memo is valid only while
+    /// the disk cache still has this identity, so a cache removed or rewritten by a test or a
+    /// migration is read from disk again instead of serving the older index.
+    struct CacheFileSignature: Equatable, Sendable {
+        let modificationSeconds: Int
+        let modificationNanoseconds: Int
+        let fileSize: Int
+        let inode: UInt64
+    }
+
     private static func sanitizedTitle(_ title: String) -> String {
         let cleaned = ReaderHTMLUtilities.displayText(fromHTMLFragment: title)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -273,16 +283,47 @@ enum TXTChapterParser {
               cache.fingerprint == fingerprint, cache.encodingRawValue == encoding.rawValue else {
             throw TXTLocationMigration.Failure.missingSourceIdentity
         }
+        return try validatedCachedIndexes(cache)
+    }
+
+    /// The cache's snapshot together with the encoding it was written under, validated by
+    /// file size and fingerprint only. A reopen with a matching cache uses that encoding
+    /// instead of running encoding detection again; a corrupt/unknown encoding is refused
+    /// as an identity mismatch, as it was when compared with a freshly detected one.
+    static func cachedIndexesForMigration(bookId: UUID, fileSize: Int, fingerprint: String) throws -> (indexes: CachedIndexes, encoding: String.Encoding)? {
+        let url = cacheURL(for: bookId)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let cache = try JSONDecoder().decode(TXTChapterIndexCache.self, from: Data(contentsOf: url))
+        let encoding = String.Encoding(rawValue: cache.encodingRawValue)
+        guard [5, 6, indexVersion].contains(cache.version), cache.fileSize == fileSize,
+              cache.fingerprint == fingerprint, TXTEncodingDetector.supports(encoding) else {
+            throw TXTLocationMigration.Failure.missingSourceIdentity
+        }
+        return (try validatedCachedIndexes(cache), encoding)
+    }
+
+    private static func validatedCachedIndexes(_ cache: TXTChapterIndexCache) throws -> CachedIndexes {
         var previousEnd = 0
         var indexes: [TXTMappedChapterIndex] = []
         for (ordinal, item) in cache.indexes.enumerated() {
             guard item.index == ordinal, item.lower >= previousEnd, item.upper >= item.lower,
-                  item.upper <= fileSize else { throw TXTLocationMigration.Failure.invalidIndex }
+                  item.upper <= cache.fileSize else { throw TXTLocationMigration.Failure.invalidIndex }
             indexes.append(.init(index: ordinal, title: sanitizedTitle(item.title), byteRange: item.lower..<item.upper))
             previousEnd = item.upper
         }
         guard !indexes.isEmpty else { throw TXTLocationMigration.Failure.invalidIndex }
         return CachedIndexes(version: cache.version, indexes: indexes, rulesFingerprint: cache.rulesFingerprint)
+    }
+
+    static func cacheFileSignature(for bookId: UUID) -> CacheFileSignature? {
+        var info = stat()
+        guard stat(cacheURL(for: bookId).path, &info) == 0 else { return nil }
+        return CacheFileSignature(
+            modificationSeconds: Int(info.st_mtimespec.tv_sec),
+            modificationNanoseconds: Int(info.st_mtimespec.tv_nsec),
+            fileSize: Int(info.st_size),
+            inode: UInt64(info.st_ino)
+        )
     }
 
     static func writeCachedIndexes(_ indexes: [TXTMappedChapterIndex], bookId: UUID, fileSize: Int, fingerprint: String,
@@ -299,9 +340,19 @@ enum TXTChapterParser {
                                          encodingRawValue: encoding.rawValue, indexes: codable,
                                          rulesFingerprint: rulesFingerprint)
         try JSONEncoder().encode(cache).write(to: Self.cacheURL(for: bookId), options: .atomic)
+        if let rulesFingerprint, let signature = cacheFileSignature(for: bookId) {
+            TXTPreparedIndexCache.shared.store(
+                .init(fileSize: fileSize, fingerprint: fingerprint, encoding: encoding,
+                      rulesFingerprint: rulesFingerprint, indexes: indexes,
+                      stamp: TXTIndexIdentity.stamp(of: indexes, version: indexVersion),
+                      cacheFileSignature: signature),
+                bookId: bookId
+            )
+        }
     }
 
     static func deleteCachedIndexes(bookId: UUID) {
+        TXTPreparedIndexCache.shared.remove(bookId: bookId)
         try? FileManager.default.removeItem(at: Self.cacheURL(for: bookId))
     }
 

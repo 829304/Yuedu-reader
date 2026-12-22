@@ -9,6 +9,12 @@ enum TXTEncodingDetector {
     private static let maximumHighBytes = 8_000
     private static let minimumConfidence = 10
 
+    /// The encodings detection can return; a cached chapter index stores one of these.
+    static func supports(_ encoding: String.Encoding) -> Bool {
+        encoding == .utf8 || encoding == .utf16LittleEndian || encoding == .utf16BigEndian
+            || Multibyte.allCases.contains { $0.encoding == encoding }
+    }
+
     enum Multibyte: CaseIterable {
         case gb18030, big5, shiftJIS, eucJP, eucKR
 

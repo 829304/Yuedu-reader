@@ -92,7 +92,7 @@ enum TXTReaderIndexMigrationService {
         }
         if let current = preparation.cachedChapterIndexes {
             return try await opened(current, preparation: preparation, store: store, positions: positions,
-                                    settings: settings, verifiesUnstamped: false)
+                                    settings: settings, verifiesUnstamped: false, knownStamp: preparation.cachedIndexStamp)
         }
         let indexes = await Task.detached(priority: .userInitiated) {
             TXTReaderPreparationService.buildChapterIndexes(for: preparation)
@@ -219,13 +219,14 @@ enum TXTReaderIndexMigrationService {
     /// (`verifiesUnstamped`), and for one stamped with another index, the place must fit.
     private static func opened(
         _ indexes: [TXTMappedChapterIndex], preparation: TXTReaderPreparation, store: BookStore,
-        positions: any ReadingPositionStore, settings: ReaderRenderSettings, verifiesUnstamped: Bool
+        positions: any ReadingPositionStore, settings: ReaderRenderSettings, verifiesUnstamped: Bool,
+        knownStamp: String? = nil
     ) async throws -> Result {
         let bookId = preparation.bookId.uuidString
         guard let book = store.readingBook(id: preparation.bookId) else {
             throw TXTLocationMigration.Failure.missingSourceIdentity
         }
-        let target = TXTIndexIdentity.stamp(of: indexes, version: TXTChapterParser.indexVersion)
+        let target = knownStamp ?? TXTIndexIdentity.stamp(of: indexes, version: TXTChapterParser.indexVersion)
         let position = positions.loadSync(for: bookId)
         let apart = try await placesApart(from: indexes, target: target, position: position,
                                           positionStamp: positions.txtIndexStamp(for: bookId), bookmarks: book.bookmarks,

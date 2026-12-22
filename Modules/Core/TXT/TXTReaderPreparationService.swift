@@ -7,6 +7,9 @@ struct TXTReaderPreparation: Sendable {
     /// The cache version `previousChapterIndexes` came from: v5/v6 rendered without Aozora
     /// markup removal, v7 with it (an index built from other chapter rules).
     let previousIndexVersion: Int?
+    /// `TXTIndexIdentity.stamp` of `cachedChapterIndexes` when a current cache already knows
+    /// it; the reopen path uses it instead of hashing every chapter title again.
+    let cachedIndexStamp: String?
     /// The chapter rules this book is indexed with; their fingerprint keys the cache.
     let ruleSet: TXTTocRuleSet
     let previewText: String
@@ -26,16 +29,61 @@ enum TXTReaderPreparationService {
         bookTitle: String,
         ruleSet: TXTTocRuleSet = TXTTocRuleStore.currentRuleSet()
     ) throws -> TXTReaderPreparation {
-        let mappedTextFile = try TXTFileReader.readMappedTextFile(url: url)
-        let fileSize = mappedTextFile.byteCount
-        let fingerprint = TXTFileReader.fileFingerprint(data: mappedTextFile.data)
-        let encoding = mappedTextFile.encoding
-        let snapshot = try TXTChapterParser.cachedIndexesForMigration(
+        let start = SourcePerfTrace.now
+        var source = "none"
+        var byteCount = 0
+        defer {
+            SourcePerfTrace.record(
+                "txt.prepare",
+                "source=\(source) bytes=\(byteCount) rules=\(ruleSet.rules.count)",
+                since: start,
+                thresholdMs: 0
+            )
+        }
+        let data = try TXTFileReader.readMappedData(url: url)
+        let fileSize = data.count
+        byteCount = fileSize
+        let fingerprint = TXTFileReader.fileFingerprint(data: data)
+        if let entry = TXTPreparedIndexCache.shared.entry(
             bookId: bookId,
             fileSize: fileSize,
             fingerprint: fingerprint,
-            encoding: encoding
-        )
+            rulesFingerprint: ruleSet.fingerprint,
+            cacheFileSignature: TXTChapterParser.cacheFileSignature(for: bookId)
+        ) {
+            source = "memory"
+            return TXTReaderPreparation(
+                mappedTextFile: TXTMappedTextFile(data: data, encoding: entry.encoding),
+                cachedChapterIndexes: entry.indexes,
+                previousChapterIndexes: nil,
+                previousIndexVersion: nil,
+                cachedIndexStamp: entry.stamp,
+                ruleSet: ruleSet,
+                previewText: "",
+                bookId: bookId,
+                bookTitle: bookTitle,
+                fileSize: fileSize,
+                fingerprint: fingerprint,
+                encoding: entry.encoding
+            )
+        }
+
+        // The cache stores the encoding detection chose, so a matching cache avoids the
+        // 512 KB sample scan on every reopen; only a book with no cache detects it here.
+        let snapshot: TXTChapterParser.CachedIndexes?
+        let encoding: String.Encoding
+        if let cachedFile = try TXTChapterParser.cachedIndexesForMigration(
+            bookId: bookId, fileSize: fileSize, fingerprint: fingerprint
+        ) {
+            snapshot = cachedFile.indexes
+            encoding = cachedFile.encoding
+            source = "disk"
+        } else {
+            snapshot = nil
+            encoding = try TXTFileReader.detectEncoding(of: data)
+            source = "detected"
+        }
+        let mappedTextFile = TXTMappedTextFile(data: data, encoding: encoding)
         // Current only when built by this version from these rules. An index from other rules
         // (edited in 設定, or the hard-coded patterns before them, with no fingerprint) is
         // re-split like a v5/v6 one: its chapter numbers are what saved locations refer to.
@@ -44,6 +92,19 @@ enum TXTReaderPreparationService {
         } ?? false
         let cached = isCurrent ? snapshot?.indexes : nil
         let previous = isCurrent ? nil : snapshot?.indexes
+        var cachedIndexStamp: String?
+        if let cached, let rulesFingerprint = snapshot?.rulesFingerprint {
+            let stamp = TXTIndexIdentity.stamp(of: cached, version: TXTChapterParser.indexVersion)
+            cachedIndexStamp = stamp
+            if let signature = TXTChapterParser.cacheFileSignature(for: bookId) {
+                TXTPreparedIndexCache.shared.store(
+                    .init(fileSize: fileSize, fingerprint: fingerprint, encoding: encoding,
+                          rulesFingerprint: rulesFingerprint, indexes: cached, stamp: stamp,
+                          cacheFileSignature: signature),
+                    bookId: bookId
+                )
+            }
+        }
 
         let previewText: String
         if cached == nil, previous == nil {
@@ -62,6 +123,7 @@ enum TXTReaderPreparationService {
             cachedChapterIndexes: cached,
             previousChapterIndexes: previous,
             previousIndexVersion: isCurrent ? nil : snapshot?.version,
+            cachedIndexStamp: cachedIndexStamp,
             ruleSet: ruleSet,
             previewText: previewText,
             bookId: bookId,
