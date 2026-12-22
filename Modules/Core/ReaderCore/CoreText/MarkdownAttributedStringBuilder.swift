@@ -2,7 +2,7 @@ import YueduCoreText
 import Foundation
 import UIKit
 
-struct MarkdownAttributedStringBuilder: AttributedStringBuilding {
+struct MarkdownAttributedStringBuilder: AttributedStringBuilding, BackgroundChapterBuilding {
     private let sections: [MarkdownSection]
     private let replaceRules: [ReplaceRule]
     /// The column this book is laid out in, told by the engine (`RenderSizeAware…`): the

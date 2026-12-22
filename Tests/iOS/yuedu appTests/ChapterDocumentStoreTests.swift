@@ -188,6 +188,18 @@ struct ChapterDocumentStoreTests {
         #expect(secondBefore.revision == secondAfter.revision)
     }
 
+    @Test("Nonisolated builders build chapters off the main thread")
+    @MainActor
+    func nonisolatedBuilderBuildsOffMain() async throws {
+        let probe = BackgroundBuildThreadProbe()
+        let store = ChapterDocumentStore(builder: BackgroundThreadTestBuilder(probe: probe))
+
+        let document = try await store.document(for: makeRequest())
+
+        #expect(document.attributedString.string == "background-chapter-0")
+        #expect(await probe.builtOnMainThread == false)
+    }
+
     private func makeRequest(
         spineIndex: Int = 0,
         fontSize: CGFloat = 18
@@ -323,4 +335,39 @@ private final class MutableChapterDocumentTestBuilder: @preconcurrency Attribute
             anchorOffsets: [:]
         )
     }
+}
+
+private actor BackgroundBuildThreadProbe {
+    private(set) var builtOnMainThread: Bool?
+
+    func record(mainThread: Bool) {
+        builtOnMainThread = mainThread
+    }
+}
+
+private struct BackgroundThreadTestBuilder: BackgroundChapterBuilding {
+    let probe: BackgroundBuildThreadProbe
+    var chapterCount = 1
+
+    func chapterTitle(at index: Int) -> String { "Chapter \(index)" }
+    func chapterDataSize(at index: Int) async -> Int { 18 }
+
+    func buildChapter(
+        at index: Int,
+        settings: ReaderRenderSettings,
+        themeTextColor: UIColor,
+        themeBackgroundColor: UIColor
+    ) async throws -> AttributedChapterBuildResult {
+        await probe.record(mainThread: isRunningOnMainThread())
+        return AttributedChapterBuildResult(
+            attributedString: NSAttributedString(string: "background-chapter-\(index)"),
+            imagePage: nil,
+            pageBackgroundImage: nil,
+            anchorOffsets: [:]
+        )
+    }
+}
+
+private func isRunningOnMainThread() -> Bool {
+    Thread.isMainThread
 }

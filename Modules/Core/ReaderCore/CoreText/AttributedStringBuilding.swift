@@ -61,6 +61,10 @@ enum AttributedStringBuildingError: LocalizedError, Equatable {
     }
 }
 
+/// Builders whose `buildChapter` has no main-actor state and may run on a
+/// background executor. HTML/EPUB builders hold @MainActor sessions and do not conform.
+protocol BackgroundChapterBuilding: AttributedStringBuilding {}
+
 protocol AttributedStringBuilding: Sendable {
     var chapterCount: Int { get }
     /// When true, CoreTextPageEngine skips the O(N) byte-size scan at startup

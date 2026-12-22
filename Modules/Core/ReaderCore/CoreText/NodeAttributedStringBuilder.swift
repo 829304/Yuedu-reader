@@ -8,7 +8,7 @@ import UIKit
 //
 // TXTPageEngine uses this builder directly so TXT/Markdown content shares the same IR renderer.
 
-struct NodeAttributedStringBuilder: AttributedStringBuilding {
+struct NodeAttributedStringBuilder: AttributedStringBuilding, BackgroundChapterBuilding {
 
     private let chapters: [UnifiedChapter]
     /// The column this book is laid out in, told by the engine (`RenderSizeAware…`).

@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import YueduCoreTextTypography
 
-struct TXTLazyAttributedStringBuilder: AttributedStringBuilding {
+struct TXTLazyAttributedStringBuilder: AttributedStringBuilding, BackgroundChapterBuilding {
     private let text: String?
     private let chapterIndexes: [TXTChapterIndex]
     private let mappedTextFile: TXTMappedTextFile?

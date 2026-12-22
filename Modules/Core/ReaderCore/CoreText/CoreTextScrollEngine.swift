@@ -463,15 +463,32 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
         chapterAnchorOffsets[chapterIndex]
     }
 
-    private func prepareAttributedString(_ raw: NSAttributedString) -> NSAttributedString {
-        guard renderSettings.writingMode.isVertical, raw.length > 0 else { return raw }
-        let advance = max(renderSettings.fontSize * 4, contentWidth - renderSettings.fontSize * 2)
-
-        return CoreTextPaginator.preparedAttributedString(
-            raw,
-            writingMode: renderSettings.writingMode,
-            fontSize: renderSettings.fontSize,
-            maxInlineAnnotationAdvance: advance
+    /// Dark-mode color resolution and vertical-writing preparation walk the whole chapter
+    /// attributed string. They run off the main actor so a loading adjacent chapter cannot
+    /// stall the scroll frame that is on screen.
+    @concurrent
+    private static func prepareScrollDocument(
+        _ source: LayoutShared<NSAttributedString>,
+        appearance: ReaderStyleAppearance,
+        writingMode: ReaderWritingMode,
+        fontSize: CGFloat,
+        contentWidth: CGFloat
+    ) async -> LayoutShared<NSAttributedString> {
+        let recolored = CoreTextPaginator.scrollAppearanceRecolor(
+            source.wrappedValue,
+            appearance: appearance
+        )
+        guard writingMode.isVertical, recolored.length > 0 else {
+            return LayoutShared(recolored)
+        }
+        let advance = max(fontSize * 4, contentWidth - fontSize * 2)
+        return LayoutShared(
+            CoreTextPaginator.preparedAttributedString(
+                recolored,
+                writingMode: writingMode,
+                fontSize: fontSize,
+                maxInlineAnnotationAdvance: advance
+            )
         )
     }
 
@@ -663,26 +680,45 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
             let documentSeconds = CoreTextSliceMetrics.now - documentStart
 
             let prepareStart = CoreTextSliceMetrics.now
-            let attrStr: NSAttributedString
-            let appearanceResolvedDocument = CoreTextPaginator.scrollAppearanceRecolor(
-                result.attributedString,
-                appearance: renderSettings.readerStyleAppearance
-            )
-            if renderSettings.writingMode.isVertical {
-                attrStr = ReaderPerfTrace.span(
-                    .layoutVerticalPrepare,
-                    metadata: ReaderPerfMetadata(
-                        spineIndex: chapterIndex,
-                        characterCount: result.attributedString.length,
-                        writingMode: String(describing: renderSettings.writingMode),
-                        executor: Thread.isMainThread ? "main" : "background"
+            let writingMode = renderSettings.writingMode
+            let appearance = renderSettings.readerStyleAppearance
+            let sourceDocument = LayoutShared(result.attributedString)
+            let preparedDocument: LayoutShared<NSAttributedString>
+            if writingMode.isVertical || appearance == .dark {
+                let fontSize = renderSettings.fontSize
+                let width = contentWidth
+                let metadata = ReaderPerfMetadata(
+                    spineIndex: chapterIndex,
+                    characterCount: result.attributedString.length,
+                    writingMode: String(describing: writingMode),
+                    executor: "background"
+                )
+                if writingMode.isVertical {
+                    preparedDocument = await ReaderPerfTrace.spanAsync(
+                        .layoutVerticalPrepare,
+                        metadata: metadata
+                    ) {
+                        await Self.prepareScrollDocument(
+                            sourceDocument,
+                            appearance: appearance,
+                            writingMode: writingMode,
+                            fontSize: fontSize,
+                            contentWidth: width
+                        )
+                    }
+                } else {
+                    preparedDocument = await Self.prepareScrollDocument(
+                        sourceDocument,
+                        appearance: appearance,
+                        writingMode: writingMode,
+                        fontSize: fontSize,
+                        contentWidth: width
                     )
-                ) {
-                    prepareAttributedString(appearanceResolvedDocument)
                 }
             } else {
-                attrStr = prepareAttributedString(appearanceResolvedDocument)
+                preparedDocument = sourceDocument
             }
+            let attrStr = preparedDocument.wrappedValue
             let prepareSeconds = CoreTextSliceMetrics.now - prepareStart
             let width = contentWidth
             let cIdx = chapterIndex
@@ -729,7 +765,6 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
                 return
             }
 
-            let writingMode = renderSettings.writingMode
             let slicingTrace = ReaderPerfTrace.begin(
                 .layoutPageRanges,
                 metadata: ReaderPerfMetadata(

@@ -58,10 +58,11 @@ struct ChapterDocumentRequest: Equatable {
 
 /// The single owner of built chapter documents for a reader session.
 ///
-/// Main-actor isolation matches the current builder contract. Individual
-/// builders may perform their parsing and resource work on their own executors.
-/// Equal concurrent requests share one task; failures are surfaced unchanged
-/// and are never retried on an alternate path.
+/// Main-actor isolation owns the cache and request coordination. Builders that
+/// have no main-actor state conform to `BackgroundChapterBuilding` and run off the
+/// main actor; main-actor HTML/EPUB builders stay on it. Equal concurrent requests
+/// share one task; failures are surfaced unchanged and are never retried on an
+/// alternate path.
 @MainActor
 final class ChapterDocumentStore {
     private struct CacheEntry {
@@ -114,12 +115,23 @@ final class ChapterDocumentStore {
             // Binds the spine index for the `⏱ coreText.document.*` lines emitted deep inside
             // the chapter-agnostic HTML/CSS builders. See `ReaderDocumentTrace`.
             try await ReaderDocumentTrace.$spineIndex.withValue(request.spineIndex) {
-                let result = try await builder.buildChapter(
-                    at: request.spineIndex,
-                    settings: request.settings,
-                    themeTextColor: request.themeTextColor,
-                    themeBackgroundColor: request.themeBackgroundColor
-                )
+                let result: AttributedChapterBuildResult
+                if let backgroundBuilder = builder as? any BackgroundChapterBuilding {
+                    let input = BackgroundChapterBuildInput(
+                        spineIndex: request.spineIndex,
+                        settings: request.settings,
+                        textColor: request.themeTextColor,
+                        backgroundColor: request.themeBackgroundColor
+                    )
+                    result = try await Self.buildOffMain(backgroundBuilder, input: input).result
+                } else {
+                    result = try await builder.buildChapter(
+                        at: request.spineIndex,
+                        settings: request.settings,
+                        themeTextColor: request.themeTextColor,
+                        themeBackgroundColor: request.themeBackgroundColor
+                    )
+                }
                 guard result.imagePage == nil else {
                     return ChapterDocument(spineIndex: request.spineIndex, buildResult: result)
                 }
@@ -216,6 +228,45 @@ final class ChapterDocumentStore {
                cache[$0].accessOrder < cache[$1].accessOrder
            }) {
             cache.remove(at: leastRecentIndex)
+        }
+    }
+}
+
+/// Snapshot of the values a background-capable builder reads. The settings and colors are
+/// immutable copies of value/immutable UIKit objects for one chapter build.
+private struct BackgroundChapterBuildInput: @unchecked Sendable {
+    let spineIndex: Int
+    let settings: ReaderRenderSettings
+    let textColor: UIColor
+    let backgroundColor: UIColor
+}
+
+/// Carries an immutable builder result back from the background executor. The attributed
+/// string is never mutated after the builder returns it.
+private struct BackgroundChapterBuild: @unchecked Sendable {
+    let result: AttributedChapterBuildResult
+}
+
+private extension ChapterDocumentStore {
+    nonisolated static func buildOffMain(
+        _ builder: any BackgroundChapterBuilding,
+        input: BackgroundChapterBuildInput
+    ) async throws -> BackgroundChapterBuild {
+        let task = Task.detached(priority: .userInitiated) {
+            try await ReaderDocumentTrace.$spineIndex.withValue(input.spineIndex) {
+                let result = try await builder.buildChapter(
+                    at: input.spineIndex,
+                    settings: input.settings,
+                    themeTextColor: input.textColor,
+                    themeBackgroundColor: input.backgroundColor
+                )
+                return BackgroundChapterBuild(result: result)
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 }
