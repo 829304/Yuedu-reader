@@ -28,8 +28,8 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
     @Published private(set) var chapterRanges: [Int: Range<Int>] = [:]
     @Published private(set) var isReady: Bool = false
     /// Annotations as the reader stores them, in each chapter's own text.
-    @Published var textAnnotations: [CoreTextTextAnnotation] = [] {
-        didSet { displayedTextAnnotations = displayed(textAnnotations) }
+    @Published private(set) var textAnnotations: [CoreTextTextAnnotation] = [] {
+        didSet { refreshDisplayedAnnotations() }
     }
     /// The same annotations where the chunks draw them. Differs from `textAnnotations` only
     /// in chapters 整章翻譯 spliced translations into.
@@ -38,7 +38,12 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
     /// 整章翻譯's map for each loaded chapter that shows translations. Chunks hold the
     /// translated text; positions, annotations and `chapterText` stay in the chapter's own.
     private var chapterTranslations: [Int: ReaderTranslationLayout] = [:] {
-        didSet { if chapterTranslations != oldValue { displayedTextAnnotations = displayed(textAnnotations) } }
+        didSet { if chapterTranslations != oldValue { refreshDisplayedAnnotations() } }
+    }
+
+    private func refreshDisplayedAnnotations() {
+        let next = displayed(textAnnotations)
+        if displayedTextAnnotations != next { displayedTextAnnotations = next }
     }
 
     /// Scroll-only chapters need not exist in the paged engine's layout cache.
@@ -318,6 +323,12 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
         Task { await loadChapter(prev) }
     }
 
+    /// Whether any loaded chapter lays out on a viewport thread. CoreText-only scroll
+    /// books skip the browser viewport demand, anchor and retention work on every tick.
+    var hasViewportDrivenChapters: Bool {
+        chapterRanges.keys.contains { browserChapter(at: $0)?.isViewportDriven == true }
+    }
+
     /// The chapter after `chapter` when it is known to be in another mode: the next segment starts
     /// there. `nil` while it is unresolved, in this segment, or past the end of the book.
     func segmentBoundary(after chapter: Int) -> Int? {
@@ -341,6 +352,8 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
     ) async -> Bool {
         resliceGeneration &+= 1
         let generation = resliceGeneration
+        chunkWarmTask?.cancel()
+        chunkWarmTask = nil
         let resolvedImageContentWidth = imageContentWidth ?? self.imageContentWidth
         let resolvedViewportExtent = viewportExtent ?? self.viewportExtent
 
@@ -436,6 +449,7 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
     }
 
     func setTextAnnotations(_ annotations: [CoreTextTextAnnotation]) {
+        guard annotations != textAnnotations else { return }
         textAnnotations = annotations
     }
 
@@ -483,6 +497,11 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
     /// materializing a neighbouring chunk at that very moment.
     @discardableResult
     func warmChunksAhead(around row: Int, radius: Int = 2) -> Task<Void, Never>? {
+        // A fast scroll changes the visible row faster than frames build. Stale
+        // off-main builds used to keep the one warmer busy after the reader had
+        // already moved past every chunk they were for.
+        chunkWarmTask?.cancel()
+        chunkWarmTask = nil
         guard !chunks.isEmpty else { return nil }
         let center = max(0, min(row, chunks.count - 1))
         let start = max(0, center - max(0, radius))
@@ -493,13 +512,19 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
             .filter { !$0.isMaterialized }
         guard !pending.isEmpty else { return nil }
         let warmer = frameWarmer
-        return Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             for chunk in pending {
+                guard !Task.isCancelled else { return }
                 guard let built = await warmer.buildFrameData(for: chunk) else { continue }
+                guard !Task.isCancelled else { return }
                 await MainActor.run { chunk.applyBuiltFrame(built) }
             }
         }
+        chunkWarmTask = task
+        return task
     }
+
+    private var chunkWarmTask: Task<Void, Never>?
 
     /// Off-main frame builds for `warmChunksAhead`. Owns its framesetters.
     let frameWarmer = CoreTextFrameWarmer()

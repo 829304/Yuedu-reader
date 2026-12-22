@@ -309,7 +309,7 @@ extension ReaderView {
             let annotations = (store.readingBook(id: bookId)?.bookmarks ?? []).indexingReadText(of: bookId)
                 .compactMap(\.coreTextTextAnnotation)
             renderer.engine?.setTextAnnotations(annotations)
-            renderer.scrollEngine?.textAnnotations = annotations
+            renderer.scrollEngine?.setTextAnnotations(annotations)
         }
     }
 

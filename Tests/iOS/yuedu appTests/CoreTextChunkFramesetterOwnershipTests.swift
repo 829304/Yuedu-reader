@@ -73,6 +73,19 @@ struct CoreTextChunkFramesetterOwnershipTests {
         #expect(owned != shared, "the off-main warm must not lay out with the chapter's shared framesetter")
     }
 
+    @Test func newWarmCancelsThePreviousRowsBuilds() async throws {
+        let engine = CoreTextScrollEngine(builder: OwnershipTestBuilder(), renderSettings: Self.renderSettings)
+        await engine.start(initialChapter: 0, contentWidth: 220)
+        let chunks = engine.chunks.compactMap(\.legacyChunk).filter { $0.chapterIndex == 0 }
+        #expect(chunks.count >= 6)
+        chunks.forEach { $0.evictFrame() }
+        let first = try #require(engine.warmChunksAhead(around: 0, radius: 1))
+        let last = try #require(engine.warmChunksAhead(around: chunks.count - 2, radius: 1))
+        #expect(first.isCancelled)
+        await last.value
+        #expect(chunks.suffix(3).allSatisfy { $0.isMaterialized })
+    }
+
     /// Frames from the warm executor's own framesetter and from the shared one are
     /// the slicer's frames: same line ranges, origins and pixels.
     @Test func warmedAndMaterializedFramesMatchTheSlicersLinesAndPixels() async throws {

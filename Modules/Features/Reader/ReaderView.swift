@@ -1631,7 +1631,7 @@ struct ReaderView: View {
     func syncCoreTextTextAnnotations() {
         let annotations = coreTextTextAnnotations
         epubRenderer.engine?.setTextAnnotations(annotations)
-        epubRenderer.scrollEngine?.textAnnotations = annotations
+        epubRenderer.scrollEngine?.setTextAnnotations(annotations)
     }
 
     func addUnderlineBookmark(_ request: CoreTextUnderlineSelectionRequest) {

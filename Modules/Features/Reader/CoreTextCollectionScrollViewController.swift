@@ -865,6 +865,7 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
     }
 
     func updateBackgroundColor(_ color: UIColor) {
+        guard view.backgroundColor != color || collectionView.backgroundColor != color else { return }
         view.backgroundColor = color
         collectionView.backgroundColor = color
         let isTransparent = color.cgColor.alpha < 0.999
@@ -875,8 +876,12 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
     func setTextAnnotations(_ stored: [CoreTextTextAnnotation]) {
         // Drawn and hit-tested in chunk text, which 整章翻譯 may have spliced translations into.
         let annotations = engine.displayed(stored)
+        guard annotations != textAnnotations else { return }
         textAnnotations = annotations
-        // Refresh visible cells
+        applyAnnotationsToVisibleCells(annotations)
+    }
+
+    private func applyAnnotationsToVisibleCells(_ annotations: [CoreTextTextAnnotation]) {
         for indexPath in collectionView.indexPathsForVisibleItems {
             if let cell = collectionView.cellForItem(at: indexPath) as? CoreTextChunkCollectionCell {
                 cell.applyAnnotations(annotations)
@@ -887,15 +892,16 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
     }
 
     func setPlaybackHighlight(_ highlight: ReaderPlaybackHighlight?) {
-        let changed = highlight != playbackHighlight
-        playbackHighlight = highlight.map(engine.displayed)
+        let displayed = highlight.map(engine.displayed)
+        guard displayed != playbackHighlight else { return }
+        playbackHighlight = displayed
         for cell in collectionView.visibleCells.compactMap({ $0 as? CoreTextChunkCollectionCell }) {
             cell.applyPlaybackHighlight(playbackHighlight)
         }
         for cell in collectionView.visibleCells.compactMap({ $0 as? BrowserScrollTileCell }) {
             cell.applyPlaybackHighlight(playbackHighlight)
         }
-        if changed, highlight != nil {
+        if displayed != nil {
             // Defer one runloop so cells finish recomputing their highlight rects.
             DispatchQueue.main.async { [weak self] in self?.autoScrollToPlaybackHighlightIfNeeded() }
         }
@@ -1171,14 +1177,9 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
         engine.$displayedTextAnnotations
             .receive(on: RunLoop.main)
             .sink { [weak self] annotations in
-                self?.textAnnotations = annotations
-                for indexPath in self?.collectionView.indexPathsForVisibleItems ?? [] {
-                    if let cell = self?.collectionView.cellForItem(at: indexPath) as? CoreTextChunkCollectionCell {
-                        cell.applyAnnotations(annotations)
-                    } else if let cell = self?.collectionView.cellForItem(at: indexPath) as? BrowserScrollTileCell {
-                        cell.applyAnnotations(annotations)
-                    }
-                }
+                guard let self, annotations != self.textAnnotations else { return }
+                self.textAnnotations = annotations
+                self.applyAnnotationsToVisibleCells(annotations)
             }
             .store(in: &cancellables)
 
@@ -2095,6 +2096,7 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
             updateFragmentSurfaces()
             isResolvingViewport = false
         }
+        guard engine.hasViewportDrivenChapters else { return }
         let visible = collectionView.bounds
         let movement = visible.minY - (lastViewportRequestY ?? visible.minY)
         lastViewportRequestY = visible.minY
@@ -2167,13 +2169,15 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
     private func updateFragmentSurfaces() {
         guard scrollAxis == .vertical else { fragmentHost.reset(); return }
         let retained = collectionView.bounds.insetBy(dx: 0, dy: -collectionView.bounds.height)
-        let inputs = engine.chapterRanges.keys.sorted().compactMap { spine -> ReaderViewportFragmentHost.Input? in
-            guard let chapter = engine.browserChapter(at: spine), chapter.isViewportDriven,
-                  !chapter.writingMode.isVertical, let origin = chapterOrigin(spine),
-                  CGRect(x: 0, y: origin, width: collectionView.bounds.width,
-                         height: chapter.document.contentHeight).intersects(retained) else { return nil }
-            return .init(chapter: chapter, origin: CGPoint(x: sideInsets.left, y: origin), width: engine.contentWidth)
-        }
+        let inputs = engine.hasViewportDrivenChapters
+            ? engine.chapterRanges.keys.sorted().compactMap { spine -> ReaderViewportFragmentHost.Input? in
+                guard let chapter = engine.browserChapter(at: spine), chapter.isViewportDriven,
+                      !chapter.writingMode.isVertical, let origin = chapterOrigin(spine),
+                      CGRect(x: 0, y: origin, width: collectionView.bounds.width,
+                             height: chapter.document.contentHeight).intersects(retained) else { return nil }
+                return .init(chapter: chapter, origin: CGPoint(x: sideInsets.left, y: origin), width: engine.contentWidth)
+            }
+            : []
         let attributes = collectionView.collectionViewLayout.layoutAttributesForElements(in: retained) ?? []
         let coreText = attributes.compactMap { attr -> ReaderViewportFragmentHost.CoreTextInput? in
             guard engine.chunks.indices.contains(attr.indexPath.item),
@@ -2182,8 +2186,9 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
             return .init(chunk: chunk, origin: CGPoint(x: sideInsets.left,
                 y: attr.frame.minY + chapterGap(for: attr.indexPath.item)))
         }
-        fragmentHost.frame = CGRect(origin: .zero, size: collectionView.contentSize)
-        collectionView.sendSubviewToBack(fragmentHost)
+        let hostFrame = CGRect(origin: .zero, size: collectionView.contentSize)
+        if fragmentHost.frame != hostFrame { fragmentHost.frame = hostFrame }
+        if collectionView.subviews.first !== fragmentHost { collectionView.sendSubviewToBack(fragmentHost) }
         fragmentHost.update(inputs, coreText: coreText, viewport: collectionView.bounds, scale: collectionView.window?.screen.scale ?? collectionView.traitCollection.displayScale)
     }
 

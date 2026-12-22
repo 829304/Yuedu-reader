@@ -1,4 +1,5 @@
 @testable import YueduCoreText
+import Combine
 import CoreText
 import Testing
 import UIKit
@@ -53,6 +54,28 @@ struct CoreTextScrollTests {
         #expect(Self.bytes(of: ReaderTheme.night.uiTextColor) == [217, 217, 217, 255])
         #expect(Self.bytes(of: ReaderTheme.night.uiBarColor) == [26, 26, 26, 255])
         #expect(Self.bytes(of: ReaderTheme.white.uiBackgroundColor) == [18, 52, 86, 255])
+    }
+
+    @Test("setting the same annotations again does not republish or redraw visible cells")
+    @MainActor
+    func identicalAnnotationAssignmentDoesNotRepublish() {
+        let engine = CoreTextScrollEngine(
+            builder: StaticScrollTestBuilder(chapters: ["Hello"]),
+            renderSettings: Self.renderSettings
+        )
+        var publications = 0
+        let cancellable = engine.$displayedTextAnnotations.dropFirst().sink { _ in publications += 1 }
+        defer { withExtendedLifetime(cancellable) {} }
+        let annotation = CoreTextTextAnnotation(
+            spineIndex: 0, range: NSRange(location: 0, length: 2), style: .underline, color: .yellow
+        )
+
+        engine.setTextAnnotations([annotation])
+        #expect(publications == 1)
+        engine.setTextAnnotations([annotation])
+        #expect(publications == 1)
+        engine.setTextAnnotations([])
+        #expect(publications == 2)
     }
 
     @Test("collection scroll controller is available for vertical scroll")
