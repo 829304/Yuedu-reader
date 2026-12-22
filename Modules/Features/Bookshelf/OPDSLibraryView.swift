@@ -109,7 +109,7 @@ struct OPDSLibraryView: View {
 
     private var gridContent: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: DSSpacing.lg) {
+            VStack(alignment: .leading, spacing: DSSpacing.lg) {
                 if let loadError = model.loadError {
                     HStack(alignment: .top, spacing: DSSpacing.sm) {
                         Image(systemName: "exclamationmark.triangle")
@@ -129,8 +129,10 @@ struct OPDSLibraryView: View {
                     ForEach(entries) { entry in
                         OPDSLibraryEntryCard(entry: entry, catalogID: route.catalogID,
                                              connection: connection, store: store)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if model.nextPageURL != nil {
                     HStack {
                         Spacer()
@@ -151,8 +153,10 @@ struct OPDSLibraryView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, DSSpacing.lg)
-            .padding(.vertical, DSSpacing.sm)
+            .padding(.top, DSSpacing.sm)
+            .padding(.bottom, DSSpacing.xxl)
         }
         .overlay { libraryOverlay }
     }
@@ -357,17 +361,20 @@ struct OPDSLibraryEntryCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: DSRadius.searchListCover))
                 }
             }
+            .frame(maxWidth: .infinity)
             .aspectRatio(DSLayout.discoverCoverAspectRatio, contentMode: .fit)
             .accessibilityHidden(true)
 
             Text(entry.title)
                 .font(DSFont.headline)
                 .foregroundStyle(DSColor.textPrimary)
+                .multilineTextAlignment(.leading)
                 .lineLimit(2, reservesSpace: true)
             if let author = entry.author, !entry.isNavigation {
                 Text(author)
                     .font(DSFont.subheadline)
                     .foregroundStyle(DSColor.textSecondary)
+                    .multilineTextAlignment(.leading)
                     .lineLimit(1, reservesSpace: true)
             }
             if !entry.isNavigation, entry.bestAcquisition == nil {
@@ -383,6 +390,7 @@ struct OPDSLibraryEntryCard: View {
                     .lineLimit(1)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var shelfStatus: CopyLookup.Status? {
