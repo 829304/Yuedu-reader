@@ -276,12 +276,34 @@ final class RemoteLibraryAuthenticationDelegate: NSObject, URLSessionTaskDelegat
             return
         }
         var redirected = request
+        redirected.url = Self.upgradedSameHostRedirect(request.url, source: task.currentRequest?.url ?? task.originalRequest?.url, baseURL: baseURL) ?? request.url
         redirected.setValue(RemoteLibraryHTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
-        if !RemoteLibraryHTTPClient.sameOrigin(request.url, baseURL) {
+        if !RemoteLibraryHTTPClient.sameOrigin(redirected.url, baseURL) {
             redirected.setValue(nil, forHTTPHeaderField: "Authorization")
             redirected.setValue(nil, forHTTPHeaderField: "Cookie")
             redirected.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
         }
         completionHandler(redirected)
+    }
+
+    /// A server behind a reverse proxy sometimes redirects an HTTPS feed URL to an `http://`
+    /// spelling of the same host (Talebook's `/opds` → `http://host/opds/` → `https://host/opds/`).
+    /// Following it costs a plaintext request and a second TLS handshake, and some networks
+    /// refuse port 80 entirely. Keep the request on HTTPS and, when the target dropped the
+    /// port, on the original HTTPS port.
+    nonisolated static func upgradedSameHostRedirect(_ target: URL?, source: URL?, baseURL: URL) -> URL? {
+        guard let target, let source,
+              target.scheme?.lowercased() == "http",
+              source.scheme?.lowercased() == "https",
+              target.host?.lowercased() == source.host?.lowercased(),
+              baseURL.scheme?.lowercased() == "https",
+              var components = URLComponents(url: target, resolvingAgainstBaseURL: true) else {
+            return nil
+        }
+        components.scheme = "https"
+        if components.port == nil, let sourcePort = source.port {
+            components.port = sourcePort
+        }
+        return components.url
     }
 }

@@ -140,6 +140,30 @@ struct RemoteLibraryHTTPTests {
         #expect(RemoteLibraryHTTPClient.sameOrigin(base, URL(string: "https://LIBRARY.example:443/book")))
     }
 
+    @Test("a same-host HTTPS downgrade redirect stays on HTTPS and keeps its port")
+    func upgradesDowngradeRedirect() throws {
+        let base = URL(string: "https://library.example:8443/opds")!
+        let source = URL(string: "https://library.example:8443/opds")!
+        let target = URL(string: "http://library.example/opds/")!
+        #expect(
+            RemoteLibraryAuthenticationDelegate.upgradedSameHostRedirect(target, source: source, baseURL: base)?.absoluteString
+                == "https://library.example:8443/opds/"
+        )
+        let otherHost = URL(string: "http://other.example/opds/")!
+        #expect(RemoteLibraryAuthenticationDelegate.upgradedSameHostRedirect(otherHost, source: source, baseURL: base) == nil)
+        let alreadyHTTPS = URL(string: "https://library.example/opds/")!
+        #expect(RemoteLibraryAuthenticationDelegate.upgradedSameHostRedirect(alreadyHTTPS, source: source, baseURL: base) == nil)
+
+        let delegate = RemoteLibraryAuthenticationDelegate(baseURL: base, username: nil, password: nil)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let response = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": target.absoluteString])!
+        var redirected: URLRequest?
+        delegate.urlSession(session, task: session.dataTask(with: URLRequest(url: source)),
+                            willPerformHTTPRedirection: response, newRequest: URLRequest(url: target)) { redirected = $0 }
+        #expect(redirected?.url?.absoluteString == "https://library.example:8443/opds/")
+    }
+
     @Test("mutations reject redirects without replaying bytes or changing POST into GET")
     func mutationRedirectScope() throws {
         let delegate = RemoteLibraryAuthenticationDelegate(baseURL: base, username: "reader", password: "secret")
