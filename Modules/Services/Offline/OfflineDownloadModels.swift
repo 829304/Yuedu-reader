@@ -170,6 +170,13 @@ struct BookOfflineDownloadTask: Codable, Equatable, Sendable {
         return requestedIndices.isEmpty ? .none : .available
     }
 
+    /// Whether a foreground reconcile should inspect this task. Completed downloads are
+    /// skipped until the user validates them or their cache is cleared; paused and
+    /// failed-only tasks wait for an explicit resume/retry rather than background validation.
+    var needsForegroundReconcile: Bool {
+        !isPaused && !pendingIndices.isEmpty
+    }
+
     /// Temporary compatibility helper used by the legacy coordinator until the
     /// queue manager is installed. Progress is still represented as exact indices.
     func updatingProgress(_ completed: Int, at date: Date = Date()) -> BookOfflineDownloadTask {

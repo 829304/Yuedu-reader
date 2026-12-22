@@ -149,5 +149,21 @@ struct ReplaceRuleDisplayTimeTests {
         #expect(ReplaceRuleEngine.replacing(rule, in: "aaaa", limit: 12) == "xyzxyzxyzxyz")
         #expect(ReplaceRuleEngine.replacing(rule, in: "aaaa", limit: 11) == nil)
     }
+
+    @Test("the replacement regex cache keeps patterns beyond the old 64-entry clear-all")
+    func regexCacheDoesNotClearAll() throws {
+        ReplaceRuleEngine.clearRegexCacheForTesting()
+        defer { ReplaceRuleEngine.clearRegexCacheForTesting() }
+
+        let patterns = (0..<66).map { "cache-\($0)-[a-z]+" }
+        let first = try #require(ReplaceRuleEngine.regex(for: patterns[0]))
+        for pattern in patterns.dropFirst() {
+            _ = try #require(ReplaceRuleEngine.regex(for: pattern))
+        }
+
+        #expect(ReplaceRuleEngine.cachedRegexCountForTesting == patterns.count)
+        let again = try #require(ReplaceRuleEngine.regex(for: patterns[0]))
+        #expect(first === again)
+    }
 }
 

@@ -328,7 +328,7 @@ final class RSSStore: ObservableObject {
         }
         articleStatuses[articleId] = status
         updateCachedArticle(articleId: articleId, status: status)
-        save()
+        save(.statuses)
         if isRead {
             RSSNotificationManager.shared.removeDeliveredNotification(articleID: articleId)
         }
@@ -341,7 +341,7 @@ final class RSSStore: ObservableObject {
         status.readerScrollY = normalizedScrollY
         articleStatuses[articleId] = status
         updateCachedArticle(articleId: articleId, status: status)
-        save()
+        save(.statuses)
     }
 
     func toggleFavorite(articleId: String) {
@@ -349,16 +349,21 @@ final class RSSStore: ObservableObject {
         status.isFavorite.toggle()
         articleStatuses[articleId] = status
         updateCachedArticle(articleId: articleId, status: status)
-        save()
+        save(.statuses)
     }
 
     func markAllRead(sourceID: String? = nil, isRead: Bool = true) {
-        let articles = sourceID.map { self.articles(for: $0) } ?? allArticles()
-        markAllRead(articleIDs: articles.map(\.id), isRead: isRead)
+        let ids: [String]
+        if let sourceID {
+            ids = cachedArticlesBySource[sourceID]?.map(\.id) ?? []
+        } else {
+            ids = cachedArticlesBySource.values.flatMap { $0.map(\.id) }
+        }
+        markAllRead(articleIDs: ids, isRead: isRead)
     }
 
     func markAllRead(in folder: RSSFolder, isRead: Bool = true) {
-        let ids = sources(in: folder).flatMap { articles(for: $0.id).map(\.id) }
+        let ids = sources(in: folder).flatMap { cachedArticlesBySource[$0.id]?.map(\.id) ?? [] }
         markAllRead(articleIDs: ids, isRead: isRead)
     }
 
@@ -368,20 +373,27 @@ final class RSSStore: ObservableObject {
 
     func markAllRead(articleIDs: [String], isRead: Bool = true) {
         guard !articleIDs.isEmpty else { return }
-
+        let started = SourcePerfTrace.now
+        let ids = Set(articleIDs)
         let now = Date()
-        for articleID in articleIDs {
+        for articleID in ids {
             var status = articleStatuses[articleID] ?? RSSArticleStatus(articleId: articleID)
             status.isRead = isRead
             if isRead {
                 status.lastOpenedAt = now
             }
             articleStatuses[articleID] = status
-            updateCachedArticle(articleId: articleID, status: status)
         }
-        save()
+        // The status overlay is what `articles(for:)` and `article(id:)` apply on read, so
+        // the cached article file does not need rewriting for a status-only change.
+        save(.statuses)
+        SourcePerfTrace.record(
+            "rss.markAllRead",
+            "articles=\(ids.count) main=\(Thread.isMainThread)",
+            since: started
+        )
         if isRead {
-            RSSNotificationManager.shared.removeDeliveredNotifications(articleIDs: articleIDs)
+            RSSNotificationManager.shared.removeDeliveredNotifications(articleIDs: Array(ids))
         }
     }
 
@@ -483,7 +495,7 @@ final class RSSStore: ObservableObject {
             cachedArticlesBySource[sourceID]?[index].fullTextHTML = html
             cachedArticlesBySource[sourceID]?[index].fullTextFetchedAt = fetchedAt
         }
-        save()
+        save(.articles)
     }
 
     private func updateCachedArticle(articleId: String, status: RSSArticleStatus) {

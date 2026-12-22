@@ -873,6 +873,41 @@ struct RSSStoreTests {
         #expect(paragraphs.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
     }
 
+    @Test("marking a feed read writes only the status file and survives reload")
+    @MainActor
+    func markAllReadWritesOnlyStatuses() throws {
+        let directory = try temporaryDirectory()
+        let store = RSSStore(storageDirectory: directory)
+        let source = RSSSource(id: "source-1", name: "BBC", url: "https://feed.example/rss")
+        store.addSource(source)
+        let items = (0..<200).map { index in
+            RSSItem(
+                id: "https://example.com/\(index)",
+                title: "Article \(index)",
+                link: "https://example.com/\(index)",
+                pubDate: nil,
+                description: "Summary \(index)",
+                contentHTML: String(repeating: "<p>Body</p>", count: 8),
+                author: nil,
+                sourceId: source.id
+            )
+        }
+        store.mergeFetchedItems(items, for: source.id)
+        let articleWrites = store.writeCounts["rss_articles.json", default: 0]
+        let statusWrites = store.writeCounts["rss_article_status.json", default: 0]
+
+        store.markAllRead(sourceID: source.id)
+
+        #expect(store.unreadCount(for: source.id) == 0)
+        #expect(store.articles(for: source.id).allSatisfy { $0.isRead })
+        #expect(store.writeCounts["rss_articles.json", default: 0] == articleWrites)
+        #expect(store.writeCounts["rss_article_status.json", default: 0] == statusWrites + 1)
+
+        let reloaded = RSSStore(storageDirectory: directory)
+        #expect(reloaded.unreadCount(for: source.id) == 0)
+        #expect(reloaded.articles(for: source.id).allSatisfy { $0.isRead })
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

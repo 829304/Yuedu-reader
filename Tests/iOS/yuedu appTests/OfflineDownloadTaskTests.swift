@@ -54,6 +54,32 @@ struct OfflineDownloadTaskTests {
         #expect(task.derivedState(isRunning: false) == .available)
     }
 
+    @Test("foreground reconcile inspects only unfinished, unpaused tasks")
+    func foregroundReconcileScope() {
+        var task = BookOfflineDownloadTask(requestedIndices: [0, 1])
+        #expect(task.needsForegroundReconcile)
+
+        task.setPaused(true)
+        #expect(!task.needsForegroundReconcile)
+
+        task.setPaused(false)
+        task.markCompleted(0)
+        task.markFailed(.init(
+            chapterIndex: 1,
+            title: "Two",
+            category: .network,
+            message: "offline",
+            occurredAt: .distantPast
+        ))
+        #expect(!task.needsForegroundReconcile)
+
+        task.retryFailedIndices()
+        #expect(task.needsForegroundReconcile)
+
+        task.markCompleted(1)
+        #expect(!task.needsForegroundReconcile)
+    }
+
     @Test("clamping removes indices outside the current table of contents")
     func clampToTableOfContents() throws {
         var task = BookOfflineDownloadTask(requestedIndices: [0, 2, 9])

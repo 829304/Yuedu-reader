@@ -236,12 +236,26 @@ actor OfflineDownloadManager: OfflineDownloadManaging {
         // Resumed downloads look their sources up on the main thread; wait for the library
         // read here instead (it runs off the main thread from launch).
         await BookSourceStore.shared.waitUntilLoaded()
+        let startedAt = SourcePerfTrace.now
         // Only the records are taken on the main thread. Each table of contents (2–4 MB of
         // JSON for a long book, and the store's cache holds 8) used to be read and decoded
         // there too, for every downloaded book, on every return to the foreground. The list
         // store is lock-protected, so it is read here, on this actor.
-        let summaries = await MainActor.run {
-            store.books.filter { $0.isOnline && $0.offlineDownloadTask != nil }
+        let (candidateCount, summaries) = await MainActor.run {
+            () -> (Int, [ReadingBook]) in
+            let candidates = store.books.filter { $0.isOnline && $0.offlineDownloadTask != nil }
+            let needingReconcile = candidates.filter {
+                $0.offlineDownloadTask?.needsForegroundReconcile == true
+            }
+            return (candidates.count, needingReconcile)
+        }
+        var checked = 0
+        defer {
+            SourcePerfTrace.record(
+                "offline.reconcile",
+                "books=\(candidateCount) checked=\(checked) skipped=\(candidateCount - summaries.count)",
+                since: startedAt
+            )
         }
         for summary in summaries {
             let chapters = SourcePerfTrace.span(
@@ -265,7 +279,9 @@ actor OfflineDownloadManager: OfflineDownloadManaging {
                 continue
             }
             let requestedIndices = await MainActor.run { [book] in
-                store.shelfRecord(id: book.id)?.offlineDownloadTask?.requestedIndices
+                store.shelfRecord(id: book.id)?.offlineDownloadTask.flatMap { task in
+                    task.needsForegroundReconcile ? task.requestedIndices : nil
+                }
             }
             guard let requestedIndices else { continue }
 
@@ -279,6 +295,7 @@ actor OfflineDownloadManager: OfflineDownloadManaging {
                     droppedIndices.insert(index)
                     continue
                 }
+                checked += 1
                 let validation = await SourcePerfTrace.spanAsync(
                     "offline.validation",
                     book.title

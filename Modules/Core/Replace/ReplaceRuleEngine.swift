@@ -1,25 +1,28 @@
 import Foundation
-import os
 
 /// Applies a list of `ReplaceRule` objects to a string.
 ///
 /// Used after the book-source's per-source `##` replacement rules so
 /// user-configured global rules run last.
 ///
-/// Thread-safe: NSRegularExpression objects are reused via a simple cache.
+/// Thread-safe: NSRegularExpression objects are reused via a bounded LRU cache.
 enum ReplaceRuleEngine {
 
-    // LRU-lite cache keyed by pattern string.
-    private static let regexCache = OSAllocatedUnfairLock(initialState: [String: NSRegularExpression]())
+    /// Heavy Legado rule sets commonly contain 100–500 replacements; keep all of them
+    /// resident instead of clearing the cache whenever it grows past 64 patterns.
+    private static let regexCacheCapacity = 512
+    private static let regexCache = LRUCache<String, NSRegularExpression>(capacity: regexCacheCapacity)
 
     /// Apply all `rules` to `content` in order and return the result.
     static func apply(_ rules: [ReplaceRule], to content: String) -> String {
-        var output = content
-        for rule in rules {
-            guard rule.enabled, !rule.pattern.isEmpty else { continue }
-            output = apply(rule, to: output)
+        SourcePerfTrace.span("replace.apply", "rules=\(rules.count) main=\(Thread.isMainThread)") {
+            var output = content
+            for rule in rules {
+                guard rule.enabled, !rule.pattern.isEmpty else { continue }
+                output = apply(rule, to: output)
+            }
+            return output
         }
-        return output
     }
 
     /// Apply a single rule to `content`.
@@ -94,9 +97,10 @@ enum ReplaceRuleEngine {
     }
 
     /// The compiled rule, shared by both entry points so a string and an attributed string
-    /// see exactly the same options (`anchorsMatchLines`).
-    private static func regex(for pattern: String) -> NSRegularExpression? {
-        if let cached = regexCache.withLock({ $0[pattern] }) {
+    /// see exactly the same options (`anchorsMatchLines`). Internal for the cache regression
+    /// test.
+    static func regex(for pattern: String) -> NSRegularExpression? {
+        if let cached = regexCache.get(pattern) {
             return cached
         }
         let compiled: NSRegularExpression
@@ -109,11 +113,16 @@ enum ReplaceRuleEngine {
             ])
             return nil
         }
-        regexCache.withLock { cache in
-            if cache.count > 64 { cache.removeAll() } // simple eviction
-            cache[pattern] = compiled
-        }
+        regexCache.put(pattern, value: compiled)
         return compiled
+    }
+
+    static func clearRegexCacheForTesting() {
+        regexCache.clear()
+    }
+
+    static var cachedRegexCountForTesting: Int {
+        regexCache.count
     }
 
     /// How long one rule may search one chapter: Legado's `ReplaceRule.timeoutMillisecond`

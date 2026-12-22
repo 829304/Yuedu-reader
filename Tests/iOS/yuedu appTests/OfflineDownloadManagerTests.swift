@@ -303,6 +303,12 @@ struct OfflineDownloadManagerTests {
         )
         await fixture.manager.waitUntilIdle()
         #expect(fixture.store.books.first?.offlineDownloadState == .available)
+        // Simulate a process killed after chapter 0 landed and before chapter 1's task
+        // outcome was written; an interrupted task is what reconcile inspects.
+        var interrupted = try #require(fixture.store.books.first?.offlineDownloadTask)
+        interrupted.completedIndices.remove(1)
+        interrupted.pendingIndices.insert(1)
+        fixture.store.replaceOfflineDownloadTask(bookId: fixture.book.id, task: interrupted, isRunning: false)
 
         // Reconcile validates one chapter per await, and 下載管理 starts a pass on
         // the same screen as the 移除 button. Hold the pass inside its first
@@ -319,6 +325,60 @@ struct OfflineDownloadManagerTests {
         #expect(fixture.store.books.first?.offlineDownloadTask == nil)
         #expect(fixture.store.books.first?.offlineDownloadState == BookOfflineDownloadState.none)
         #expect(await fixture.fetcher.requestedIndices.sorted() == [0, 1])
+    }
+
+    @Test("a completed download is skipped by a foreground reconcile")
+    @MainActor
+    func completedDownloadSkipsReconcile() async throws {
+        let fixture = makeFixture(chapters: 2)
+        defer { fixture.cleanup() }
+
+        await fixture.manager.start(
+            book: fixture.book,
+            selection: .range(0...1),
+            store: fixture.store
+        )
+        await fixture.manager.waitUntilIdle()
+        #expect(fixture.store.books.first?.offlineDownloadState == .available)
+        let fetchedBefore = await fixture.fetcher.requestedIndices
+        await fixture.artifactStore.resetValidationCount()
+
+        await fixture.manager.reconcileInterruptedDownloads(store: fixture.store)
+
+        #expect(await fixture.artifactStore.validationCount == 0)
+        #expect(await fixture.fetcher.requestedIndices == fetchedBefore)
+        #expect(fixture.store.books.first?.offlineDownloadTask?.completedIndices == Set([0, 1]))
+        #expect(fixture.store.books.first?.offlineDownloadState == .available)
+    }
+
+    @Test("an interrupted download is validated and finished by reconcile")
+    @MainActor
+    func interruptedDownloadStillReconciles() async throws {
+        let fixture = makeFixture(chapters: 2)
+        defer { fixture.cleanup() }
+
+        await fixture.manager.start(
+            book: fixture.book,
+            selection: .range(0...1),
+            store: fixture.store
+        )
+        await fixture.manager.waitUntilIdle()
+        var interrupted = try #require(fixture.store.books.first?.offlineDownloadTask)
+        interrupted.completedIndices.remove(1)
+        interrupted.pendingIndices.insert(1)
+        fixture.store.replaceOfflineDownloadTask(bookId: fixture.book.id, task: interrupted, isRunning: false)
+        let fetchedBefore = await fixture.fetcher.requestedIndices
+        await fixture.artifactStore.resetValidationCount()
+
+        await fixture.manager.reconcileInterruptedDownloads(store: fixture.store)
+        await fixture.manager.waitUntilIdle()
+
+        #expect(await fixture.artifactStore.validationCount == 2)
+        #expect(await fixture.fetcher.requestedIndices == fetchedBefore)
+        let task = try #require(fixture.store.books.first?.offlineDownloadTask)
+        #expect(task.completedIndices == Set([0, 1]))
+        #expect(task.pendingIndices.isEmpty)
+        #expect(fixture.store.books.first?.offlineDownloadState == .available)
     }
 
     @MainActor
@@ -517,9 +577,14 @@ private actor TestOfflineChapterStore: OfflineChapterStoring {
     private var didEnterValidation = false
     private var entryWaiters: [CheckedContinuation<Void, Never>] = []
     private var heldValidations: [CheckedContinuation<Void, Never>] = []
+    private(set) var validationCount = 0
 
     init(ledger: TestArtifactLedger) {
         self.ledger = ledger
+    }
+
+    func resetValidationCount() {
+        validationCount = 0
     }
 
     /// Suspends every subsequent `validationState` call until `releaseValidations()`.
@@ -549,6 +614,7 @@ private actor TestOfflineChapterStore: OfflineChapterStoring {
         requiresManga: Bool,
         hasBookSource: Bool
     ) async -> OfflineChapterValidation {
+        validationCount += 1
         if holdsValidations {
             if !didEnterValidation {
                 didEnterValidation = true

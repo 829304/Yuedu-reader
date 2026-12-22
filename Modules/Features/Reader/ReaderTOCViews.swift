@@ -182,8 +182,10 @@ private struct VerticalTOCView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: VerticalTOCLayout.columnSpacing) {
-                    ForEach(Array(reversedChapters.enumerated()), id: \.element.id) { _, chapter in
+                // Columns are lazy: a 2000-chapter vertical 目錄 must not build every column
+                // (and every glyph in it) before showing the current chapter.
+                LazyHStack(alignment: .top, spacing: VerticalTOCLayout.columnSpacing) {
+                    ForEach(reversedChapters, id: \.index) { chapter in
                         let pageNumber: Int = {
                             if let offset = pageOffsets[chapter.id] {
                                 return offset + 1
