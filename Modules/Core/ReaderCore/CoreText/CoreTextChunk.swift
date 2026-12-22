@@ -194,7 +194,15 @@ final class CoreTextChunk {
     }
 
     func evictFrame() {
+        guard !isImageOnly else { return }
         frame = nil
+        // These are derived from `frame` during slicing or materialization and are rebuilt
+        // by `buildFrameData`. Clearing them releases chapter images/decorations for far
+        // scroll chunks instead of keeping them until the next materialization.
+        attachments.removeAll(keepingCapacity: true)
+        blockRenderables.removeAll(keepingCapacity: true)
+        inlineAnnotations.removeAll(keepingCapacity: true)
+        combinedUprightCells.removeAll(keepingCapacity: true)
     }
 
     // MARK: - Position restore

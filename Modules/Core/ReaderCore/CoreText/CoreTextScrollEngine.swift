@@ -191,6 +191,8 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
         /// position is now re-derived from the reading position after every structural change,
         /// so the view never needs to know which side content arrived on in order to compensate.
         case chunksInserted(range: Range<Int>, chapter: Int)
+        /// A far chapter's chunks left the loaded window. The range is in the old chunk list.
+        case chunksRemoved(range: Range<Int>, chapter: Int)
     }
     let events = PassthroughSubject<Event, Never>()
     var onChapterContentRequired: ((Int) -> Void)?
@@ -562,6 +564,51 @@ final class CoreTextScrollEngine: ObservableObject, ScrollReaderEngine {
         for index in chunks.indices where index < lower || index > upper {
             chunks[index].evictFrame()
         }
+    }
+
+    /// Releases loaded CoreText chapters far outside the visible chapter window. The
+    /// chapter's chunks hold its whole attributed string and framesetter, so keeping
+    /// every chapter read during a long session grows memory without bound. Removing
+    /// the chapter returns its chunks to the on-demand `loadChapter` path; the
+    /// controller preserves the visible anchor and trims only while vertical, where
+    /// its anchor transaction already handles list insertions and deletions.
+    func trimLoadedChapters(around row: Int, keepChapterRadius: Int = 2) {
+        guard !chunks.isEmpty, chunks.indices.contains(row), keepChapterRadius >= 0 else { return }
+        let visibleChapter = chunks[row].chapterIndex
+        let removable = loadedChapters.filter { chapter in
+            guard abs(chapter - visibleChapter) > keepChapterRadius,
+                  slicingChapters[chapter] == nil,
+                  let range = chapterRanges[chapter], !range.isEmpty,
+                  chunks.indices.contains(range.lowerBound),
+                  chunks[range.lowerBound].legacyChunk != nil else { return false }
+            return true
+        }.sorted()
+        guard !removable.isEmpty else { return }
+        // Cancel queued frame builds: some may target chunks about to leave the array.
+        chunkWarmTask?.cancel()
+        chunkWarmTask = nil
+        for chapter in removable {
+            removeLoadedLegacyChapter(chapter)
+        }
+    }
+
+    private func removeLoadedLegacyChapter(_ chapterIndex: Int) {
+        guard let range = chapterRanges[chapterIndex], !range.isEmpty else { return }
+        let count = range.count
+        chunks.removeSubrange(range)
+        var newRanges: [Int: Range<Int>] = [:]
+        for (chapter, existing) in chapterRanges where chapter != chapterIndex {
+            newRanges[chapter] = existing.lowerBound >= range.upperBound
+                ? (existing.lowerBound - count)..<(existing.upperBound - count)
+                : existing
+        }
+        newRanges.removeValue(forKey: chapterIndex)
+        chapterRanges = newRanges
+        loadedChapters.remove(chapterIndex)
+        chapterTranslations.removeValue(forKey: chapterIndex)
+        chapterCharacterCounts.removeValue(forKey: chapterIndex)
+        chapterAnchorOffsets.removeValue(forKey: chapterIndex)
+        events.send(.chunksRemoved(range: range, chapter: chapterIndex))
     }
 
     @discardableResult

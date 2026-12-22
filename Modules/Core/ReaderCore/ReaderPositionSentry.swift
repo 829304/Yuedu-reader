@@ -66,6 +66,8 @@ final class ReaderPositionSentry {
     enum ScrollGeometryCause: String {
         /// A chapter arrived and its chunks were spliced in.
         case chunkInsertion
+        /// A far chapter was released from the loaded scroll window.
+        case chunkTrimming
         /// The collection view was rebuilt wholesale.
         case reload
         /// First time the position was put on screen for this reader.

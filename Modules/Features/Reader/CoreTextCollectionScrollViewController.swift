@@ -1214,6 +1214,8 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
             applyReadingPositionIfPossible(force: true, cause: .reload)
         case .chunksInserted(let range, _):
             applyChunkInsertion(range)
+        case .chunksRemoved(let range, _):
+            applyChunkRemoval(range)
         }
 
         reconcileInlineLiveViews()
@@ -1270,6 +1272,28 @@ final class CoreTextCollectionScrollViewController: UIViewController, @MainActor
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
         applyReadingPositionIfPossible(force: true, cause: .chunkInsertion)
+    }
+
+    /// A far chapter's chunks left the array. Keep the live anchor on screen in the
+    /// same transaction as the deletion; the visible chapter is never trimmed.
+    private func applyChunkRemoval(_ range: Range<Int>) {
+        guard !awaitsAxisReset else {
+            posTrace("remove", "range=\(range.lowerBound)..<\(range.upperBound) held for the axis change's reset")
+            return
+        }
+        if hasAppliedReadingPosition, scrollAxis == .vertical,
+           let anchor = visibleVerticalAnchor() {
+            isResolvingViewport = true
+            commitViewportGeometry(anchor: anchor, cause: "chapterTrimming")
+            isResolvingViewport = false
+            resolveVisibleViewport()
+            return
+        }
+        displayedCount = engine.chunks.count
+        lastWarmRow = nil
+        collectionView.reloadData()
+        collectionView.layoutIfNeeded()
+        applyReadingPositionIfPossible(force: true, cause: .chunkTrimming)
     }
 
     /// Puts `readingPosition` back on screen.
@@ -2510,6 +2534,11 @@ extension CoreTextCollectionScrollViewController: UICollectionViewDataSource, UI
         // are released. Bounding materialized frames by distance replaces the eviction
         // that used to ride on cell reuse.
         engine.trimMaterializedChunks(around: row)
+        // Only while the reader is scrolling: a restore/update pass has no live anchor yet
+        // and trimming there could re-enter the position application.
+        if !force, scrollAxis == .vertical {
+            engine.trimLoadedChapters(around: row)
+        }
     }
 
 

@@ -318,6 +318,60 @@ struct CoreTextViewportPaintTests {
         return format
     }
 
+    @Test func evictedChunkReleasesDerivedPayloadAndRebuildsTheSamePixels() throws {
+        let chunk = try #require(chunks(styled: true).first)
+        chunk.materializeFrameIfNeeded()
+        let bounds = CGRect(x: 0, y: 0, width: chunk.width, height: chunk.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let reference = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
+            CoreTextChunkDrawView.draw(chunk, bounds: bounds)
+        }
+        #expect(chunk.frame != nil)
+
+        chunk.evictFrame()
+
+        #expect(chunk.frame == nil)
+        #expect(chunk.attachments.isEmpty)
+        #expect(chunk.blockRenderables.isEmpty)
+        #expect(chunk.inlineAnnotations.isEmpty)
+        #expect(chunk.combinedUprightCells.isEmpty)
+
+        chunk.materializeFrameIfNeeded()
+        #expect(chunk.frame != nil)
+        let rebuilt = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
+            CoreTextChunkDrawView.draw(chunk, bounds: bounds)
+        }
+        #expect(reference.pngData() == rebuilt.pngData())
+    }
+
+    @Test func cancelledRasterJobCompletesNilWithoutRendering() async throws {
+        let chunk = try #require(chunks().first)
+        let rasterizer = ReaderFragmentRasterizer()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.preferredRange = .standard
+        let ticket = ReaderFragmentRasterizer.Ticket()
+        ticket.cancel()
+        let job = ReaderFragmentRasterizer.Job(
+            ticket: ticket,
+            renderingRect: CGRect(x: 0, y: 0, width: chunk.width, height: 400),
+            format: format,
+            content: .coreText(.init(
+                chunk: chunk,
+                content: CoreTextChunkPainter.Content(chunk: chunk, frame: nil),
+                lineIndices: [0, 1, 2],
+                underline: nil,
+                part: 0
+            ))
+        )
+        let image: CGImage? = await withCheckedContinuation { continuation in
+            rasterizer.submit(job) { continuation.resume(returning: $0) }
+        }
+        #expect(image == nil)
+        #expect(rasterizer.mainThreadRenderCount == 0)
+    }
+
     @Test func enteringSurfaceSubmitsOnlyItsLinesAndMeasuresBothPaths() throws {
         let chunk = try #require(chunks().first)
         let allLines = CTFrameGetLines(try #require(chunk.frame)) as! [CTLine]

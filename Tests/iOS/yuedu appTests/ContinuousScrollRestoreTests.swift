@@ -90,6 +90,52 @@ struct ContinuousScrollRestoreTests {
         #expect(resaved == target, "\(source): rebuilding the engine and viewport must preserve the saved line")
     }
 
+
+    @Test("trimming far loaded chapters keeps the visible position and collection in sync")
+    @MainActor
+    func trimmingFarChaptersKeepsVisiblePosition() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let width = scene.coordinateSpace.bounds.width - 24
+        let text = (0..<8).map { chapter in
+            "第\(chapter + 1)章 開始\n"
+                + (0..<80).map { "段落\($0)：這是用來測試滾動章節回收與位置保持的內容，長度足以跨越多個視口。" }
+                    .joined(separator: "\n")
+        }.joined(separator: "\n")
+        let mapped = TXTMappedTextFile(data: Data(text.utf8), encoding: .utf8)
+        let indexes = TXTChapterParser.parseMappedChapterIndexes(mapped, bookTitle: "Trim")
+        let builder = TXTLazyAttributedStringBuilder(mappedTextFile: mapped, chapterIndexes: indexes)
+        let engine = CoreTextScrollEngine(builder: builder, renderSettings: EPUBTestFixtures.renderSettings())
+        await engine.start(initialChapter: 3, contentWidth: width, loadAdjacentChapters: true)
+        let (window, controller, collection) = try mount(engine, position: .chapterStart(3))
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        await engine.start(initialChapter: 6, contentWidth: width, loadAdjacentChapters: false)
+        collection.layoutIfNeeded()
+        let offsetBeforeTrim = collection.contentOffset.y
+        let row = try #require(engine.chapterRanges[3]?.first)
+        engine.trimLoadedChapters(around: row, keepChapterRadius: 2)
+        collection.layoutIfNeeded()
+
+        #expect(engine.chapterRanges[6] == nil)
+        #expect(collection.numberOfItems(inSection: 0) == engine.chunks.count)
+        #expect(abs(collection.contentOffset.y - offsetBeforeTrim) < 1)
+        #expect(controller.positionForPersistence()?.spineIndex == 3)
+
+        // A chapter behind the reader shifts every later row; removing it must anchor
+        // the screen and keep the controller's item count in step.
+        await engine.start(initialChapter: 0, contentWidth: width, loadAdjacentChapters: false)
+        collection.layoutIfNeeded()
+        let positionBeforeTrim = try #require(controller.positionForPersistence())
+        let rowForThree = try #require(engine.chapterRanges[3]?.first)
+        #expect(engine.chapterRanges[0] != nil)
+        engine.trimLoadedChapters(around: rowForThree, keepChapterRadius: 2)
+        collection.layoutIfNeeded()
+
+        #expect(engine.chapterRanges[0] == nil)
+        #expect(collection.numberOfItems(inSection: 0) == engine.chunks.count)
+        #expect(controller.positionForPersistence() == positionBeforeTrim)
+    }
+
     /// FB-159: at 80–120 s/頁 one frame of 自動閱讀 is a fraction of a pixel. The scroll view
     /// rounds that away, and reading "the offset did not grow" as "the content ended" quit the
     /// mode on its second frame — every time it was entered again, at the speed it had saved.

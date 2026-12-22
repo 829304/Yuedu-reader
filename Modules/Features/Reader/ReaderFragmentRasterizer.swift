@@ -78,53 +78,95 @@ final class ReaderFragmentRasterizer: @unchecked Sendable {
         let completion: @Sendable (CGImage?) -> Void
     }
 
+    /// One serial raster lane with its own Core Text layout objects. A fragment is
+    /// rendered on exactly one lane at a time, so lanes never share a framesetter.
+    private final class Worker: @unchecked Sendable {
+        let queue: DispatchQueue
+        /// Worker-owned; touched only on `queue`. Small, most-recent-last.
+        private var framesetters = CoreTextFramesetterCache(capacity: 3)
+        private var frames: [(chunk: CoreTextChunk, frame: CTFrame)] = []
+
+        init(index: Int) {
+            queue = DispatchQueue(label: "com.yuedu.reader.fragment-raster.\(index)", qos: .userInitiated)
+        }
+
+        func framesetter(for text: NSAttributedString) -> CoreTextChapterFramesetter {
+            framesetters.framesetter(for: text)
+        }
+
+        func cachedFrame(for chunk: CoreTextChunk) -> CTFrame? {
+            guard let index = frames.firstIndex(where: { $0.chunk === chunk }) else { return nil }
+            let hit = frames.remove(at: index)
+            frames.append(hit)
+            return hit.frame
+        }
+
+        func storeFrame(_ frame: CTFrame, for chunk: CoreTextChunk) {
+            frames.append((chunk, frame))
+            if frames.count > 8 { frames.removeFirst() }
+        }
+
+        func purgeCaches() {
+            framesetters.removeAll()
+            frames.removeAll()
+        }
+    }
+
     private static let signposter = OSSignposter(
         subsystem: Bundle.main.bundleIdentifier ?? "YueduReader", category: "ReaderPerformance")
-    private let queue = DispatchQueue(label: "com.yuedu.reader.fragment-raster", qos: .userInitiated)
+    private let workers: [Worker]
     private let lock = NSLock()
     private var pending: [Pending] = []
-    private var draining = false
+    private var busyWorkers = 0
+    private var nextWorker = 0
     private var mainThreadRenders = 0
-    /// Worker-owned; touched only on `queue`. Small, most-recent-last.
-    private var framesetters = CoreTextFramesetterCache(capacity: 3)
-    private var frames: [(chunk: CoreTextChunk, frame: CTFrame)] = []
 
     /// Evidence for tests: paint must never run on the main thread.
     var mainThreadRenderCount: Int { lock.withLock { mainThreadRenders } }
 
+    init(workerCount: Int = 2) {
+        let count = max(1, workerCount)
+        workers = (0..<count).map(Worker.init)
+    }
+
     /// `completion` is called exactly once per job on the main queue — with
     /// `nil` when the job was cancelled before it started.
     func submit(_ job: Job, completion: @escaping @Sendable (CGImage?) -> Void) {
-        let startDrain: Bool = lock.withLock {
+        let worker: Worker? = lock.withLock {
             pending.append(Pending(job: job, completion: completion))
-            guard !draining else { return false }
-            draining = true
-            return true
+            guard busyWorkers < workers.count else { return nil }
+            busyWorkers += 1
+            let chosen = workers[nextWorker]
+            nextWorker = (nextWorker + 1) % workers.count
+            return chosen
         }
-        if startDrain { queue.async { self.drain() } }
+        if let worker {
+            worker.queue.async { self.drain(on: worker) }
+        }
     }
 
-    /// Drops the worker's frame caches (memory warning). Queued jobs rebuild on demand.
+    /// Drops every worker's frame caches (memory warning). Queued jobs rebuild on demand.
     func purgeCaches() {
-        queue.async {
-            self.framesetters.removeAll()
-            self.frames.removeAll()
+        for worker in workers {
+            worker.queue.async { worker.purgeCaches() }
         }
     }
 
-    private func drain() {
-        while let next = takeNext() {
-            let image = next.job.ticket.isCancelled ? nil : render(next.job)
+    private func drain(on worker: Worker) {
+        while let next = takeNextOrFinish() {
+            let image = next.job.ticket.isCancelled ? nil : render(next.job, on: worker)
             let completion = next.completion
             DispatchQueue.main.async { completion(image) }
         }
     }
 
     /// Cancelled jobs first (they cost nothing), then nearest to the viewport.
-    private func takeNext() -> Pending? {
+    /// Decrementing `busyWorkers` under the same lock as `pending` makes the
+    /// last worker's exit atomic with a concurrent `submit`.
+    private func takeNextOrFinish() -> Pending? {
         lock.withLock {
             guard !pending.isEmpty else {
-                draining = false
+                busyWorkers -= 1
                 return nil
             }
             let index = pending.indices.min { a, b in
@@ -136,16 +178,18 @@ final class ReaderFragmentRasterizer: @unchecked Sendable {
         }
     }
 
-    private func render(_ job: Job) -> CGImage? {
+    private func render(_ job: Job, on worker: Worker) -> CGImage? {
         if Thread.isMainThread { lock.withLock { mainThreadRenders += 1 } }
-        let renderer = UIGraphicsImageRenderer(size: job.renderingRect.size, format: job.format)
+        guard !job.ticket.isCancelled else { return nil }
         switch job.content {
         case .coreText(let text):
             let interval = Self.signposter.beginInterval("render.coreTextFragment",
                 "spine=\(text.chunk.chapterIndex) offset=\(text.chunk.charRange.location) part=\(text.part) lines=\(text.lineIndices.count)")
             defer { Self.signposter.endInterval("render.coreTextFragment", interval) }
             var content = text.content
-            if !content.isImageOnly { content.frame = frame(for: text.chunk) }
+            if !content.isImageOnly { content.frame = frame(for: text.chunk, on: worker) }
+            guard !job.ticket.isCancelled else { return nil }
+            let renderer = UIGraphicsImageRenderer(size: job.renderingRect.size, format: job.format)
             let bounds = CGRect(x: 0, y: 0, width: text.chunk.width, height: text.chunk.height)
             return renderer.image { context in
                 context.cgContext.translateBy(x: -job.renderingRect.minX, y: -job.renderingRect.minY)
@@ -158,6 +202,8 @@ final class ReaderFragmentRasterizer: @unchecked Sendable {
                 "spine=\(browser.spine) node=\(id.node) offset=\(id.sourceOffset) kind=\(id.kind) part=\(id.part)")
             defer { Self.signposter.endInterval("render.browserFragment", interval) }
             let list = browser.fragment.displayListWithOwnTextLines()
+            guard !job.ticket.isCancelled else { return nil }
+            let renderer = UIGraphicsImageRenderer(size: job.renderingRect.size, format: job.format)
             return renderer.image { context in
                 ReaderDisplayListDrawer.draw(list, in: context.cgContext,
                     skipAuthoredBackgroundPaint: browser.skipBackground,
@@ -171,15 +217,10 @@ final class ReaderFragmentRasterizer: @unchecked Sendable {
         }
     }
 
-    private func frame(for chunk: CoreTextChunk) -> CTFrame {
-        if let index = frames.firstIndex(where: { $0.chunk === chunk }) {
-            let hit = frames.remove(at: index)
-            frames.append(hit)
-            return hit.frame
-        }
-        let frame = chunk.makeFrame(using: framesetters.framesetter(for: chunk.attributedString))
-        frames.append((chunk, frame))
-        if frames.count > 8 { frames.removeFirst() }
+    private func frame(for chunk: CoreTextChunk, on worker: Worker) -> CTFrame {
+        if let cached = worker.cachedFrame(for: chunk) { return cached }
+        let frame = chunk.makeFrame(using: worker.framesetter(for: chunk.attributedString))
+        worker.storeFrame(frame, for: chunk)
         return frame
     }
 }

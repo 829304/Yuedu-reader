@@ -794,6 +794,41 @@ struct CoreTextScrollTests {
         #expect(materialized == [1, 2, 3])
     }
 
+    @Test("scroll engine releases far loaded chapters and reloads them on demand")
+    @MainActor
+    func scrollEngineTrimsFarLoadedChapters() async throws {
+        let chapters = Array(repeating: Self.longChapter, count: 5)
+        let engine = CoreTextScrollEngine(
+            builder: StaticScrollTestBuilder(chapters: chapters),
+            renderSettings: Self.renderSettings
+        )
+        await engine.start(initialChapter: 2, contentWidth: 220, loadAdjacentChapters: true)
+        await engine.start(initialChapter: 4, contentWidth: 220, loadAdjacentChapters: false)
+        let row = try #require(engine.chapterRanges[2]?.first)
+        let removedRange = try #require(engine.chapterRanges[4])
+        let totalBefore = engine.chunks.count
+        weak var releasedChunk: CoreTextChunk?
+        do {
+            let chapterFourChunk = try #require(
+                engine.chunks.first { $0.chapterIndex == 4 }?.legacyChunk
+            )
+            releasedChunk = chapterFourChunk
+            _ = chapterFourChunk
+        }
+
+        engine.trimLoadedChapters(around: row, keepChapterRadius: 1)
+
+        #expect(engine.chapterRanges[4] == nil)
+        #expect(engine.chapterRanges[1] != nil && engine.chapterRanges[2] != nil && engine.chapterRanges[3] != nil)
+        #expect(engine.chunks.count == totalBefore - removedRange.count)
+        #expect(releasedChunk == nil, "a trimmed chapter's chunks must leave the loaded window")
+        #expect(engine.chunks.allSatisfy { $0.chapterIndex != 4 })
+
+        await engine.start(initialChapter: 4, contentWidth: 220, loadAdjacentChapters: false)
+        #expect(engine.chapterRanges[4]?.isEmpty == false)
+        #expect(engine.chunks.contains { $0.chapterIndex == 4 })
+    }
+
     @Test("scroll engine keeps old chunks visible while reslicing")
     @MainActor
     func scrollEngineKeepsOldChunksVisibleWhileReslicing() async throws {
