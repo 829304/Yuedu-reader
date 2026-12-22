@@ -329,7 +329,7 @@ extension BookStore {
         guard let source = BookSourceStore.shared.source(id: origin.sourceId)
         else {
             throw NSError(
-                domain: "BookStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "找不到來源配置"])
+                domain: "BookStore", code: -1, userInfo: [NSLocalizedDescriptionKey: localized("找不到來源配置")])
         }
         let tocPackage: TOCPackage
         if let preparedTOC {
@@ -402,7 +402,7 @@ extension BookStore {
             records.first(where: { $0.id == bookId }).flatMap { $0.isOnline ? $0 : nil }
         }) else {
             throw NSError(
-                domain: "BookStore", code: -2, userInfo: [NSLocalizedDescriptionKey: "找不到線上書籍"])
+                domain: "BookStore", code: -2, userInfo: [NSLocalizedDescriptionKey: localized("找不到線上書籍")])
         }
 
         // Snapshot of what the user has already seen, so the final merge can tell
@@ -439,13 +439,13 @@ extension BookStore {
             BookSourceStore.shared.source(id: sourceId)
         }) else {
             throw NSError(
-                domain: "BookStore", code: -3, userInfo: [NSLocalizedDescriptionKey: "找不到來源配置"])
+                domain: "BookStore", code: -3, userInfo: [NSLocalizedDescriptionKey: localized("找不到來源配置")])
         }
 
         let bookURL = normalizedOnlineValue(snapshot.bookInfoURL ?? snapshot.source)
         guard !bookURL.isEmpty else {
             throw NSError(
-                domain: "BookStore", code: -4, userInfo: [NSLocalizedDescriptionKey: "缺少書籍詳情頁 URL"])
+                domain: "BookStore", code: -4, userInfo: [NSLocalizedDescriptionKey: localized("缺少書籍詳情頁 URL")])
         }
 
         var runtimeVariables = snapshot.runtimeVariables
