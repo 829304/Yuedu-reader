@@ -13,10 +13,11 @@ on:
           - macos-15
   push:
     tags:
+      - "v*"
       - "free-v*"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-ipa-${{ github.ref }}
@@ -53,18 +54,27 @@ jobs:
           VERSION="${VERSION:-0.0.0}"
           BUILD_NUMBER="${BUILD_NUMBER:-1}"
 
+          PUBLISH="false"
           if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
+            if [[ "${TAG}" == v* ]]; then
+              if [[ "${TAG}" != "v${VERSION}" ]]; then
+                echo "Tag ${TAG} does not match MARKETING_VERSION ${VERSION}" >&2
+                exit 1
+              fi
+              PUBLISH="true"
+            fi
           else
-            TAG="free-v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+            TAG="build-${VERSION}.${GITHUB_RUN_NUMBER}"
           fi
 
-          IPA_NAME="YueduReader-${TAG}-unsigned.ipa"
+          IPA_NAME="YueduReader-${VERSION}.ipa"
 
           {
             echo "version=${VERSION}"
             echo "build_number=${BUILD_NUMBER}"
             echo "tag=${TAG}"
+            echo "publish=${PUBLISH}"
             echo "ipa_name=${IPA_NAME}"
           } >> "$GITHUB_OUTPUT"
 
@@ -119,3 +129,50 @@ jobs:
             build/dist/${{ steps.meta.outputs.ipa_name }}.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ steps.meta.outputs.publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          IPA_NAME: ${{ steps.meta.outputs.ipa_name }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE=".github/release-notes/v${VERSION}.md"
+          NOTES_PATH="${RUNNER_TEMP}/release-notes-v${VERSION}.md"
+          if [[ -f "${NOTES_FILE}" ]]; then
+            cat "${NOTES_FILE}" > "${NOTES_PATH}"
+          else
+            printf '# Yuedu Reader v%s\n' "${VERSION}" > "${NOTES_PATH}"
+          fi
+          {
+            printf '\n## 构建信息\n\n'
+            printf -- '- 版本：`%s`（Build `%s`）\n' "${VERSION}" "${BUILD_NUMBER}"
+            printf -- '- 提交：`%s`\n' "$(printf '%.7s' "${GITHUB_SHA}")"
+            printf -- '- 文件：`%s`、`%s.sha256`\n\n' "${IPA_NAME}" "${IPA_NAME}"
+            printf '### SHA-256\n\n```text\n'
+            cat "build/dist/${IPA_NAME}.sha256"
+            printf '```\n'
+          } >> "${NOTES_PATH}"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "build/dist/${IPA_NAME}" \
+              "build/dist/${IPA_NAME}.sha256" \
+              --clobber
+            gh release edit "${TAG}" \
+              --title "Yuedu Reader v${VERSION}" \
+              --notes-file "${NOTES_PATH}" \
+              --latest
+          else
+            gh release create "${TAG}" \
+              "build/dist/${IPA_NAME}" \
+              "build/dist/${IPA_NAME}.sha256" \
+              --target "${GITHUB_SHA}" \
+              --title "Yuedu Reader v${VERSION}" \
+              --notes-file "${NOTES_PATH}" \
+              --latest
+          fi
