@@ -85,14 +85,53 @@ enum StorageMigration {
         for name in Set(books.compactMap(\.coverImagePath)) where !name.isEmpty {
             succeeded = move(
                 from: documents.appendingPathComponent(name),
-                to: StorageLocations.coverFile(name),
+                to: StorageLocations.coverFileLocation(name),
                 fileManager: fileManager
             ) && succeeded
         }
         return succeeded
     }
 
+    enum LooseCoverScan: Equatable {
+        /// Documents has no name that could be one of our covers: skip reading shelf metadata.
+        case noCandidates
+        /// Documents has a candidate; the associated set lists every entry for filtering.
+        case candidates(Set<String>)
+        /// Documents could not be listed; inspect metadata rather than skipping repair.
+        case unreadable
+    }
+
+    /// Cheap directory check before the launch-time cover repair. Listing Documents is small;
+    /// decoding the full `books_meta.json` on every launch is not. A broad filename check is
+    /// intentional: false positives only trigger one metadata read, while real metadata names
+    /// still gate every move.
+    static func scanLooseCovers(in documents: URL, fileManager: FileManager = .default) -> LooseCoverScan {
+        do {
+            let names = try fileManager.contentsOfDirectory(atPath: documents.path)
+            guard names.contains(where: StorageLocations.isPossibleCoverFilename) else {
+                return .noCandidates
+            }
+            return .candidates(Set(names))
+        } catch {
+            AppLogger.error(
+                "StorageMigration could not list Documents for cover repair",
+                error: error
+            )
+            return .unreadable
+        }
+    }
+
     private static func repairMisplacedCovers(documents: URL, fileManager: FileManager) {
+        let existingNames: Set<String>?
+        switch scanLooseCovers(in: documents, fileManager: fileManager) {
+        case .noCandidates:
+            return
+        case .candidates(let names):
+            existingNames = names
+        case .unreadable:
+            existingNames = nil
+        }
+
         let metadataURL = StorageLocations.booksMetadataFile
         guard let data = try? Data(contentsOf: metadataURL),
               let books = try? JSONDecoder().decode([ReadingBook].self, from: data) else {
@@ -100,9 +139,10 @@ enum StorageMigration {
         }
 
         for name in Set(books.compactMap(\.coverImagePath)) where !name.isEmpty {
+            if let existingNames, !existingNames.contains(name) { continue }
             _ = move(
                 from: documents.appendingPathComponent(name),
-                to: StorageLocations.coverFile(name),
+                to: StorageLocations.coverFileLocation(name),
                 fileManager: fileManager
             )
         }

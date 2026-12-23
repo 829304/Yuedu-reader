@@ -522,7 +522,12 @@ extension ReaderView {
         AppLogger.render(
             "autoSave coreText page=\(candidatePage) spine=\(spineIndex) charOffset=\(charOffset) pct=\(String(format: "%.6f", normalized))"
         )
-        store.updatePosition(bookId: bookId, position: normalized, forceSave: force)
+        store.updatePosition(
+            bookId: bookId,
+            position: normalized,
+            forceSave: force,
+            notifyLibraryViews: force
+        )
         notifySourceSaveRead(isPageTurn: !force)
     }
 

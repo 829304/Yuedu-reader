@@ -22,6 +22,7 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
 
     /// Sources of added pictures: no publication resource has this scheme.
     nonisolated static let scheme = "yd-added"
+    private static let imagePrefetchConcurrency = 4
 
     private let base: any BrowserLayoutResourceProviding
     weak var source: (any ReaderChapterDecorationSource)?
@@ -68,10 +69,32 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
 
     func prefetchImages(forChapter index: Int, html: String, renderWidth: CGFloat) async -> [String: UIImage] {
         var images = await base.prefetchImages(forChapter: index, html: html, renderWidth: renderWidth)
-        for (name, picture) in pictures[index] ?? [:] where html.contains(name) {
-            images[name] = await image(of: picture, renderWidth: renderWidth)
+        let pending = (pictures[index] ?? [:]).keys.filter { html.contains($0) }
+        guard !pending.isEmpty else { return images }
+        let loaded = Locked<[String: UIImage]>([:])
+        _ = await BoundedConcurrentResults.run(
+            keys: pending,
+            maxConcurrent: Self.imagePrefetchConcurrency
+        ) { [weak self] name in
+            guard let self else { return }
+            await self.loadPictureInto(loaded, name: name, forChapter: index, renderWidth: renderWidth)
+        }
+        for (name, image) in loaded.withLock({ $0 }) {
+            images[name] = image
         }
         return images
+    }
+
+    private func loadPictureInto(
+        _ loaded: Locked<[String: UIImage]>,
+        name: String,
+        forChapter index: Int,
+        renderWidth: CGFloat
+    ) async {
+        guard let picture = pictures[index]?[name] else { return }
+        if let image = await image(of: picture, renderWidth: renderWidth) {
+            loaded.withLock { $0[name] = image }
+        }
     }
 
     func loadImage(forChapter index: Int, source: String, renderWidth: CGFloat) async -> UIImage? {

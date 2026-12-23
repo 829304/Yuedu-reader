@@ -50,6 +50,26 @@ struct OnlineImageDiskCache {
         try? Data(contentsOf: fileURL(for: url))
     }
 
+    /// Off-actor read for the reader's chapter images. Takes only Sendable values so the
+    /// caller never captures the `FileManager`-holding struct in a task. A missing file is
+    /// a legitimate cache miss; an I/O failure is logged rather than silently treated as one.
+    static func readData(directory: URL, url: String) async -> Data? {
+        let fileURL = directory.appendingPathComponent(filename(for: url))
+        do {
+            return try Data(contentsOf: fileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            AppLogger.cache(
+                "online.chapterImage.cacheReadFailed",
+                error: error,
+                context: ["file": fileURL.lastPathComponent],
+                level: .notice
+            )
+            return nil
+        }
+    }
+
     func write(_ data: Data, for url: String) throws {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL(for: url), options: .atomic)

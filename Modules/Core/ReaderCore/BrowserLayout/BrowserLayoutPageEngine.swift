@@ -1666,11 +1666,36 @@ final class BrowserLayoutPageEngine {
     /// `store` before anything is laid out: a page or scroll document draws the bitmaps
     /// its image loader holds when it is made. A source that does not load was logged by
     /// `loadImage`; its box keeps its color.
+    private static let backgroundImagePrefetchConcurrency = 4
+
     private func loadBackgroundImages(_ sources: [String], forChapter spine: Int, renderWidth: CGFloat,
                                       into store: BrowserLayoutImageStore) async {
-        for source in sources where store.image(for: source) == nil {
-            store.set(await resource.loadImage(forChapter: spine, source: source, renderWidth: renderWidth),
-                      for: source)
+        var seen: Set<String> = []
+        let pending = sources.filter { source in
+            store.image(for: source) == nil && seen.insert(source).inserted
+        }
+        guard !pending.isEmpty else { return }
+        let loaded = Locked<[String: PlatformImage]>([:])
+        _ = await BoundedConcurrentResults.run(
+            keys: pending,
+            maxConcurrent: Self.backgroundImagePrefetchConcurrency
+        ) { [weak self] source in
+            guard let self else { return }
+            await self.loadBackgroundImage(source, forChapter: spine, renderWidth: renderWidth, into: loaded)
+        }
+        for (source, image) in loaded.withLock({ $0 }) {
+            store.set(image, for: source)
+        }
+    }
+
+    private func loadBackgroundImage(
+        _ source: String,
+        forChapter spine: Int,
+        renderWidth: CGFloat,
+        into loaded: Locked<[String: PlatformImage]>
+    ) async {
+        if let image = await resource.loadImage(forChapter: spine, source: source, renderWidth: renderWidth) {
+            loaded.withLock { $0[source] = image }
         }
     }
 

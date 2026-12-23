@@ -371,8 +371,11 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
                 return nil
             }
 
-            guard let image = ReaderDocumentTrace.measuringSync("imageLoad.decode", {
-                UIImage(data: response.data)
+            // Decode on a background executor: a print-scan illustration can be several MB of
+            // compressed pixels and `UIImage(data:)` here ran ImageIO on the main actor (and
+            // stayed lazy, deferring the cost to the first page draw).
+            guard let image = await ReaderDocumentTrace.measuring("imageLoad.decode", {
+                await OnlineImageLoader.decodedImageOffMain(from: response.data)
             }) else {
                 AppLogger.render(
                     "epub.image.decodeFailed",
@@ -381,8 +384,8 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
                 return nil
             }
 
-            // Cost is the decoded pixel budget, not the archived byte count: `UIImage(data:)` is
-            // lazy, so what eventually occupies memory is width × height × scale² × 4.
+            // Cost is the decoded pixel budget, not the archived byte count: what occupies
+            // memory is width × height × scale² × 4.
             let scale = image.scale
             let cost = Int(image.size.width * scale * image.size.height * scale * 4)
             imageCache.setObject(image, forKey: cacheKey, cost: max(cost, 1))

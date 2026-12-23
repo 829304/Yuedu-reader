@@ -18,6 +18,11 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let resourceAdapter: ReadiumBookResourceAdapter
     private let styleResolver: EPUBStyleResolver
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
+    private static let imagePrefetchConcurrency = 4
+    /// `BrowserChapterAdditions` names its injected pictures with this scheme; they are
+    /// served by the wrapper, not publication resources, so the base adapter must skip them
+    /// instead of logging every one as unresolvable during prefetch.
+    private static let addedPictureSchemePrefix = "yd-added:"
 
     init(
         session: PublicationSession,
@@ -119,17 +124,34 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
                             context: ["spine": "\(index)", "error": "\(error)"])
             return [:]
         }
-        var images: [String: PlatformImage?] = [:]
         // NOTE: the root background-image is deliberately NOT collected here.
         // It is paint-only (never affects layout), and scanning the stylesheets
         // for it meant a SECOND parser deciding what the source string is —
         // which is exactly how the fetched key and the painted key drifted
         // apart. The engine now asks the COMPUTED style tree for that source
         // and fetches it through `loadImage`, so the two cannot disagree.
-        for src in sources {
-            images[src] = await loadImage(forChapter: index, source: src, renderWidth: renderWidth)
+        let publicationSources = sources.filter { !$0.hasPrefix(Self.addedPictureSchemePrefix) }
+        guard !publicationSources.isEmpty else { return [:] }
+        let loaded = Locked<[String: PlatformImage]>([:])
+        _ = await BoundedConcurrentResults.run(
+            keys: Array(publicationSources),
+            maxConcurrent: Self.imagePrefetchConcurrency
+        ) { [weak self] source in
+            guard let self else { return }
+            await self.loadImageInto(loaded, forChapter: index, source: source, renderWidth: renderWidth)
         }
-        return images.compactMapValues { $0 }
+        return loaded.withLock { $0 }
+    }
+
+    private func loadImageInto(
+        _ images: Locked<[String: PlatformImage]>,
+        forChapter index: Int,
+        source: String,
+        renderWidth: CGFloat
+    ) async {
+        if let image = await loadImage(forChapter: index, source: source, renderWidth: renderWidth) {
+            images.withLock { $0[source] = image }
+        }
     }
 
     func loadImage(forChapter index: Int, source src: String, renderWidth: CGFloat) async -> PlatformImage? {
@@ -166,7 +188,14 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         }
         do {
             let response = try await resourceAdapter.response(for: url)
-            guard let image = PlatformImage(pixelSizedData: response.data) else {
+            #if os(iOS)
+            // Force the ImageIO decode off the main actor, matching OnlineImageLoader's cap.
+            let decoded = await OnlineImageLoader.decodedImageOffMain(from: response.data)
+            #else
+            // AppKit's NSImage is not Sendable; keep the macOS decode on the main actor.
+            let decoded = PlatformImage(pixelSizedData: response.data)
+            #endif
+            guard let image = decoded else {
                 AppLogger.render("[BrowserLayout] loadImage: undecodable image spine=\(index) bytes=\(response.data.count) url=\(url.lastPathComponent)")
                 return nil
             }

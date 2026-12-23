@@ -159,6 +159,20 @@ struct NodeAttributedStringRenderer: Sendable {
 
     let config: Config
 
+    // MARK: - Image Prefetch
+
+    /// Distinct illustration sources loaded ahead of the tree walk, bounded to the four
+    /// lanes SVG/card rasterization already runs. Fetching print scans one after another
+    /// dominated 插图 chapters; all-at-once decoding would spike memory instead.
+    private static let imagePrefetchConcurrency = 4
+
+    private enum PrefetchedImage: Sendable {
+        case image(UIImage)
+        case unavailable
+    }
+
+    @TaskLocal private static var prefetchedImages: [String: PrefetchedImage]?
+
     // MARK: - Book Spacing
 
     /// 套用書本間距 off: strips the stylesheet's line height and vertical margins from every
@@ -228,8 +242,27 @@ struct NodeAttributedStringRenderer: Sendable {
         // or a nested render) still sees the leaves this call performed.
         let leaves = ReaderDocumentTrace.renderLeaves ?? RenderLeafMetrics()
         let style = cjkTypographyStyle(for: nodes)
+        let prefetchSources = config.imageLoader == nil ? [] : Self.prefetchImageSources(in: nodes)
         let result = await ReaderDocumentTrace.$renderLeaves.withValue(leaves) {
-            await renderTopLevel(nodes, cjkTypographyStyle: style)
+            let prefetched: [String: PrefetchedImage]
+            if !prefetchSources.isEmpty, let loader = config.imageLoader {
+                prefetched = await ReaderDocumentTrace.measuring("imagePrefetch") {
+                    await BoundedConcurrentResults.run(
+                        keys: prefetchSources,
+                        maxConcurrent: Self.imagePrefetchConcurrency
+                    ) { source in
+                        if let image = await loader(source) {
+                            return .image(image)
+                        }
+                        return .unavailable
+                    }
+                }
+            } else {
+                prefetched = [:]
+            }
+            return await Self.$prefetchedImages.withValue(prefetched) {
+                await renderTopLevel(nodes, cjkTypographyStyle: style)
+            }
         }
         // `walk` is the header total minus the awaited leaves: the tree recursion, attribute
         // construction, CJK typography and margin-collapse passes.
@@ -324,6 +357,70 @@ struct NodeAttributedStringRenderer: Sendable {
         case .korean: return "ko"
         default: return nil
         }
+    }
+
+    /// Sources the tree walk will ask `config.imageLoader` for. Text-sized review bubbles
+    /// and inline `<svg>` bypass that loader (native recognizer / `ReviewCardRaster`), so
+    /// pre-fetching their data URIs would rasterize the same bubbles twice.
+    private static func prefetchImageSources(in nodes: [RenderableNode]) -> [String] {
+        var sources: [String] = []
+        var seen: Set<String> = []
+        func add(_ source: String?) {
+            guard let source, !source.isEmpty, seen.insert(source).inserted else { return }
+            sources.append(source)
+        }
+        func walk(_ nodes: [RenderableNode]) {
+            for node in nodes {
+                switch node {
+                case .paragraph(let children, _),
+                     .heading(let children, _, _),
+                     .blockquote(let children),
+                     .listItem(let children, _),
+                     .block(_, let children, _),
+                     .inline(_, let children, _),
+                     .anchor(_, let children):
+                    walk(children)
+                case .ruby(let base, _, _):
+                    walk(base)
+                case .anchorTarget(_, let child):
+                    walk([child])
+                case .image(let src, _, let style, let svgContent):
+                    if svgContent == nil, !style.isTextSizedImage {
+                        add(src)
+                    }
+                case .table(let table, _):
+                    for row in table.rows {
+                        for cell in row.cells {
+                            for run in cell.textRuns {
+                                add(run.imageSource)
+                            }
+                        }
+                    }
+                case .media(let media, _):
+                    if media.kind == .video {
+                        add(media.posterHref)
+                    }
+                case .unsupportedInteractive(_, _, let children, _):
+                    walk(children)
+                case .text, .lineBreak, .horizontalRule, .mathML, .webEmbed,
+                     .commentBadge, .pageBreak, .rawHTML:
+                    break
+                }
+            }
+        }
+        walk(nodes)
+        return sources
+    }
+
+    /// The render-scoped prefetch result if present, otherwise the loader's own cache/fetch.
+    private func loadImage(_ src: String) async -> UIImage? {
+        if let prefetched = Self.prefetchedImages, let entry = prefetched[src] {
+            switch entry {
+            case .image(let image): return image
+            case .unavailable: return nil
+            }
+        }
+        return await config.imageLoader?(src)
     }
 
     private func renderTopLevel(_ nodes: [RenderableNode], cjkTypographyStyle: CJKTypographyStyle) async -> NSAttributedString {
@@ -1621,7 +1718,7 @@ struct NodeAttributedStringRenderer: Sendable {
         }
 
         let image = src.isEmpty ? nil : await ReaderDocumentTrace.measuring("imageLoad") {
-            await config.imageLoader?(src)
+            await loadImage(src)
         }
         CoreTextPaginator.debugVerticalLog("EPUBFLOW render.inlineImage.node src=\(src) alt=\(alt) imageLoaded=\(image != nil) writingMode=\(config.writingMode) fontSize=\(ctx.font.pointSize) styleWidth=\(style.width.map { "\($0)" } ?? "nil") styleHeight=\(style.height.map { "\($0)" } ?? "nil")")
         if let side = style.floatSide {
@@ -1741,7 +1838,7 @@ struct NodeAttributedStringRenderer: Sendable {
             )
         } else {
             image = payload.src.isEmpty ? nil : await ReaderDocumentTrace.measuring("imageLoad") {
-                await config.imageLoader?(payload.src)
+                await loadImage(payload.src)
             }
         }
 
@@ -1924,7 +2021,7 @@ struct NodeAttributedStringRenderer: Sendable {
     }
 
     private func loadTableImages(_ table: HTMLTableModel) async -> [String: UIImage] {
-        guard let imageLoader = config.imageLoader else { return [:] }
+        guard config.imageLoader != nil else { return [:] }
         let sources = Set(table.rows.flatMap { row in
             row.cells.flatMap { cell in
                 cell.textRuns.compactMap(\.imageSource)
@@ -1932,7 +2029,7 @@ struct NodeAttributedStringRenderer: Sendable {
         })
         var images: [String: UIImage] = [:]
         for source in sources {
-            if let image = await imageLoader(source) {
+            if let image = await loadImage(source) {
                 images[source] = image
             }
         }
@@ -1971,8 +2068,8 @@ struct NodeAttributedStringRenderer: Sendable {
         // headers for online chapters.
         var poster: UIImage?
         if media.kind == .video, let posterHref = media.posterHref, !posterHref.isEmpty,
-           let imageLoader = config.imageLoader {
-            poster = await imageLoader(posterHref)
+           config.imageLoader != nil {
+            poster = await loadImage(posterHref)
             if poster == nil {
                 AppLogger.render("video poster did not load; drawing the plain placeholder", context: [
                     "poster": String(posterHref.prefix(160)),
@@ -3330,7 +3427,7 @@ struct NodeAttributedStringRenderer: Sendable {
     ) async -> HTMLAttributedStringBuilder.BlockRenderStyle.BackgroundImage? {
         guard let src = style.backgroundImageSource, !src.isEmpty,
               let image = await ReaderDocumentTrace.measuring("blockBgImage", {
-                  await config.imageLoader?(src)
+                  await loadImage(src)
               })
         else { return nil }
         return HTMLAttributedStringBuilder.BlockRenderStyle.BackgroundImage(

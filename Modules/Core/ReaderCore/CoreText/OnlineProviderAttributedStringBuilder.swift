@@ -427,11 +427,15 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
         // Downloaded copy first: no request, no 8s timeout to wait out when there's no network.
         // Bytes are stored exactly as the server sent them, so a source's `imageDecode` still has
         // to run. A miss (or an SVG, which decodes to nil here) simply falls through to the fetch.
-        if let imageCache, let data = imageCache.data(for: cleaned) {
-            let decoded: Data? = if let imageDecode { await imageDecode(data, cleaned) } else { nil }
-            if let image = OnlineImageLoader.decodedImage(from: decoded ?? data) {
-                return image
-            }
+        // The disk read, decryption rule and ImageIO decode all run in a nonisolated helper:
+        // this builder is @MainActor and a cached plate used to block it on every reference.
+        if let imageCacheDirectory = imageCache?.directory,
+           let cached = await Self.cachedImage(
+               directory: imageCacheDirectory,
+               cleaned: cleaned,
+               decode: imageDecode
+           ) {
+            return cached
         }
 
         if let onlineImage = await OnlineImageLoader.load(
@@ -454,7 +458,22 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
         let resolved = EPUBStyleResolver.resolveImageHref(cleaned, chapterHref: chapterHref)
         let url = resourceProvider.resourceURL(for: resolved)
         guard let response = try? await resourceProvider.response(for: url) else { return nil }
-        return UIImage(data: response.data)
+        return await OnlineImageLoader.decodedImageOffMain(from: response.data)
+    }
+
+    /// Off-main downloaded-image path: disk read, optional source `imageDecode`, then the
+    /// forced ImageIO decode. `nil` means a cache miss or undecodable bytes, both of which
+    /// fall through to `OnlineImageLoader.load` as before.
+    private nonisolated static func cachedImage(
+        directory: URL,
+        cleaned: String,
+        decode: (@Sendable (Data, String) async -> Data?)?
+    ) async -> UIImage? {
+        guard let data = await OnlineImageDiskCache.readData(directory: directory, url: cleaned) else {
+            return nil
+        }
+        let decoded: Data? = if let decode { await decode(data, cleaned) } else { nil }
+        return OnlineImageLoader.decodedImage(from: decoded ?? data)
     }
 
     private func loadCSS(href: String, chapterHref: String) async -> String? {

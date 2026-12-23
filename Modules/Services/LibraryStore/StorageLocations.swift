@@ -116,6 +116,15 @@ enum StorageLocations {
         filename.contains(customCoverFilenameMarker)
     }
 
+    /// Whether a loose filename looks like one of our generated covers: the default
+    /// `<id>_cover.<ext>` (importers preserve a comic's extension) or a custom
+    /// `<id>_cover_custom_<suffix>` file. Deliberately broad — it only decides whether
+    /// startup may read the shelf metadata to repair misplaced covers; actual moves use
+    /// the exact `coverImagePath` values the metadata names, never filename guessing.
+    static func isPossibleCoverFilename(_ filename: String) -> Bool {
+        filename.contains("_cover.") || isCustomCoverFilename(filename)
+    }
+
     /// A cover image, resolved from the filename stored on `ReadingBook`, with its
     /// directory created if missing — the contract the importers and sync were
     /// written against. Readers use `coverFileLocation`, which touches nothing.

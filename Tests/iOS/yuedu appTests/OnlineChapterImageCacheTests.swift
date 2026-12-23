@@ -180,6 +180,63 @@ struct OnlineChapterImageCacheTests {
         #expect(UnreachableHostURLProtocol.requestCount == 0)
     }
 
+    @Test("a cached chapter image decodes off-main once per build across repeated references")
+    func readerDecodesCachedImageOffMainOnceForBuild() async throws {
+        let (roots, cleanup) = Self.temporaryRoots()
+        defer { cleanup() }
+        let bookId = UUID()
+        let src = "https://plates.example/\(UUID().uuidString).png"
+        let cache = OnlineImageDiskCache(directory: roots.textImagesDirectory(bookId: bookId))
+        try cache.write(Self.pngData(pixels: CGSize(width: 60, height: 40)), for: src)
+
+        UnreachableHostURLProtocol.reset()
+        let observedOffMain = Locked<[Bool]>([])
+
+        let builder = OnlineProviderAttributedStringBuilder(
+            provider: SingleHTMLChapterProvider(html: """
+            <p><img src="\(src)"></p>
+            <p><img src="\(src)"></p>
+            <p><img src="\(src)"></p>
+            """),
+            renderSize: CGSize(width: 320, height: 480),
+            imageDecode: { data, _ in
+                observedOffMain.withLock { $0.append(!Thread.isMainThread) }
+                return data
+            },
+            imageCacheDirectory: roots.textImagesDirectory(bookId: bookId),
+            imageSession: UnreachableHostURLProtocol.session
+        )
+
+        let result = try await builder.buildChapter(
+            at: 0,
+            settings: Self.renderSettings(),
+            themeTextColor: .label,
+            themeBackgroundColor: .systemBackground
+        )
+
+        #expect(result.attributedString.string.components(separatedBy: "\u{FFFC}").count - 1 == 3)
+        #expect(observedOffMain.withLock { $0 } == [true])
+        #expect(UnreachableHostURLProtocol.requestCount == 0)
+    }
+
+    @Test("the async disk read returns stored bytes and treats an absent file as a miss")
+    func asyncDiskReadReturnsStoredBytesOrNilForMissingFile() async throws {
+        let (roots, cleanup) = Self.temporaryRoots()
+        defer { cleanup() }
+        let bookId = UUID()
+        let directory = roots.textImagesDirectory(bookId: bookId)
+        let cache = OnlineImageDiskCache(directory: directory)
+        let src = "https://plates.example/\(UUID().uuidString).png"
+        let bytes = Self.pngData(pixels: CGSize(width: 12, height: 8))
+        try cache.write(bytes, for: src)
+
+        #expect(await OnlineImageDiskCache.readData(directory: directory, url: src) == bytes)
+        #expect(await OnlineImageDiskCache.readData(
+            directory: directory,
+            url: "https://plates.example/\(UUID().uuidString).png"
+        ) == nil)
+    }
+
     @Test("a cache miss still goes to the network")
     func cacheMissFallsThroughToTheFetch() async throws {
         let (roots, cleanup) = Self.temporaryRoots()

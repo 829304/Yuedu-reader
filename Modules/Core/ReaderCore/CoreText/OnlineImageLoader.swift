@@ -354,6 +354,13 @@ enum OnlineImageLoader {
         return UIImage(cgImage: cgImage)
     }
 
+    /// Same decode, entered through a nonisolated async function: awaiting this from a
+    /// `@MainActor` builder runs the ImageIO work on the generic executor (SE-0338) while
+    /// keeping the caller's task-local tracing around the awaited value.
+    static func decodedImageOffMain(from data: Data) async -> UIImage? {
+        decodedImage(from: data)
+    }
+
     @MainActor
     private static func rasterizeSVG(
         _ svg: String,

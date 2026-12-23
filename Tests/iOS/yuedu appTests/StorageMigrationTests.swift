@@ -113,6 +113,79 @@ struct StorageMigrationTests {
         #expect(fixture.text(at: StorageLocations.coverFile(coverName)) == "cover-bytes")
     }
 
+    @Test("scanning for loose covers only flags generated cover names")
+    func scanFlagsOnlyPossibleCoverFiles() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StorageMigrationScan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        #expect(StorageMigration.scanLooseCovers(in: directory) == .noCandidates)
+
+        let bookName = "\(UUID().uuidString).epub"
+        let userImageName = "holiday-snap.jpg"
+        try Data("book".utf8).write(to: directory.appendingPathComponent(bookName))
+        try Data("user".utf8).write(to: directory.appendingPathComponent(userImageName))
+        #expect(StorageMigration.scanLooseCovers(in: directory) == .noCandidates)
+
+        let coverName = "\(UUID().uuidString)_cover.webp"
+        let customName = "\(UUID().uuidString)_cover_custom_abcd1234.png"
+        try Data("cover".utf8).write(to: directory.appendingPathComponent(coverName))
+        try Data("custom".utf8).write(to: directory.appendingPathComponent(customName))
+        #expect(StorageMigration.scanLooseCovers(in: directory) == .candidates(
+            Set([bookName, userImageName, coverName, customName])
+        ))
+
+        let unreadable = directory.appendingPathComponent("not-a-directory")
+        try Data().write(to: unreadable)
+        #expect(StorageMigration.scanLooseCovers(in: unreadable) == .unreadable)
+    }
+
+    @Test("repairs custom and non-JPEG covers imported after the migration")
+    func repairsCustomAndNonJPGCoversAfterMigration() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        StorageMigration.runIfNeeded(userDefaults: fixture.defaults)
+
+        let customName = "\(UUID().uuidString)_cover_custom_abcd1234.png"
+        let mangaName = "\(UUID().uuidString)_cover.webp"
+        var customBook = ReadingBook(title: "Custom", author: "A", contentFilename: "a.epub")
+        customBook.coverImagePath = customName
+        var mangaBook = ReadingBook(title: "Manga", author: "A", contentFilename: "b.cbz")
+        mangaBook.coverImagePath = mangaName
+        try fixture.writeCurrentMetadata([customBook, mangaBook])
+        try fixture.writeLegacy(customName, contents: "custom-bytes")
+        try fixture.writeLegacy(mangaName, contents: "manga-bytes")
+
+        StorageMigration.runIfNeeded(userDefaults: fixture.defaults)
+
+        #expect(!fixture.legacyExists(customName))
+        #expect(!fixture.legacyExists(mangaName))
+        #expect(fixture.text(at: StorageLocations.coverFileLocation(customName)) == "custom-bytes")
+        #expect(fixture.text(at: StorageLocations.coverFileLocation(mangaName)) == "manga-bytes")
+    }
+
+    @Test("cover repair leaves cover-like user files not named by metadata alone")
+    func repairLeavesUserCoverLikeFileAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        StorageMigration.runIfNeeded(userDefaults: fixture.defaults)
+
+        let coverName = "\(UUID().uuidString)_cover.jpg"
+        let userCoverLike = "my_cover.jpg"
+        var book = ReadingBook(title: "T", author: "A", contentFilename: "book.epub")
+        book.coverImagePath = coverName
+        try fixture.writeCurrentMetadata([book])
+        try fixture.writeLegacy(coverName, contents: "cover-bytes")
+        try fixture.writeLegacy(userCoverLike, contents: "user-bytes")
+
+        StorageMigration.runIfNeeded(userDefaults: fixture.defaults)
+
+        #expect(!fixture.legacyExists(coverName))
+        #expect(fixture.text(at: StorageLocations.coverFileLocation(coverName)) == "cover-bytes")
+        #expect(fixture.legacyExists(userCoverLike))
+    }
+
     @Test("a stale legacy copy is removed when the destination already exists")
     func removesStaleLegacyCopyOnRetry() throws {
         let fixture = try Fixture()
@@ -241,6 +314,7 @@ struct StorageMigrationTests {
                 StorageLocations.booksMetadataFile,
                 StorageLocations.bookSourcesFile,
                 StorageLocations.covers,
+                StorageLocations.customCovers,
                 StorageLocations.onlineCache,
                 StorageLocations.tocCache,
             ] {

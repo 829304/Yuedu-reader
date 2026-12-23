@@ -1822,15 +1822,29 @@ class BookStore: @MainActor ObservableObject {
     // MARK: - Widget Data Sync
 
     private static let widgetAppGroupID = "group.com.829304.yuedureader"
-    private static let widgetDataKey = "widget_last_book"
+    static let widgetDataKey = "widget_last_book"
 
     private func syncWidgetData() {
         guard let defaults = UserDefaults(suiteName: Self.widgetAppGroupID) else { return }
-        guard let lastBook = books
-            .sorted(by: { ($0.lastOpenedDate ?? $0.addedDate) > ($1.lastOpenedDate ?? $1.addedDate) })
-            .first
-        else {
-            defaults.removeObject(forKey: Self.widgetDataKey)
+        Self.writeWidgetData(books: books, defaults: defaults) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "BookProgressWidget")
+        }
+    }
+
+    /// Publishes the most recently read shelf book to the widget's shared defaults, writing
+    /// and reloading timelines only when the encoded payload changed. Shelf saves happen on
+    /// every progress write; without this comparison the widget was re-encoded and reloaded
+    /// even when it showed an unrelated book. Internal for tests via an injected suite/observer.
+    static func writeWidgetData(
+        books: [ReadingBook],
+        defaults: UserDefaults,
+        reloadTimelines: () -> Void
+    ) {
+        guard let lastBook = latestWidgetBook(in: books) else {
+            if defaults.object(forKey: Self.widgetDataKey) != nil {
+                defaults.removeObject(forKey: Self.widgetDataKey)
+                reloadTimelines()
+            }
             return
         }
 
@@ -1841,11 +1855,25 @@ class BookStore: @MainActor ObservableObject {
             coverImagePath: lastBook.coverImagePath,
             lastReadDate: lastBook.lastOpenedDate ?? lastBook.addedDate
         )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(entry),
+              defaults.data(forKey: Self.widgetDataKey) != data else { return }
+        defaults.set(data, forKey: Self.widgetDataKey)
+        reloadTimelines()
+    }
 
-        if let data = try? JSONEncoder().encode(entry) {
-            defaults.set(data, forKey: Self.widgetDataKey)
-            WidgetCenter.shared.reloadTimelines(ofKind: "BookProgressWidget")
+    /// One pass instead of sorting the shelf; ties keep the first book in array order.
+    private static func latestWidgetBook(in books: [ReadingBook]) -> ReadingBook? {
+        var latest: ReadingBook?
+        var latestDate = Date.distantPast
+        for book in books {
+            let date = book.lastOpenedDate ?? book.addedDate
+            guard latest == nil || date > latestDate else { continue }
+            latest = book
+            latestDate = date
         }
+        return latest
     }
 
     /// Re-reads `books_meta.json` into memory. Used after an iCloud restore
