@@ -11,6 +11,10 @@ on:
           - xcode-27
           - macos-26
           - macos-15
+      publish_release:
+        description: Publish a GitHub Release for MARKETING_VERSION
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -47,6 +51,8 @@ jobs:
 
       - name: Prepare build metadata
         id: meta
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
           set -euo pipefail
           VERSION="$(awk -F'= ' '/^MARKETING_VERSION/ { gsub(/[[:space:]]/, "", $2); print $2 }' xcconfig/Yuedu-reader_version.xcconfig)"
@@ -64,6 +70,9 @@ jobs:
               fi
               PUBLISH="true"
             fi
+          elif [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" && "${PUBLISH_RELEASE:-false}" == "true" ]]; then
+            TAG="v${VERSION}"
+            PUBLISH="true"
           else
             TAG="build-${VERSION}.${GITHUB_RUN_NUMBER}"
           fi
