@@ -14,6 +14,7 @@ struct OPDSLibraryView: View {
     @StateObject private var model: OPDSBrowseModel
     @AppStorage(RemoteLibraryLayoutSettings.showsGridKey) private var showsGrid = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .footnote) private var minimumCoverWidth = DSLayout.homeCompactCoverWidth
     @State private var searchText = ""
     @State private var requestTask: Task<Void, Never>?
     /// Selecting a sort clears an active search; its empty-text change is part of that switch.
@@ -70,7 +71,7 @@ struct OPDSLibraryView: View {
         if dynamicTypeSize.isAccessibilitySize {
             return [GridItem(.flexible(), spacing: DSSpacing.md, alignment: .top)]
         }
-        return [GridItem(.adaptive(minimum: DSLayout.homeCompactCoverWidth), spacing: DSSpacing.md, alignment: .top)]
+        return [GridItem(.adaptive(minimum: minimumCoverWidth), spacing: DSSpacing.md, alignment: .top)]
     }
 
     private var listContent: some View {
@@ -317,6 +318,7 @@ struct OPDSLibraryEntryCard: View {
                 card
             }
             .buttonStyle(ExploreTileButtonStyle())
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(entry.title)
@@ -326,6 +328,7 @@ struct OPDSLibraryEntryCard: View {
                 card
             }
             .buttonStyle(ExploreTileButtonStyle())
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(entry.title)
@@ -341,53 +344,63 @@ struct OPDSLibraryEntryCard: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
-            Group {
-                if entry.isNavigation {
-                    RoundedRectangle(cornerRadius: DSRadius.searchListCover)
-                        .fill(DSColor.neutralControlFill)
-                        .overlay {
-                            Image(systemName: "folder.fill")
-                                .font(DSFont.title2)
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-                } else {
-                    BookCoverImage(
-                        coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
-                        title: entry.title,
-                        author: entry.author,
-                        session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: DSRadius.searchListCover))
+        VStack(alignment: .leading, spacing: DSLayout.bookshelfGridCoverTitleSpacing) {
+            // Match the shelf's grid cell: Color.clear takes the column's proposed width
+            // before aspectRatio derives the 2:3 height. The title is width-constrained and
+            // vertically fixed below so long titles wrap inside the column instead of
+            // overflowing neighbouring cards.
+            Color.clear
+                .aspectRatio(DSLayout.discoverCoverAspectRatio, contentMode: .fit)
+                .overlay {
+                    if entry.isNavigation {
+                        RoundedRectangle(cornerRadius: DSRadius.searchListCover)
+                            .fill(DSColor.neutralControlFill)
+                            .overlay {
+                                Image(systemName: "folder.fill")
+                                    .font(DSFont.title2)
+                                    .foregroundStyle(DSColor.textSecondary)
+                            }
+                    } else {
+                        BookCoverImage(
+                            coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
+                            title: entry.title,
+                            author: entry.author,
+                            session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
+                        )
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity)
-            .aspectRatio(DSLayout.discoverCoverAspectRatio, contentMode: .fit)
-            .accessibilityHidden(true)
+                .clipShape(RoundedRectangle(cornerRadius: DSRadius.searchListCover))
+                .accessibilityHidden(true)
 
             Text(entry.title)
-                .font(DSFont.headline)
+                .font(DSFont.bookshelfGridTitle(compact: false))
                 .foregroundStyle(DSColor.textPrimary)
                 .multilineTextAlignment(.leading)
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let author = entry.author, !entry.isNavigation {
                 Text(author)
-                    .font(DSFont.subheadline)
+                    .font(DSFont.caption2)
                     .foregroundStyle(DSColor.textSecondary)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(1, reservesSpace: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !entry.isNavigation, entry.bestAcquisition == nil {
                 Text(localized("此格式暫不支援閱讀"))
                     .font(DSFont.caption)
                     .foregroundStyle(DSColor.textSecondary)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let status = shelfStatus, !entry.isNavigation {
                 Text(status.title)
                     .font(DSFont.caption.weight(.semibold))
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
