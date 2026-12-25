@@ -126,15 +126,23 @@ final class BrowserTextInteractionController: NSObject, @preconcurrency UIEditMe
 
     func refreshAnnotations() {
         guard let page else { return }
+        // A vertical page's underline runs down the right of its column and a note's badge
+        // sits beside the column, as on the CoreText page. A page of a vertical chapter is one
+        // with any vertical text on it, a 縦中横 cell included: a horizontal item standing in
+        // its column, which a page can begin with or hold alone.
+        let isVertical = page.displayList.items.contains { item in
+            if case .text(let text) = item { return text.writingMode.isVertical || text.isCombinedUpright }
+            return false
+        }
         var layers: [LayerKey: [CGRect]] = [:]
-        var markers: [CoreTextAnnotationRenderer.NoteMarker] = []
+        var markers: [AnnotationRenderer.NoteMarker] = []
         for annotation in annotations where annotation.spineIndex == spineIndex {
             let rects = BrowserTextGeometry.rects(in: page.displayList, range: annotation.range)
             guard !rects.isEmpty else { continue }
             layers[LayerKey(style: annotation.style, color: annotation.color), default: []].append(contentsOf: rects)
             if let note = annotation.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                NSLocationInRange(annotation.startOffset, page.pageSourceRange), let anchor = rects.first {
-                markers.append(.init(annotationID: annotation.id, badgeRect: NoteMarkerGeometry.badgeRect(anchoredTo: anchor, isVertical: false)))
+                markers.append(.init(annotationID: annotation.id, badgeRect: NoteMarkerGeometry.badgeRect(anchoredTo: anchor, isVertical: isVertical)))
             }
         }
         for key in Array(annotationOverlays.keys) where layers[key] == nil {
@@ -144,7 +152,7 @@ final class BrowserTextInteractionController: NSObject, @preconcurrency UIEditMe
             let overlay = annotationOverlays[key] ?? InteractionOverlayView(frame: page.bounds)
             if overlay.superview == nil { page.insertSubview(overlay, belowSubview: selectionOverlay) }
             overlay.showsHandles = false
-            overlay.apply(layer: .init(rects: rects, style: key.style, color: key.color), isVertical: false)
+            overlay.apply(layer: .init(rects: rects, style: key.style, color: key.color), isVertical: isVertical)
             annotationOverlays[key] = overlay
         }
         noteOverlay.markers = markers

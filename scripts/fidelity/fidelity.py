@@ -14,6 +14,7 @@ import functools
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -32,7 +33,7 @@ DEFAULT_OUT = Path.home() / "Library" / "Caches" / "YueduFidelity"
 
 # Scoring constants. Changing any of them changes what a score means: bump
 # SCORER_VERSION and re-record the baseline (ORACLE.md, "Changing the oracle").
-SCORER_VERSION = 3
+SCORER_VERSION = 6
 PASS_SCORE = 80.0
 ALERT_SCORE = 60.0
 ITEM_WEIGHTS = {"lines": 0.30, "horizontal": 0.25, "vertical": 0.25, "typography": 0.20}
@@ -371,11 +372,59 @@ def normalize(text):
 
 def align(a, b, gram=6, look=3000):
     """For each character of `a`, the index of the same character in `b`, or -1.
-    Monotone. Runs of equal characters pair directly; after a difference the
-    two streams resume at the nearest shared `gram`-character sequence."""
+    In order first: runs of equal characters pair directly; after a difference
+    the two streams resume at the nearest shared `gram`-character sequence.
+    Then text one side has moved (`pair_moved`)."""
     matches = [-1] * len(a)
     if a == b:
         return list(range(len(a)))
+    return pair_moved(a, b, align_in_order(a, b, matches, gram, look), gram)
+
+
+def pair_moved(a, b, matches, gram):
+    """Pairs what `align_in_order` left: each run of `a` still unpaired with
+    the same characters, `gram` or more, among those of `b` still unpaired,
+    the longest first. The engine writes a table's bottom caption, and a
+    footer group written before the body, where they are drawn, after the
+    rows; the reference text is the document's order, caption first, and the
+    in-order pass found the rows only by skipping the caption on one side and
+    the rows on the other. Characters the first pass paired keep their pair."""
+    used = [False] * len(b)
+    for partner in matches:
+        if partner >= 0:
+            used[partner] = True
+    if all(partner >= 0 for partner in matches) or all(used):
+        return matches
+    index = defaultdict(list)
+    for position in range(len(b) - gram + 1):
+        if not any(used[position:position + gram]):
+            index[tuple(b[position:position + gram])].append(position)
+    i, n, m = 0, len(a), len(b)
+    while i < n:
+        if matches[i] >= 0:
+            i += 1
+            continue
+        best = None
+        for position in index.get(tuple(a[i:i + gram]), ()):
+            length = 0
+            while (i + length < n and position + length < m and matches[i + length] < 0
+                   and not used[position + length] and a[i + length] == b[position + length]):
+                length += 1
+            if length >= gram and (best is None or length > best[1]):
+                best = (position, length)
+        if best is None:
+            i += 1
+            continue
+        position, length = best
+        for step in range(length):
+            matches[i + step] = position + step
+            used[position + step] = True
+        i += length
+    return matches
+
+
+def align_in_order(a, b, matches, gram, look):
+    """The in-order pass of `align`."""
     index = None
     i = j = 0
     n, m = len(a), len(b)
@@ -454,7 +503,9 @@ class Side:
             self.first_character.append(low)
         self.boxes = [self.box(f) for f in self.fragments]
         self.line_of, self.lines = self.build_lines()
-        self.images = [dict(image, box=self.box(image)) for image in dump.get("images", [])
+        # A frame's `inner` is its content box (scorer 6): what it holds is not compared.
+        self.images = [dict(image, box=self.box(image), inner=self.box(image["inner"]) if image.get("inner") else None)
+                       for image in dump.get("images", [])
                        if not image.get("page") and image.get("w", 0) > 0 and image.get("h", 0) > 0]
         self.grid = None
         cells = dump.get("cells")
@@ -918,6 +969,20 @@ def score_paint(reference, engine, anchors):
         mark(image["box"], 1)
     names = {0: "other", 1: "image", 2: "background", 3: "border"}
 
+    # What a frame holds is not compared: the reference cannot load the page or file
+    # in it, and the engine draws a card that starts it. Nor is a cell that reaches into
+    # it, which a 2pt border shares with the card. The frame's place and size are
+    # compared as an image's are (scorer 6).
+    unmeasured = bytearray(a.blocks * a.inlines)
+    for image in reference.images:
+        inner = image.get("inner")
+        if not inner:
+            continue
+        for block in range(max(0, int(inner[2] // a.size)), min(a.blocks, math.ceil(inner[3] / a.size))):
+            row = block * a.inlines
+            for inline in range(max(0, int(inner[0] // a.size)), min(a.inlines, math.ceil(inner[1] / a.size))):
+                unmeasured[row + inline] = 1
+
     extent = max([box[3] for box in reference.boxes] + [image["box"][3] for image in reference.images]
                  + [reference.box(painted)[3] for painted in reference.dump.get("boxes", []) if not painted.get("page")]
                  + [a.size])
@@ -932,7 +997,7 @@ def score_paint(reference, engine, anchors):
         in_b = 0 <= other_block < b.blocks
         for inline in range(a.inlines):
             at = a.offset(block, inline)
-            if at < 0:
+            if at < 0 or unmeasured[row_a + inline]:
                 continue
             to = b.offset(other_block, inline) if in_b else -1
             text_a = a.text[row_a + inline]

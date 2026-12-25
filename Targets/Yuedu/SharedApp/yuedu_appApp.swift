@@ -144,6 +144,9 @@ struct yuedu_appApp: App {
         if let layout = Self.argument(after: "-seed-shelf") {
             BookStoreTestSeed.writeShelf(layout)
         }
+        if let path = Self.argument(after: "-seed-local-book") {
+            BookStoreTestSeed.writeLocalBook(from: path)
+        }
         // AI 推薦 as before its first run (8f): no stored list, so the row offers 產生推薦.
         if ProcessInfo.processInfo.arguments.contains("-reset-ai-recommendations") {
             do {
@@ -301,6 +304,13 @@ struct yuedu_appApp: App {
                     // Prime the WebView cookie mirror before the first source request
                     // needs it, so no fetch pays a cold WebKit round trip.
                     WebViewCookieMirror.shared.start()
+                    // Web logins saved by 3.0.3 and earlier carry every site's cookies (FB-312).
+                    BookSourceStore.shared.whenLoaded { library in
+                        let voices = GlobalSettings.shared.importedTTSSources
+                        Task(priority: .utility) {
+                            await SourceWebLoginCookies.repairOnce(bookSources: library, ttsSources: voices)
+                        }
+                    }
                     // Finish any book-source imports the Share Extension queued
                     // (it can only stash the payload; the merge must happen here).
                     Task { await SharedImportQueueDrainer.shared.drain() }

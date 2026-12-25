@@ -121,6 +121,17 @@ def render(paragraphs, *, width=366, margin=8, line_height=1.5, vertical=False, 
     return dump, bytes(grid)
 
 
+def repaint(dump, grid, box, colour):
+    """`grid` with every cell `box` reaches into painted `colour`."""
+    size, cols, rows = dump["cells"]["size"], dump["cells"]["cols"], dump["cells"]["rows"]
+    grid = bytearray(grid)
+    for row in range(int(box["y"] // size), min(rows, math.ceil((box["y"] + box["h"]) / size))):
+        for col in range(int(box["x"] // size), min(cols, math.ceil((box["x"] + box["w"]) / size))):
+            at = (row * cols + col) * 6
+            grid[at:at + 6] = bytes(colour) * 2
+    return bytes(grid)
+
+
 def score(reference, engine):
     with tempfile.TemporaryDirectory() as scratch:
         sides = []
@@ -168,6 +179,25 @@ class TextStream(unittest.TestCase):
         matched = [m for m in fidelity.align(a, b) if m >= 0]
         self.assertEqual(matched, sorted(matched))
         self.assertGreater(len(matched), len(BODY) * 2)
+
+
+    def test_moved_text_pairs_after_the_text_in_order(self):
+        caption = [ord(c) for c in "Table 2. Two short rows."]
+        cells = [ord(c) for c in "onetwothreefour"]
+        before, after = [ord(c) for c in "A caption below."], [ord(c) for c in "After the table."]
+        reference = before + caption + cells + after
+        engine = before + cells + caption + after
+        matched = fidelity.align(reference, engine)
+        self.assertTrue(all(m >= 0 for m in matched))
+        self.assertEqual([engine[m] for m in matched], reference)
+        # What is in order stays paired in order.
+        self.assertEqual(matched[:len(before)], list(range(len(before))))
+
+    def test_text_shorter_than_a_gram_is_not_paired_out_of_order(self):
+        a = [ord(c) for c in BODY + "尾聲" + BODY]
+        b = [ord(c) for c in "尾聲" + BODY * 2]
+        matched = fidelity.align(a, b)
+        self.assertTrue(all(m == -1 for m in matched[len(BODY):len(BODY) + 2]))
 
 
 class Scoring(unittest.TestCase):
@@ -283,6 +313,23 @@ class Scoring(unittest.TestCase):
         result = score(reference, render(chapter(), images=[(2, dict(picture, src=""))]))
         self.assertNotIn("image-missing", {k for k, v in result["lost"].items() if v > 0})
         self.assertGreater(result["total"], 99)
+
+    def test_what_a_frame_holds_is_not_compared(self):
+        # The reference cannot load a frame's page; the engine draws a card that starts it.
+        # A 2pt border leaves the cells along it half frame, half card: not compared either.
+        frame = {"w": 300, "h": 170, "src": "https://example.invalid/player/42"}
+        reference = render(chapter(), images=[(2, frame)])
+        engine_dump, engine_grid = render(chapter(), images=[(2, dict(frame, src=""))])
+        image = reference[0]["images"][0]
+        inner = {"x": image["x"] + 2, "y": image["y"] + 2, "w": image["w"] - 4, "h": image["h"] - 4}
+        card = repaint(engine_dump, engine_grid, inner, (28, 31, 36))
+        image["inner"] = inner
+        held = score(reference, (engine_dump, card))
+        self.assertGreater(held["visual"], 99)
+        self.assertNotIn("image-missing", {k for k, v in held["lost"].items() if v > 0})
+        # Anything else drawn that differently is a loss.
+        del image["inner"]
+        self.assertLess(score(reference, (engine_dump, card))["visual"], 60)
 
     def test_a_page_with_nothing_to_read_has_no_direction_to_get_wrong(self):
         cover = {"schema": 1, "writingMode": "horizontal-tb", "viewportWidth": 390, "viewportHeight": 776,

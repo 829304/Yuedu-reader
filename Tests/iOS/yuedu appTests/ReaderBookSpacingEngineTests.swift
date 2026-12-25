@@ -26,13 +26,7 @@ struct ReaderBookSpacingEngineTests {
         let resource = MockBrowserLayoutResource(chapters: [
             .init(title: "c", href: "c.xhtml", html: html, css: [])
         ])
-        let store = CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory
-            .appendingPathComponent("bs-\(UUID().uuidString)"))
-        let delegate = CoreTextPageEngine(
-            attributedBuilder: MockAttributedStringBuilder(texts: ["c"]),
-            renderSettings: settings, offsetStore: store
-        )
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate, settings: settings, mode: .browserAuto)
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings, mode: .browserAuto)
         await engine.start(renderSize: Self.renderSize, bookId: "bs")
         return try #require(engine.testLayout(for: 0)).pages
     }
@@ -59,7 +53,7 @@ struct ReaderBookSpacingEngineTests {
         var settings = EPUBTestFixtures.renderSettings(lineHeightMultiple: 1.5)
         #expect(ReaderBookSpacingStyleSheet.css(for: settings) == nil)
         let input = CSSFrontendInput.currentCompatibility(html: "<p>x</p>", cssTexts: ["p { margin: 1em }"])
-        #expect(ReaderBookSpacingStyleSheet.applying(to: input, settings: settings).stylesheets.count
+        #expect(ReaderStyleSheet.applying(to: input, settings: settings).stylesheets.count
             == input.stylesheets.count)
 
         settings.usesBookSpacing = false
@@ -67,23 +61,10 @@ struct ReaderBookSpacingEngineTests {
         let css = try! #require(ReaderBookSpacingStyleSheet.css(for: settings))
         #expect(css.contains("line-height: 1.500 !important"))
         #expect(css.contains("text-indent: 1.000em !important"))
-        let styled = ReaderBookSpacingStyleSheet.applying(to: input, settings: settings)
+        let styled = ReaderStyleSheet.applying(to: input, settings: settings)
         #expect(styled.stylesheets.count == input.stylesheets.count + 1)
         // After every sheet of the book's, so it is the last word in the cascade.
-        #expect(styled.productionStylesheetTexts.last == css)
-    }
-
-    /// The legacy engine carries the same rule on its node tree.
-    @Test func theLegacyEngineTakesTheReadersIndentToo() {
-        var style = RenderStyle(textIndent: 0)
-        style.lineHeightMultiplier = 3
-        let stripped = NodeAttributedStringRenderer.withoutBookSpacing(
-            .paragraph([.text("段落")], style: style), paragraphIndent: 34)
-        guard case let .paragraph(_, result) = stripped else {
-            Issue.record("not a paragraph")
-            return
-        }
-        #expect(result.textIndent == 34)
-        #expect(result.lineHeightMultiplier == 1.0)
+        #expect(styled.productionStylesheetTexts.last == ReaderStyleSheet.css(for: settings))
+        #expect(styled.productionStylesheetTexts.last?.hasPrefix(css) == true)
     }
 }

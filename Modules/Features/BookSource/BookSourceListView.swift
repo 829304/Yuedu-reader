@@ -42,6 +42,8 @@ struct BookSourceListView: View {
     @State private var deletingGroup: PendingGroupAction? = nil
     /// Pending 移動到分組 / 合併到其他分組 pick, shown as a searchable group list.
     @State private var groupPicking: PendingGroupPick? = nil
+    @State private var showsSelectionChooser = false
+    @State private var selectionSequence = DismissalSequencedPresentation<SelectionAction>()
     /// Source shown in the read-only 查看詳情 sheet.
     @State private var infoSource: BookSource? = nil
     /// 匯出 payload waiting for this screen's first-level share sheet. Book-source
@@ -109,6 +111,9 @@ struct BookSourceListView: View {
         let allowsNewGroup: Bool
         /// One 移出分組「…」 row each — see `BookSourceRowGroupScope.several`.
         var leavableGroups: [String] = []
+        /// The 選取 selection: each source leaves its own group (`BookSourceStore.moveToGroup`),
+        /// not the one `leaving` names.
+        var leavesOwnGroups = false
     }
 
     /// A pending group-name entry — 重命名分組 for a whole group, or 移動到新分組 for one
@@ -267,7 +272,11 @@ struct BookSourceListView: View {
                             applyGroupName(defaultGroupName, leaving: group, to: pick.sourceIds)
                         },
                         onSelect: { name in
-                            applyGroupName(name, leaving: pick.leaving, to: pick.sourceIds)
+                            if pick.leavesOwnGroups {
+                                moveSelected(pick.sourceIds, toGroup: name)
+                            } else {
+                                applyGroupName(name, leaving: pick.leaving, to: pick.sourceIds)
+                            }
                         }
                     )
                 }
@@ -623,6 +632,32 @@ struct BookSourceListView: View {
         }
     }
 
+    /// 移動到分組 for the 選取 selection (FB-191, FB-209).
+    private func beginPickingGroupForSelection() {
+        let selected = model.selectedIDs
+        let ownGroups = Set(store.sources.lazy.filter { selected.contains($0.id) }.map(\.onlyGroup))
+        // One group they all are in is no destination.
+        let shared = ownGroups.count == 1 ? ownGroups.first.flatMap { $0 } : nil
+        let excluded = Set([shared].compactMap { $0 })
+        groupPicking = PendingGroupPick(
+            id: "selection",
+            title: localized("移動到分組"),
+            subtitle: String(format: localized("%d 個來源配置"), selected.count),
+            sourceIds: selected,
+            leaving: "",
+            candidates: groupCandidates(excluding: excluded),
+            excluded: excluded,
+            defaultGroupTitle: ownGroups.contains { $0 != nil } ? localized("移出分組") : nil,
+            allowsNewGroup: true,
+            leavesOwnGroups: true
+        )
+    }
+
+    private func moveSelected(_ ids: Set<UUID>, toGroup name: String) {
+        model.animateNextLibraryChange()
+        store.moveToGroup(name == defaultGroupName ? "" : name, ids: ids)
+    }
+
     /// 合併到其他分組 for a whole group — the same sheet, minus 新增分組 (重命名分組 covers
     /// moving a group to a name that doesn't exist yet).
     private func beginPickingMergeTarget(for group: BookSourceRowGroup) {
@@ -734,32 +769,7 @@ struct BookSourceListView: View {
 
             Spacer().frame(width: 10)
 
-            Menu {
-                Button {
-                    enableSelected()
-                } label: {
-                    Label(localized("啟用選中"), systemImage: "checkmark.circle")
-                }
-                .disabled(model.selectedIDs.isEmpty)
-                Button {
-                    disableSelected()
-                } label: {
-                    Label(localized("停用選中"), systemImage: "xmark.circle")
-                }
-                .disabled(model.selectedIDs.isEmpty)
-                Divider()
-                Button {
-                    presentCheckOptions()
-                } label: {
-                    Label(localized("來源配置驗證"), systemImage: "stethoscope")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(DSFont.toolbarIcon)
-                    .foregroundColor(DSColor.textSecondary)
-                    .frame(width: 32, height: 32)
-                    .rotationEffect(.degrees(90))
-            }
+            selectionMenu
             .accessibilityLabel(localized("更多"))
             .padding(.trailing, 12)
         }
@@ -769,6 +779,79 @@ struct BookSourceListView: View {
         // `systemBackground` made this bar the one piece of chrome that stayed flat white
         // no matter what the list above was wearing.
         .background(.bar)
+    }
+
+    /// The selection's other actions. Two of them open a sheet, which iOS 17 can drop while a
+    /// menu is still closing (`MenuModalPresentationPolicy`): there they are a chooser, and the
+    /// action runs once it is gone.
+    @ViewBuilder
+    private var selectionMenu: some View {
+        let label = Image(systemName: "ellipsis")
+            .font(DSFont.toolbarIcon)
+            .foregroundColor(DSColor.textSecondary)
+            .frame(width: 32, height: 32)
+            .rotationEffect(.degrees(90))
+        if MenuModalPresentationPolicy.requiresDismissalSequencedChooser {
+            Button { showsSelectionChooser = true } label: { label }
+                .sheet(isPresented: $showsSelectionChooser, onDismiss: {
+                    if let action = selectionSequence.consumeAfterDismissal() { perform(action) }
+                }) {
+                    AdaptiveSheetContainer(maxWidth: DSLayout.readableCompactWidth) {
+                        DismissalSequencedActionChooser(
+                            title: localized("更多"),
+                            actions: SelectionAction.allCases
+                                .filter { !$0.needsSelection || !model.selectedIDs.isEmpty }
+                                .map { DismissalSequencedAction(route: $0, title: $0.title, systemImage: $0.systemImage) },
+                            onSelect: { selectionSequence.select($0) }
+                        )
+                    }
+                }
+        } else {
+            Menu {
+                ForEach(SelectionAction.allCases, id: \.self) { action in
+                    if action == .check { Divider() }
+                    Button { perform(action) } label: {
+                        Label(action.title, systemImage: action.systemImage)
+                    }
+                    .disabled(action.needsSelection && model.selectedIDs.isEmpty)
+                }
+            } label: {
+                label
+            }
+        }
+    }
+
+    private enum SelectionAction: CaseIterable {
+        case enable, disable, move, check
+
+        var needsSelection: Bool { self != .check }
+
+        var title: String {
+            switch self {
+            case .enable: localized("啟用選中")
+            case .disable: localized("停用選中")
+            case .move: localized("移動到分組")
+            case .check: localized("來源配置驗證")
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .enable: "checkmark.circle"
+            case .disable: "xmark.circle"
+            case .move: "folder"
+            case .check: "stethoscope"
+            }
+        }
+    }
+
+    private func perform(_ action: SelectionAction) {
+        switch action {
+        case .enable: enableSelected()
+        case .disable: disableSelected()
+        case .move: beginPickingGroupForSelection()
+        case .check: presentCheckOptions()
+        }
     }
 
     // MARK: - Batch Operations

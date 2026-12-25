@@ -6,12 +6,12 @@ import YueduCoreText
 
 extension ReaderView {
 
-    /// True when the pages on screen are CoreText pages that carry something of the
+    /// True when the pages on screen are engine-drawn pages that carry something of the
     /// bars' channel — the bars themselves, the bookmark ribbon, or both.
     ///
-    /// Only the CoreText paged renderer can do it: the bars go in through
-    /// `CoreTextPageView.renderPage`, which is also what bakes curl back-pages and
-    /// cover-transition snapshots, so they follow the page through every turn
+    /// Only the paged renderer can do it: the bars are drawn with the page
+    /// (`BrowserLayoutPageView.draw`, and `DisplayListRenderer` for curl back-pages and
+    /// cover-transition snapshots), so they follow the page through every turn
     /// animation. Scroll mode keeps a fixed overlay by design (the content scrolls
     /// under a stationary band), and fixed-layout pages are images with no
     /// CoreText surface to draw into.
@@ -135,7 +135,7 @@ extension ReaderView {
                     charOffset: position.charOffset
                 ),
                 in: engine
-            ).pageBookmarks(in: (book?.bookmarks ?? []).indexingReadText(of: bookId)).isEmpty
+            ).pageBookmarks(in: book?.bookmarksOnPages ?? []).isEmpty
         )
     }
 
@@ -143,7 +143,7 @@ extension ReaderView {
     /// whichever way — top bar, touch zone, pull-down, the list, a sync — and that
     /// is the moment the pages on screen have to hang or drop their ribbon.
     var pageBookmarkPositions: [CoreTextReadingPosition] {
-        (book?.bookmarks ?? []).indexingReadText(of: bookId).filter { $0.kind == .bookmark }.map(\.position)
+        (book?.bookmarksOnPages ?? []).filter { $0.kind == .bookmark }.map(\.position)
     }
 
     /// Hands the engine a closure it can ask for any page's bars.

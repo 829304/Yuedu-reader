@@ -251,6 +251,7 @@ struct ReaderPreparingView: View {
             theme: resolution.theme,
             imageURL: settings.readerBackgroundImageURL(wearing: resolution),
             backIcon: ReaderChromePalette(theme: resolution.theme, settings: settings).topIcon,
+            showsStatusBarWhileReading: settings.readerShowsStatusBar,
             error: error,
             onRetry: onRetry,
             onClose: onClose
@@ -264,6 +265,8 @@ private struct ReaderPreparingSurface: View {
     let theme: ReaderTheme
     let imageURL: URL?
     let backIcon: Color
+    /// 顯示狀態列, as the reader that opens next keeps it.
+    let showsStatusBarWhileReading: Bool
     let error: String?
     var onRetry: () -> Void
     var onClose: () -> Void
@@ -307,12 +310,15 @@ private struct ReaderPreparingSurface: View {
                 }
             }
             .toolbar(chromeIsShown ? .visible : .hidden, for: .navigationBar)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbarColorScheme(theme == .night ? .dark : .light, for: .navigationBar)
+            .readerTopBarBackground(theme == .night ? .dark : .light)
             // Inside the stack, where the reader applies them too: that layer reaches the
             // hosting controller through the stack.
             .statusBarHidden(
-                ReaderOverlayPresentationPolicy.hidesStatusBar(showsReaderChrome: chromeIsShown, isEditing: false)
+                ReaderOverlayPresentationPolicy.hidesStatusBar(
+                    showsReaderChrome: chromeIsShown,
+                    isEditing: false,
+                    showsWhileReading: showsStatusBarWhileReading
+                )
             )
             .persistentSystemOverlays(
                 ReaderOverlayPresentationPolicy.hidesHomeIndicator(showsReaderChrome: chromeIsShown, isEditing: false)
@@ -361,7 +367,7 @@ struct BookOpenFailureView: View {
 #Preview("Preparing · 黑色") {
     ReaderPreparingSurface(
         theme: .night, imageURL: nil, backIcon: ReaderTheme.night.previewTextColor,
-        error: nil, onRetry: {}, onClose: {}
+        showsStatusBarWhileReading: true, error: nil, onRetry: {}, onClose: {}
     )
 }
 

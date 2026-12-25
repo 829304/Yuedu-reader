@@ -1,7 +1,12 @@
 import Foundation
 
 enum OnlineChapterLoadPolicy: Equatable {
+    /// What the reader would show without the network; what it would fetch again is not cached.
+    /// It deletes nothing: only a fetch that is about to replace a chapter clears it.
     case cacheOnly
+    /// `cacheOnly`, with the chapters the reader would fetch again for their markup: their text is
+    /// whole, which is all 匯出 TXT writes.
+    case savedText
     case fetchIfMissing
 }
 
@@ -64,8 +69,17 @@ final class OnlineChapterContentService: Sendable {
                 package: cached,
                 hasBookSource: book.chaptersBuiltByRules
             )
-            if invalidArtifacts {
+            if invalidArtifacts, policy != .savedText {
+                guard policy == .fetchIfMissing else {
+                    throw BookContentProviderError.contentNotCached(index)
+                }
                 BookSourceFetcher.shared.clearChapterCache(bookId: book.id, chapterIndex: index)
+            } else if invalidArtifacts {
+                // Its markup is from an older build and may hold less than the text beside it.
+                return ChapterContentPayload(
+                    index: index, title: title(at: index), plainText: cached.content,
+                    body: .plainText(ChapterPlainText.fromHTML(cached.content)), sourceHref: sanitizedURL
+                )
             } else {
                 return makePayload(package: cached, ref: ref, index: index)
             }

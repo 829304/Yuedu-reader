@@ -36,9 +36,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
     /// The reader's own background artwork, when the user has chosen one.
     ///
     /// This is the reading surface, not a decoration behind an opaque page:
-    /// `CoreTextPageView` draws it per page and so must this view, or a book
-    /// whose chapters render on the browser engine loses the background the
-    /// moment it leaves a legacy chapter.
+    /// each page draws it itself.
     var readerBackgroundImage: UIImage?
     /// Scroll hosts paint the reader artwork once behind their collection.
     /// Their bounded tiles must suppress the authored canvas without repainting it.
@@ -89,7 +87,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
     func resetContinuousBinding() {
         textInteraction?.resetBinding()
         cancelLinkPress()
-        setPlaybackHighlight(sourceRange: nil)
+        setPlaybackHighlight(sourceRange: nil, style: nil)
         highlightRects = []
         displayList = .empty
         interactionRegions = .empty
@@ -193,7 +191,6 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
         super.layoutSubviews()
         // The overlays span the page; their paths are already page-local.
         pressedHighlightLayer.frame = bounds
-        playbackHighlightLayer.frame = bounds
         bookmarkRibbonView.frame = ReaderBookmarkRibbon.frame(in: bounds)
         textInteraction?.layout()
         guard let spec = debugSpec else { return }
@@ -210,8 +207,8 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
     /// press costs a compositing pass and never a CoreGraphics redraw of the
     /// page's text.
     private let pressedHighlightLayer = CAShapeLayer()
-    /// TTS sentence wash — same reasoning, its own layer.
-    private let playbackHighlightLayer = CAShapeLayer()
+    /// TTS sentence wash, under the pressed-link wash.
+    private let playbackWashView = ReaderPlaybackWashView()
 
     private lazy var tapRecognizer: UITapGestureRecognizer = {
         let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -240,9 +237,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
         tapRecognizer.require(toFail: longPressRecognizer)
         pressedHighlightLayer.fillColor = linkPressedColor.cgColor
         pressedHighlightLayer.isHidden = true
-        playbackHighlightLayer.fillColor = UIColor.systemYellow.withAlphaComponent(0.28).cgColor
-        playbackHighlightLayer.isHidden = true
-        layer.addSublayer(playbackHighlightLayer)
+        addSubview(playbackWashView)
         layer.addSublayer(pressedHighlightLayer)
         addSubview(bookmarkRibbonView)
     }
@@ -250,16 +245,15 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
     /// The page's tap recognizer only RECEIVES touches that hit a link (or an
     /// active selection). Any other tap is NOT received, so this recognizer
     /// never blocks the reader's ancestor tap zones (page turn / panel toggle)
-    /// — mirror CoreTextPageView.gestureRecognizer(_:shouldReceive:).
+    /// (link and image taps only).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === tapRecognizer else { return true }
         let point = touch.location(in: self)
         if hasActiveSelection {
             return true  // selection handles/deselect need every tap
         }
-        // Taps on links AND on images are owned by this page view (mirror
-        // CoreTextPageView.shouldHandleTap, which also returns true for image
-        // attachments). Anything else falls through to the reader's zones.
+        // Taps on links AND on images are owned by this page view. Anything else
+        // falls through to the reader's zones.
         return textInteraction?.ownsTap(at: point) == true || interactionRegions.hitTest(point) != nil || imageTarget(at: point) != nil
     }
 
@@ -270,7 +264,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
-        // Mirror CoreTextPageView.configureTapPriority: the READER's tap zones
+        // The READER's tap zones
         // live on UIPageViewController's view. This page's link tap must win
         // when it matches a link, and FAIL (letting the reader's tap zones
         // fire → toggle menu / page turn) when it does not. Without this, the
@@ -294,7 +288,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     /// One `ReviewCardGlassView` per card with glass in the display list. Whatever paints the
     /// list under this view — `draw`, or the viewport's fragment bitmaps — leaves those cards
-    /// out (`ReviewCardGlassDrawing.liveViews`), as `CoreTextPageView` does.
+    /// out (`ReviewCardGlassDrawing.liveViews`).
     private func syncReviewCardGlass() {
         let cards = displayList.items.compactMap(\.reviewCardGlass)
         while reviewCardGlassViews.count > cards.count {
@@ -327,7 +321,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
                 // Aspect-fill and centred through the SAME helper the legacy page
                 // and the 載入中 placeholder use, so the artwork does not shift when
                 // a page turn crosses between the two engines.
-                CoreTextPageView.drawPageBackground(readerBackgroundImage, in: bounds)
+                ReaderPageBackground.draw(readerBackgroundImage, in: bounds)
             }
             ReaderDisplayListDrawer.draw(
                 displayList,
@@ -494,8 +488,7 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     // MARK: - Accessibility
 
-    /// The browser engine draws straight into `draw(_:)`, exactly like
-    /// `CoreTextPageView`, so without this a browser-rendered page is an empty
+    /// The browser engine draws straight into `draw(_:)`, so without this a page is an empty
     /// `UIView` to VoiceOver: nothing to focus, and the reader's tap zones never
     /// fire because VoiceOver swallows the touch. Same contract as the legacy
     /// page — read the whole page as one element, activate → menu, accessibility
@@ -515,11 +508,13 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     /// What VoiceOver reads for the page currently drawn (`DisplayList.spokenText`): its
     /// source text with a line for each paragraph that starts on it and an ordered list's
-    /// counter where its item starts. A picture's U+FFFC has nothing to say. Listening and
-    /// offsets keep reading the source text.
+    /// counter where its item starts. A picture says nothing, except a formula or svg the
+    /// reader drew, which says its alternative text. Listening and offsets keep reading the
+    /// source text.
     var accessibilityPageText: String {
         displayList.spokenText(pageText: pageSourceText, pageRange: pageSourceRange,
-                               paragraphRanges: textInteraction?.paragraphRanges ?? [])
+                               paragraphRanges: textInteraction?.paragraphRanges ?? [],
+                               alternatives: displayList.pictureAlternatives)
     }
 
     func refreshAccessibility() {
@@ -592,11 +587,8 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     private var playbackHighlight: ReaderPlaybackHighlight?
 
-    /// Washes the sentence TTS is speaking, matching `CoreTextPageView`.
-    ///
-    /// Its own `CAShapeLayer` rather than `highlightRects`: the wash changes once
-    /// per spoken sentence, and repainting every glyph of the page through
-    /// `draw(_:)` that often is a cost the reader can feel.
+    /// Washes the sentence TTS is speaking in the style 朗讀高亮 sets, or the line a search
+    /// jumped to in its own (`ReaderPlaybackHighlightStyle`).
     func setPlaybackHighlight(_ highlight: ReaderPlaybackHighlight?) {
         guard highlight != playbackHighlight else { return }
         playbackHighlight = highlight
@@ -605,50 +597,47 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
 
     private func updatePlaybackHighlight() {
         guard let playbackHighlight,
+              let style = ReaderPlaybackHighlightStyle.resolve(isSearchHit: playbackHighlight.isSearchHit,
+                                                               settings: .current),
               let range = sourceRange(ofSpoken: playbackHighlight) else {
             clearPlaybackHighlight()
             return
         }
-        paintPlaybackHighlight(sourceRange: range)
+        paintPlaybackHighlight(sourceRange: range, style: style)
     }
 
     /// A continuous document can supply a sentence spanning two paint tiles.
     /// Both tiles use its chapter range and paint only their own geometry.
-    func setPlaybackHighlight(sourceRange: NSRange?) {
+    func setPlaybackHighlight(sourceRange: NSRange?, style: ReaderPlaybackHighlightStyle?) {
         playbackHighlight = nil
-        guard let sourceRange else { clearPlaybackHighlight(); return }
-        paintPlaybackHighlight(sourceRange: sourceRange)
+        guard let sourceRange, let style else { clearPlaybackHighlight(); return }
+        paintPlaybackHighlight(sourceRange: sourceRange, style: style)
     }
 
     func playbackHighlightBounds(in view: UIView) -> CGRect? {
-        guard !playbackHighlightLayer.isHidden, let path = playbackHighlightLayer.path else { return nil }
-        let rect = path.boundingBoxOfPath.intersection(bounds)
+        guard !playbackWashView.isHidden else { return nil }
+        let rect = playbackWashView.frame.intersection(bounds)
         guard !rect.isNull, !rect.isEmpty else { return nil }
         return convert(rect, to: view)
     }
 
-    private func paintPlaybackHighlight(sourceRange range: NSRange) {
-        let path = UIBezierPath()
-        for rect in rects(intersectingSourceRange: range) {
-            path.append(UIBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: 3))
-        }
-        guard !path.isEmpty else {
+    /// The wash on screen, for tests.
+    var playbackWash: (rects: [CGRect], style: ReaderPlaybackHighlightStyle)? {
+        guard !playbackWashView.isHidden, let style = playbackWashView.style else { return nil }
+        return (playbackWashView.rects, style)
+    }
+
+    private func paintPlaybackHighlight(sourceRange range: NSRange, style: ReaderPlaybackHighlightStyle) {
+        let rects = rects(intersectingSourceRange: range).map { $0.insetBy(dx: -1, dy: -1) }
+        guard !rects.isEmpty else {
             clearPlaybackHighlight()
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        playbackHighlightLayer.path = path.cgPath
-        playbackHighlightLayer.isHidden = false
-        CATransaction.commit()
+        playbackWashView.show(rects, style: style)
     }
 
     private func clearPlaybackHighlight() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        playbackHighlightLayer.isHidden = true
-        playbackHighlightLayer.path = nil
-        CATransaction.commit()
+        playbackWashView.clear()
     }
 
     /// The spoken sentence located in CHAPTER offset space. Searching this
@@ -834,7 +823,7 @@ final class BrowserLayoutPageViewController: UIViewController,
     let coreTextReadingPosition: CoreTextReadingPosition?
     let pageView: BrowserLayoutPageView
     private let mediaAttachments: [Int: EPUBMediaAttachment]
-    private lazy var inlineVideos = BrowserInlineVideoCoordinator(owner: self)
+    private lazy var liveViews = InlineLiveViewHost(owner: self)
     private var mediaAccessibilityActions: [UIAccessibilityCustomAction] = []
 
     init(
@@ -902,8 +891,8 @@ final class BrowserLayoutPageViewController: UIViewController,
     }
 
     /// Shows a note as an arrow popover anchored to the marker that was tapped —
-    /// the same `FootnotePopoverHost` the legacy paged and scroll readers use,
-    /// so all three modes present a note identically. `anchor` is the tapped
+    /// the same `FootnotePopoverHost` the scroll reader uses, so both modes
+    /// present a note identically. `anchor` is the tapped
     /// link region's page-local rect, which is the marker's exact geometry.
     func presentFootnote(_ text: String, anchor: CGRect) {
         FootnotePopoverHost.present(
@@ -914,9 +903,25 @@ final class BrowserLayoutPageViewController: UIViewController,
         )
     }
 
-    /// The comments a tapped bubble or card stands for, in the sheet a CoreText page shows them in
-    /// (`CoreTextPageViewController.presentReviewSheet`).
+    /// The comments a tapped bubble or card stands for, in the reader's comments sheet.
+    ///
+    /// A source that builds its review URL in its own script (同人小说网 signs it with the user's
+    /// token) is asked first, through its runtime, as the scroll view asks it; a failure is shown, since a bubble that does nothing when tapped looks broken.
     func presentReview(_ target: ReaderHTMLUtilities.ReviewTarget) {
+        guard !target.requiresSourceJS else {
+            Task { @MainActor in
+                do {
+                    presentReview(try await LegadoReviewActionRunner.shared.resolve(target))
+                } catch {
+                    AppLogger.render("review target could not be resolved", context: ["error": String(describing: error)])
+                    let alert = UIAlertController(title: localized("段評"), message: error.localizedDescription,
+                                                  preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: localized("好"), style: .default))
+                    present(alert, animated: true)
+                }
+            }
+            return
+        }
         weak var weakHost: UIViewController?
         let host = UIHostingController(rootView: ReaderReviewSheetContent(target: target) { _ in
             weakHost?.dismiss(animated: true)
@@ -930,10 +935,10 @@ final class BrowserLayoutPageViewController: UIViewController,
     }
 
     /// Full-screen zoomable preview for a tapped image fragment — reuses the
-    /// legacy CoreTextImagePreviewController so there is a single image
+    /// legacy ReaderImagePreviewController so there is a single image
     /// preview implementation.
     private func presentImagePreview(_ item: DisplayImageItem) {
-        let attachment = CoreTextPaginator.RenderedAttachment(
+        let attachment = RenderedAttachment(
             rect: item.rect.rawValue,
             image: item.image ?? UIImage(),
             opacity: 1,
@@ -942,7 +947,7 @@ final class BrowserLayoutPageViewController: UIViewController,
             linkHref: item.linkTarget,
             originalSize: item.image?.size
         )
-        let controller = CoreTextImagePreviewController(attachment: attachment, pageColor: pageView.backgroundColorFill)
+        let controller = ReaderImagePreviewController(attachment: attachment, pageColor: pageView.backgroundColorFill)
         present(controller, animated: true)
     }
 
@@ -951,7 +956,7 @@ final class BrowserLayoutPageViewController: UIViewController,
     var onAccessibilityAction: ((TouchAction) -> Void)? {
         didSet { pageView.onAccessibilityAction = onAccessibilityAction }
     }
-    /// See `CoreTextPageViewController.voiceOverFocus`.
+    /// Where VoiceOver lands when the page appears (`ReaderPageVoiceOverFocus`).
     weak var voiceOverFocus: ReaderPageVoiceOverFocus?
 
     var accessibilityUsesRTLPageOrder = false {
@@ -971,16 +976,19 @@ final class BrowserLayoutPageViewController: UIViewController,
         view.backgroundColor = pageView.backgroundColorFill
         pageView.onImageTap = { [weak self] item in
             guard let self else { return }
-            if inlineVideos.start(nodeID: item.nodeID) { return }
-            presentImagePreview(item)
+            if let media = mediaAttachments[item.nodeID] {
+                activate(media, frame: item.rect.rawValue)
+            } else {
+                presentImagePreview(item)
+            }
         }
         pageView.refreshAccessibility()
-        syncInlineVideos()
+        syncMediaCards()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        syncInlineVideos()
+        syncMediaCards()
         // A turn moves VoiceOver to the page that just became visible; otherwise focus
         // stays on the previous (offscreen) page and reads nothing. Whether this
         // appearance is one is `ReaderPageVoiceOverFocus`'s call, not this page's.
@@ -988,27 +996,44 @@ final class BrowserLayoutPageViewController: UIViewController,
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        syncInlineVideos()
+        syncMediaCards()
     }
 
-    private func syncInlineVideos() {
-        let placements = pageView.displayList.items.compactMap { item -> BrowserInlineVideoPlacement? in
-            guard case .image(let image) = item, !image.isBackgroundPaint,
-                  let media = mediaAttachments[image.nodeID], media.kind == .video else { return nil }
-            return BrowserInlineVideoPlacement(nodeID: image.nodeID, media: media, rect: image.rect.rawValue)
+    /// A tapped card: a video plays and a frame's page loads in place, an audio opens the
+    /// player sheet — as on a CoreText page.
+    private func activate(_ media: EPUBMediaAttachment, frame: CGRect) {
+        if let content = InlineLiveContent(media: media) {
+            liveViews.start(content, frame: frame)
+        } else {
+            present(EPUBMediaPlayerView.sheet(for: media), animated: true)
         }
-        inlineVideos.sync(placements)
-        if pageView.accessibilityPageText.isEmpty, let first = placements.first {
-            let title = first.media.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            pageView.accessibilityLabel = title.isEmpty ? localized("播放") : title
+    }
+
+    private static func actionName(_ media: EPUBMediaAttachment) -> String {
+        InlineLiveContent(media: media)?.accessibilityActionName ?? EPUBMediaPlayerView.playActionName(media)
+    }
+
+    /// The page's cards, each with its VoiceOver action; live views of content already
+    /// started come back over their cards, and leave with them.
+    private func syncMediaCards() {
+        let cards = pageView.displayList.items.compactMap { item -> (media: EPUBMediaAttachment, frame: CGRect)? in
+            guard case .image(let image) = item, !image.isBackgroundPaint,
+                  let media = mediaAttachments[image.nodeID] else { return nil }
+            return (media, image.rect.rawValue)
+        }
+        liveViews.reconcile(cards.compactMap { card in
+            InlineLiveContent(media: card.media).map { (content: $0, frame: card.frame) }
+        })
+        if pageView.accessibilityPageText.isEmpty, let first = cards.first {
+            pageView.accessibilityLabel = Self.actionName(first.media)
         }
         let readerActions = (pageView.accessibilityCustomActions ?? []).filter { action in
             !mediaAccessibilityActions.contains { $0 === action }
         }
-        mediaAccessibilityActions = placements.map { placement in
-            let title = placement.media.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return UIAccessibilityCustomAction(name: title.isEmpty ? localized("播放") : String(format: localized("播放 %@"), title)) { [weak self] _ in
-                self?.inlineVideos.start(nodeID: placement.nodeID) ?? false
+        mediaAccessibilityActions = cards.map { card in
+            UIAccessibilityCustomAction(name: Self.actionName(card.media)) { [weak self] _ in
+                self?.activate(card.media, frame: card.frame)
+                return self != nil
             }
         }
         pageView.accessibilityCustomActions = readerActions + mediaAccessibilityActions
@@ -1033,7 +1058,7 @@ final class BrowserChapterFailureViewController: UIViewController,
     let coreTextReadingPosition: CoreTextReadingPosition?
     /// VoiceOver-originated reader commands, as on every reader page.
     var onAccessibilityAction: ((TouchAction) -> Void)?
-    /// See `CoreTextPageViewController.voiceOverFocus`.
+    /// Where VoiceOver lands when the page appears (`ReaderPageVoiceOverFocus`).
     weak var voiceOverFocus: ReaderPageVoiceOverFocus?
     let diagnosticPage: BrowserChapterFailurePage
     private let chapterTitle: String

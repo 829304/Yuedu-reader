@@ -54,6 +54,76 @@ struct TTSLoginScriptTests {
         #expect(LoginManager.shared.getLoginInfo(sourceUrl: source.id)?["key"] == "abc123")
     }
 
+    /// Legado keeps `source.put` apart from the login info (`BaseSource.put`); a TTS source
+    /// keeps both in its login dictionary, so a put must not land on a login field's name.
+    @Test("source.put does not overwrite a login field of the same name")
+    func putKeepsLoginFields() async throws {
+        let source = Self.source(loginUrl: """
+        function cache() {
+            source.setVariable('{}');
+            source.put('token', 'temporary');
+        }
+        function relogin() {
+            source.putLoginInfo('{}');
+            source.putLoginInfo(JSON.stringify({ seen: source.get('token') }));
+        }
+        """)
+        LoginManager.shared.storeLoginInfo(sourceUrl: source.id, info: ["token": "user-entered"])
+        defer { LoginManager.shared.clearLogin(sourceUrl: source.id) }
+        let script = TTSLoginScript(source: source) { _ in }
+
+        await script.run(action: "cache()", values: [:])
+
+        let info = LoginManager.shared.getLoginInfo(sourceUrl: source.id)
+        #expect(info?["token"] == "user-entered")
+        #expect(info?[TTSLoginScript.sourceValueKey("token")] == "temporary")
+
+        await script.run(action: "relogin()", values: [:])
+        let after = LoginManager.shared.getLoginInfo(sourceUrl: source.id)
+        #expect(after?["seen"] == "temporary", "putLoginInfo replaces the login info, not the put values")
+    }
+
+    @Test("what an earlier build put is moved to the source values once; login fields stay")
+    func movesEarlierSourceValues() {
+        let id = "tts-move-\(UUID().uuidString)"
+        defer { LoginManager.shared.clearLogin(sourceUrl: id) }
+        LoginManager.shared.storeLoginInfo(sourceUrl: id, info: [
+            "__tts_variable": #"{"token":"from-variable","设置":{"a":"b"}}"#,
+            "apiKey": "k",
+        ])
+
+        TTSLoginScript.moveEarlierSourceValues(sourceId: id)
+        var info = LoginManager.shared.getLoginInfo(sourceUrl: id) ?? [:]
+        #expect(info[TTSLoginScript.sourceValueKey("token")] == "from-variable")
+        #expect(info[TTSLoginScript.sourceValueKey("apiKey")] == "k", "get used to fall back to the bare keys")
+        #expect(info["apiKey"] == "k")
+
+        info[TTSLoginScript.sourceValueKey("token")] = "newer"
+        LoginManager.shared.storeLoginInfo(sourceUrl: id, info: info)
+        TTSLoginScript.moveEarlierSourceValues(sourceId: id)
+        #expect(LoginManager.shared.getLoginInfo(sourceUrl: id)?[TTSLoginScript.sourceValueKey("token")] == "newer", "once only")
+    }
+
+    @Test("what a new source's login form stores is no earlier build's put")
+    func formIsNotAPut() {
+        let id = "tts-form-\(UUID().uuidString)"
+        defer { LoginManager.shared.clearLogin(sourceUrl: id) }
+        TTSLoginScript.storeForm(["token": "typed"], sourceId: id)
+        TTSLoginScript.moveEarlierSourceValues(sourceId: id)
+        let info = LoginManager.shared.getLoginInfo(sourceUrl: id)
+        #expect(info?["token"] == "typed")
+        #expect(info?[TTSLoginScript.sourceValueKey("token")] == nil)
+
+        // A source an earlier build put into keeps what it put, and moves it before the form's.
+        let earlier = "tts-form-\(UUID().uuidString)"
+        defer { LoginManager.shared.clearLogin(sourceUrl: earlier) }
+        LoginManager.shared.storeLoginInfo(sourceUrl: earlier, info: ["session": "put"])
+        TTSLoginScript.storeForm(["token": "typed"], sourceId: earlier)
+        let kept = LoginManager.shared.getLoginInfo(sourceUrl: earlier)
+        #expect(kept?[TTSLoginScript.sourceValueKey("session")] == "put")
+        #expect(kept?[TTSLoginScript.sourceValueKey("token")] == nil)
+    }
+
     @Test("dynamic labels resolve in the engine that loaded loginUrl")
     func labelsUseLoginUrlFunctions() async throws {
         let source = Self.source(loginUrl: "function status() { return '已登入'; }")

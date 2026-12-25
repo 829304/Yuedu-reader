@@ -6,8 +6,7 @@ import AppKit
 #endif
 import YueduCoreText
 
-/// Precise reason the browser engine could not lay a chapter out, or (for
-/// `readerTranslation`) why the chapter goes to the CoreText path.
+/// Precise reason the browser engine could not lay a chapter out.
 /// Never a bare string — distinguishes capability, content and resource
 /// causes so diagnostics can tell "unsupported" from "empty" from "failed".
 enum BrowserChapterFailureReason: Equatable {
@@ -17,12 +16,6 @@ enum BrowserChapterFailureReason: Equatable {
     case emptyRenderableContent
     case resourceFailure(String)
     case layoutFailure(String)
-    /// 整章翻譯 is on: translations are spliced into the chapter document, which only the
-    /// CoreText path lays out.
-    case readerTranslation
-    /// Admission refused the chapter on a device with no engine to hand it to (the Mac,
-    /// `RefusedChapterHandling.placeholderPage`).
-    case noFallbackEngine
 
     var description: String {
         switch self {
@@ -32,8 +25,6 @@ enum BrowserChapterFailureReason: Equatable {
         case .emptyRenderableContent: return "empty-renderable-content"
         case .resourceFailure(let r): return "resource-failure(\(r))"
         case .layoutFailure(let f): return "layout-failure(\(f))"
-        case .readerTranslation: return "reader-translation"
-        case .noFallbackEngine: return "no-fallback-engine"
         }
     }
 
@@ -42,8 +33,7 @@ enum BrowserChapterFailureReason: Equatable {
     /// Failure pages split accordingly (unsupported vs failed).
     var isUnsupportedKind: Bool {
         switch self {
-        case .unsupportedSVG, .unsupportedLayoutProperty, .imageOnlyDocument, .emptyRenderableContent, .readerTranslation,
-             .noFallbackEngine:
+        case .unsupportedSVG, .unsupportedLayoutProperty, .imageOnlyDocument, .emptyRenderableContent:
             return true
         case .resourceFailure, .layoutFailure:
             return false
@@ -64,26 +54,7 @@ struct BrowserChapterFailurePage: Equatable {
     let unsupportedFeatures: [UnsupportedFeature]
 
     /// What the page says, and what VoiceOver reads after the chapter's title.
-    var message: String {
-        reason == .noFallbackEngine ? localized("Reader.ChapterNotOnMac") : localized("章節載入失敗")
-    }
-}
-
-/// What becomes of a chapter the browser engine's admission refuses.
-enum RefusedChapterHandling: Equatable {
-    /// The engine behind lays it out: on iOS, the legacy CoreText engine.
-    case fallbackEngine
-    /// It stands on one page of its own, saying it cannot be shown here: a device with no
-    /// engine behind (the Mac). Not forced mode, which lays the chapter out anyway.
-    case placeholderPage
-
-    static var platformDefault: RefusedChapterHandling {
-        #if os(iOS)
-        .fallbackEngine
-        #else
-        .placeholderPage
-        #endif
-    }
+    var message: String { localized("章節載入失敗") }
 }
 
 /// Explicit per-chapter lifecycle state for browser-engine chapters. The state
@@ -122,26 +93,14 @@ enum ChapterLayoutState: Equatable {
     }
 }
 
-/// Per-chapter engine choice with structured reasons (never book content).
-///
-/// A chapter the browser engine fails on stays `.browser` and shows its failure
-/// page (`ChapterLayoutState.failedDiagnostic`); only admission (`legacyFallback`)
-/// and 整章翻譯 (`legacyEngineFailure(.readerTranslation)`) hand one to the delegate.
+/// A chapter admission decided: the browser engine lays it out. One it fails on stays
+/// `.browser` and shows its failure page (`ChapterLayoutState.failedDiagnostic`), and so does
+/// one admission reports (laid out degraded). The legacy engine, the other route, is gone
+/// (retirement plan, phase 5).
 enum ChapterEngineChoice {
     case browser
-    case legacyFallback([UnsupportedFeature])
-    case legacyEngineFailure(BrowserChapterFailureReason)
 
-    var isBrowser: Bool {
-        if case .browser = self { return true }
-        return false
-    }
+    var isBrowser: Bool { true }
 
-    var debugLabel: String {
-        switch self {
-        case .browser: return "browser"
-        case .legacyFallback(let reasons): return "legacy: capability \(reasons.map(\.description).joined(separator: ","))"
-        case .legacyEngineFailure(let reason): return "legacy: engineFailure \(reason.description)"
-        }
-    }
+    var debugLabel: String { "browser" }
 }

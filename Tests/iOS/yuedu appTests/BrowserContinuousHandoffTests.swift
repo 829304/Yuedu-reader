@@ -15,19 +15,17 @@ struct BrowserContinuousHandoffTests {
         settings.writingMode = .verticalRTL
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = CoreTextPageEngine(attributedBuilder: MockAttributedStringBuilder(texts: [text]),
-            renderSettings: settings, offsetStore: CharOffsetStore(directoryURL: directory))
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate,
+        let engine = BrowserLayoutPageEngine(resource: resource,
                                             settings: settings, mode: .browserForced)
         let size = CGSize(width: 320, height: 600)
         await engine.start(renderSize: size, bookId: "vertical-handoff")
-        let chapter = try #require(await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size))
+        let chapter = try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size)
         #expect(chapter.document.sourceText.contains(text))
         #expect(chapter.document.anchorOffsets["body"] != nil)
         #expect(!chapter.document.displayList.items.isEmpty)
         #expect(chapter.document.contentSize.width > 0)
         #expect(chapter.document.contentSize.height > 0)
-        let cached = try #require(await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size))
+        let cached = try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size)
         #expect(cached === chapter)
     }
 }

@@ -113,18 +113,13 @@ struct ContinuousScrollPerformanceTests {
             MockBrowserLayoutResource.Chapter(title: "Chapter \(i)", href: "\(i).xhtml",
                 html: "<body>" + String(repeating: "<p>Chapter \(i) continuous scrolling contents 測試文字。</p>", count: 60) + "</body>", css: [])
         }
-        let builder = MockAttributedStringBuilder(texts: chapters.map(\.html))
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters),
-            delegate: delegate, settings: settings, mode: .browserAuto)
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters), settings: settings, mode: .browserAuto)
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "continuous-scroll-test")
         await engine.start(initialChapter: 1, contentWidth: size.width - 24,
             viewportExtent: size.height, loadAdjacentChapters: true)
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: 1, charOffset: 0)
         let window = UIWindow(windowScene: scene)

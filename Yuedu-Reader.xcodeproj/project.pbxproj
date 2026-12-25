@@ -1290,7 +1290,7 @@
 			repositoryURL = "https://github.com/CHANG-JUI-LIN/YueduCoreText";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.34.0;
+				minimumVersion = 0.55.2;
 			};
 		};
 

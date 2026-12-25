@@ -6,20 +6,24 @@ import UIKit
 
 @Suite("Page bars survive engine lifecycle", .serialized)
 struct EPUBPageBarsLifecycleTests {
-    @Test @MainActor func firstFallbackChapterSnapshotKeepsPreboundBars() async throws {
+    /// 整章翻譯 lays the chapter out on the browser engine too.
+    @Test @MainActor func firstTranslatedChapterSnapshotKeepsPreboundBars() async throws {
         var entries = EPUBTestFixtures.proseSmoke().entries
-        entries["OPS/chapter1.xhtml"] = Data(EPUBTestFixtures.xhtml(title: "Table",
-            body: "<table><tr><td>Fallback chapter</td></tr></table>").utf8)
+        entries["OPS/chapter1.xhtml"] = Data(EPUBTestFixtures.xhtml(title: "Translated",
+            body: "<p>Fallback chapter</p>").utf8)
         let url = try await EPUBTestFixtures.makeArchive(entries: entries)
         let session = try await PublicationSession.open(sourceURL: url)
         let renderer = EPUBPageRenderer()
         let expected = bars(title: "Fallback header")
         renderer.pageBarsProvider = { _ in expected }
+        var settings = EPUBTestFixtures.renderSettings()
+        settings.translation = ReaderTranslationPresentation(mode: .bilingual)
         renderer.load(publicationSession: session, bookIdentifier: UUID().uuidString,
-            renderSize: CGSize(width: 360, height: 800), settings: EPUBTestFixtures.renderSettings())
+            renderSize: CGSize(width: 360, height: 800), settings: settings)
         for await ready in renderer.$isCoreTextReady.values where ready { break }
         let engine = try #require(renderer.engine as? BrowserLayoutPageEngine)
-        #expect(engine.choice(for: 0)?.isBrowser == false)
+        await engine.preloadChapter(at: 0)
+        #expect(engine.choice(for: 0)?.isBrowser == true)
         let firstSnapshot = try #require(engine.renderSnapshot(forPage: 0)?.pngData())
         renderer.pageBarsProvider = nil
         #expect(engine.renderSnapshot(forPage: 0)?.pngData() != firstSnapshot)
@@ -72,54 +76,63 @@ struct EPUBPageBarsLifecycleTests {
         let first = bars(title: "First style")
         renderer.pageBarsProvider = { _ in first }
         loadText(into: renderer, title: "First source")
-        let original = try #require(renderer.engine as? CoreTextPageEngine)
-        #expect(original.pageBars(forGlobalPage: 0) == first)
+        let original = try #require(renderer.engine as? BrowserLayoutPageEngine)
+        #expect(original.pageBarsProvider?(0) == first)
 
         loadText(into: renderer, title: "Replacement source")
-        let replacement = try #require(renderer.engine as? CoreTextPageEngine)
+        let replacement = try #require(renderer.engine as? BrowserLayoutPageEngine)
         #expect(replacement !== original)
-        #expect(replacement.pageBars(forGlobalPage: 0) == first)
+        #expect(replacement.pageBarsProvider?(0) == first)
 
         let updated = bars(title: "Changed style")
         renderer.pageBarsProvider = { _ in updated }
-        #expect(replacement.pageBars(forGlobalPage: 0) == updated)
+        #expect(replacement.pageBarsProvider?(0) == updated)
         renderer.pageBarsProvider = nil
-        #expect(replacement.pageBars(forGlobalPage: 0) == nil)
+        #expect(replacement.pageBarsProvider?(0) == nil)
     }
 
     @Test @MainActor func imageOnlyEPUBPagesPaintBothConfiguredBars() async throws {
         let size = CGSize(width: 320, height: 480)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let blank = renderer.image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-        }
-        let layout = await CoreTextPaginator().paginate(
-            spineIndex: 0, attrStr: NSAttributedString(string: "\u{FFFC}"),
-            imagePage: HTMLAttributedStringBuilder.ImagePage(source: "cover.png", image: blank),
-            renderSize: size, fontSize: 17
-        )
-        let rendered = renderer.image { context in
-            CoreTextPageView.renderPage(layout: layout, pageIndex: 0,
-                in: context.cgContext, bounds: CGRect(origin: .zero, size: size),
-                bars: bars(title: "Custom image header"))
-        }
-        let cgImage = try #require(rendered.cgImage)
-        let actual = try #require(cgImage.dataProvider?.data) as Data
-        let reference = try #require(blank.cgImage?.dataProvider?.data) as Data
-        let stride = cgImage.bytesPerRow
-        #expect(actual[(40 * stride)..<(80 * stride)] != reference[(40 * stride)..<(80 * stride)])
-        #expect(actual[(420 * stride)..<(460 * stride)] != reference[(420 * stride)..<(460 * stride)])
+        var entries = EPUBTestFixtures.proseSmoke().entries
+        let package = String(decoding: entries["OPS/package.opf"]!, as: UTF8.self)
+        entries["OPS/package.opf"] = Data(package.replacingOccurrences(of: "</manifest>", with:
+            "<item id='cover' href='cover.jpg' media-type='image/jpeg'/></manifest>").utf8)
+        entries["OPS/cover.jpg"] = EPUBTestFixtures.makeJPEG(width: size.width, height: size.height)
+        entries["OPS/chapter1.xhtml"] = Data(EPUBTestFixtures.xhtml(title: "Cover",
+            body: "<div><img src=\"cover.jpg\" alt=\"\" style=\"width:100%\"/></div>").utf8)
+        let session = try await PublicationSession.open(sourceURL: try await EPUBTestFixtures.makeArchive(entries: entries))
+        let renderer = EPUBPageRenderer()
+        let expected = bars(title: "Custom image header")
+        renderer.pageBarsProvider = { _ in expected }
+        renderer.load(publicationSession: session, bookIdentifier: UUID().uuidString,
+                      renderSize: size, settings: EPUBTestFixtures.renderSettings())
+        for await ready in renderer.$isCoreTextReady.values where ready { break }
+        let engine = try #require(renderer.engine as? BrowserLayoutPageEngine)
+        await engine.preloadChapter(at: 0)
+        #expect(engine.choice(for: 0)?.isBrowser == true)
+        let withBars = try #require(engine.renderSnapshot(forPage: 0)?.cgImage)
+        renderer.pageBarsProvider = nil
+        let withoutBars = try #require(engine.renderSnapshot(forPage: 0)?.cgImage)
+
+        let actual = try #require(withBars.dataProvider?.data) as Data
+        let reference = try #require(withoutBars.dataProvider?.data) as Data
+        #expect(actual.count == reference.count)
+        // The header sits 40pt from the top and the footer 30pt from the bottom (`bars(title:)`).
+        let stride = withBars.bytesPerRow
+        let rows = withBars.height
+        let scale = CGFloat(rows) / size.height
+        let top = Int(20 * scale)..<Int(70 * scale)
+        let bottom = Int((size.height - 60) * scale)..<Int((size.height - 10) * scale)
+        #expect(actual[(top.lowerBound * stride)..<(top.upperBound * stride)]
+                != reference[(top.lowerBound * stride)..<(top.upperBound * stride)], "header not painted")
+        #expect(actual[(bottom.lowerBound * stride)..<(bottom.upperBound * stride)]
+                != reference[(bottom.lowerBound * stride)..<(bottom.upperBound * stride)], "footer not painted")
     }
 
     @MainActor private func loadText(into renderer: EPUBPageRenderer, title: String) {
-        renderer.loadTXT(text: "A short chapter.", title: title,
-                         bookIdentifier: UUID().uuidString,
-                         renderSize: CGSize(width: 360, height: 800),
-                         settings: EPUBTestFixtures.renderSettings())
+        renderer.loadTXTBook(text: "A short chapter.", title: title,
+                             renderSize: CGSize(width: 360, height: 800),
+                             settings: EPUBTestFixtures.renderSettings())
     }
 
     private func bars(title: String) -> ReaderPageBars {

@@ -343,6 +343,7 @@
 "閱讀時螢幕常亮" = "Keep Screen On While Reading";
 "只防止自動鎖定，會比較耗電；按下電源鍵仍可鎖定螢幕。" = "This only prevents auto-lock and uses more battery. You can still lock the screen with the side or top button.";
 "自動接續閱讀" = "Resume Reading on Launch";
+"顯示狀態列" = "Show Status Bar";
 "離開 App 時如果正在閱讀，下次打開會直接回到那本書。" = "If you leave the app while reading, it reopens that book the next time you open it.";
 "朗讀失敗：%@" = "Couldn't read aloud: %@";
 "第 %d 段語音無法下載：%@" = "Couldn't download audio segment %d: %@";
@@ -936,6 +937,7 @@
 "註釋" = "Comment";
 "將「%@」加入書架？" = "Add \"%@\" to Library?";
 "不加入" = "Don't Add";
+"不再詢問" = "Don't Ask Again";
 "無法識別章節連結，請直接進入章節頁面再轉碼" = "Couldn't detect chapter links. Go to a chapter page, then try again.";
 "抓取到的內容太少，請嘗試進入具體章節頁面" = "Too little content was fetched. Try going to a specific chapter page.";
 "儲存失敗：" = "Couldn't save: ";
@@ -3123,6 +3125,7 @@
 "目錄地址為空" = "The contents URL is empty.";
 "已含目錄地址" = "Already has a contents URL";
 "目錄只有分卷標題" = "The contents list only has volume headings";
+"「%@」是分卷標題，沒有內容" = "“%@” is a volume heading with no content";
 "解鎖" = "Unlock";
 "輸入分組名稱（留空＝未分組）" = "Enter a group name (leave blank for Ungrouped)";
 "返回" = "Back";
@@ -3302,6 +3305,7 @@
 "清除最近搜索" = "Clear Recent Searches";
 "清除最近閱讀" = "Clear Recently Read";
 "搜索頁顯示最近閱讀" = "Show Recently Read in Search";
+"閱讀後詢問加入書架" = "Ask to Add to Library After Reading";
 
 /* 來源配置頁篩選 */
 "%@：%@" = "%@: %@";
@@ -4438,4 +4442,14 @@
 "缺少書籍詳情頁 URL" = "Missing book details page URL";
 "OpenCode Zen" = "OpenCode Zen";
 "OpenCode Go" = "OpenCode Go";
-"最近添加" = "Recently Added";
+"最近添加" = "Recently Added";"螢幕方向" = "Screen Orientation";
+"直向" = "Portrait";
+"橫向" = "Landscape";
+"搜尋書名" = "Search Title";
+"顯示未讀章數" = "Show Unread Chapters";
+"未讀 %d 章" = "%d unread";
+"匯出 TXT" = "Export TXT";
+"正在匯出…" = "Exporting…";
+"有 %d 章沒有下載" = "%d Chapters Not Downloaded";
+"只會匯出已下載的 %d 章。" = "Only the %d downloaded chapters will be exported.";
+"沒有已下載的章節。" = "No chapters have been downloaded.";

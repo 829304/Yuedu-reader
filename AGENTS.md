@@ -9,14 +9,14 @@ Yuedu Reader — native iOS EPUB/TXT/RSS/web-novel reader. SwiftUI + CoreText (p
 
 - Swift sources live in `Modules/` and `Targets/` (file-system-synchronized groups: a file dropped into a folder joins the target, no `.pbxproj` edit). Everything compiles into the `yuedu app` target. The native macOS target `Yuedu Mac` (app shell in `Targets/YueduMac/`) compiles only the `Modules/` folders that `xcconfig/YueduMac.xcconfig` includes; porting a folder adds its patterns there. Resources (`*.lproj`, assets, entitlements) live in `Resources/`.
 - Targets: `yuedu app`, `yuedu appTests`, `yuedu appUITests`, `Yuedu-Reader Widget`, `yuedu app ShareExtension`, `Yuedu Mac`. The iOS scheme is `Yuedu-Reader` (not `yuedu app`); the macOS scheme is `Yuedu Mac`. Mac plan and progress: `Technotes/MacAppPlan-2026-12-14.md`.
-- Two engines lay out pages. EPUB chapters default to `BrowserLayoutFeature.mode = .browserAuto`, routing supported chapters through the HTML/CSS engine of the `YueduCoreText` package (our public package, sibling checkout `../YueduCoreText`, with its own `AGENTS.md`; app side in `Modules/Core/ReaderCore/BrowserLayout/`). Chapters it does not take — plus vertical writing, TXT, fixed-layout and online chapters — use the app's own CoreText paginator (`Modules/Core/ReaderCore/CoreText/`). (`Technotes/BrowserEngineParityGaps.md` records a historical 2026-09-08 rollback, not the current default.)
+- One engine lays out reflowable pages: the HTML/CSS engine of the YueduCoreText package (our public package, sibling checkout `../YueduCoreText`, with its own `AGENTS.md`). The app side is `Modules/Core/ReaderCore/BrowserLayout/`, where each format reaches the engine through its resource adapter (`EPUBBrowserLayoutResourceAdapter`, `OnlineBrowserLayoutResourceAdapter`, `TXTBrowserLayoutResourceAdapter`, `MarkdownBrowserLayoutResourceAdapter`). It lays out every chapter, 整章翻譯 included, one it cannot fully style degraded. Fixed-layout EPUB pages go through `FixedLayoutPageEngine`.
 - Backup and sync use WebDAV and local backup (`WebDAVAutoSync`, `WebDAVManager`, `BackupPayload`, `LocalBackupArchive` sharing the same named JSON files under `/yuedu/` and in local ZIPs). iCloud sync has been removed.
 - This fork is a free, independent edition: every feature is unlocked, and the upstream Firebase, account gateway, paywall, TestFlight and feedback-centre code and backend (`functions/`, `gateway/`) have been removed. Backup and sync are WebDAV and local backup only.
 - The website is a separate repository, sibling checkout `../Yuedu-website`. Its claims about the app are recorded in its `docs/content-claims.md`: a change that removes or renames a user-visible feature is checked there.
 
 | Folder | Contents |
 |--------|----------|
-| `Modules/Core/` | Domain logic: `ReaderCore` (`BrowserLayout` + legacy `CoreText` engine/paginator), `EPUB`/`TXT`/`Markdown`/`MOBI`/`Aozora`/`Comic`/`PDF`/`Audio`/`Video` parsing, `BookSource`, `RuleEngine`, `Replace`, `TTS`, `AI`, `Platform`, `Config` (`AppConfig` constants) |
+| `Modules/Core/` | Domain logic: `ReaderCore` (the app side of page layout: `BrowserLayout`, `Scroll`, `Page`, `Annotations`, `Decorations`, `Fonts`, `FixedLayout`), `EPUB`/`TXT`/`Markdown`/`MOBI`/`Aozora`/`Comic`/`PDF`/`Audio`/`Video` parsing, `BookSource`, `RuleEngine`, `Replace`, `TTS`, `AI`, `Platform`, `Config` (`AppConfig` constants) |
 | `Modules/Services/` | `LibraryStore`, `Works` (unified work index and home feed), `Online`, `RuleModules`, `Network`, `RSS`, `OPDS`, `Calibre`, `RemoteLibrary`, `PublicLibrary`, `WebDAV`/`Backup`, `AI`, `Offline`, `LanServer`, `Stats`, `Diagnostics`, `Migration` |
 | `Modules/Features/` | SwiftUI screens: `Bookshelf`, `Library`, `Explore`, `Search`, `Settings`, `Reader` (+`iPad`/`Manga`/`TTS`), `FixedPageReader`, `BookDetail`, `BookSource`, `ChangeSource`, `RSS`, `WebBrowser`, `AI`, `Stats`, `Onboarding` |
 | `Modules/SharedUI/` | `DesignSystem` (`DesignTokens.swift`), `Adaptive`, `Components`, `Extensions` |
@@ -61,7 +61,6 @@ xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'pla
 - A view is not done until VoiceOver reads it correctly: `docs/design.md` §7 is the checklist and §7.1 lists the traps that have shipped. Label each `Button`, never the enclosing container; decorative `Image(systemName:)` gets `.accessibilityHidden(true)`; a `Slider` gets `.accessibilityLabel` and an `.accessibilityValue` that shares the on-screen value's computed property.
 - Code in a folder the Mac target compiles spells UIKit/AppKit value types through the `Platform*` aliases (`Modules/Core/Platform/PlatformTypes.swift`) and puts only genuinely iOS-only behaviour behind `#if os(iOS)`, never a second code path for the same concern.
 - Services come from `AppDependencies` + `@Environment`; singletons only for caches and shared managers.
-- A CSS property added to `ResolvedStyle` is mirrored in `RenderStyle` and `RenderStyle.from`, and handled on both rendering paths.
 - Run `CoreTextWritingModeTests` before touching vertical (CJK) layout; vertical writing flows right to left.
 - Add `#Preview` when creating or changing view code.
 
@@ -85,7 +84,7 @@ xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'pla
 
 ## Where to look
 
-- `Technotes/Architecture.md` — architecture and pipelines; `docs/coretext/` — CoreText code map, content → pages flow, vertical-rl rules.
+- `Technotes/Architecture.md` — architecture and pipelines; `../YueduCoreText/docs/` — the layout engine's integration and vertical-rl rules.
 - `.agents/skills/legado-compat/SKILL.md` — Legado source-pack compatibility (書源適配); its scripts make the decisions.
 - `Technotes/Dependencies.md` — package versions: YueduCoreText (layout engine), Readium (EPUB), SwiftSoup (HTML), vendored LNPopupUI (now-playing bar), CryptoSwift, Zip (`Package.resolved` is authoritative for exact pinned revisions).
 - `CONTRIBUTING.md` — contribution process and licensing.

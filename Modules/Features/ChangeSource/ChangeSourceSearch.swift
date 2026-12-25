@@ -285,6 +285,10 @@ final class ChangeSourceSearch: ObservableObject {
     @Published var kindMismatchOrigin: BookOrigin?
 
     private(set) var target: ChangeSourceTarget?
+    /// 搜尋書名: the name searched for instead of the book's own, which sources may write another
+    /// way (feedback #258). Only the search uses it: the book keeps its name, its 👍/👎 and its
+    /// cached list.
+    @Published private(set) var editedTitle: String?
     /// The sources `start` was handed, when not the store's enabled ones.
     private var sourcesOverride: [BookSource]?
     private var matchesAuthorOverride: Bool?
@@ -296,6 +300,9 @@ final class ChangeSourceSearch: ObservableObject {
     /// Candidates kept in list order, so a new source's batch can be merged into the
     /// already-ranked list instead of sorting every arrived origin again.
     private var rankedCandidates: [ChangeSourceRanking.Candidate] = []
+    /// The sources searched again on their own (`researchSource`): a new search ends them, so
+    /// nothing found for another name or book reaches its list.
+    private var researchTasks: [UUID: Task<Void, Never>] = [:]
     private var enrichTask: Task<Void, Never>?
     private var enrichQueue: [String] = []
     /// The deepest enrichment each origin key has had.
@@ -371,6 +378,26 @@ final class ChangeSourceSearch: ObservableObject {
 
     // MARK: Searching
 
+    /// The name the sources are asked for.
+    var searchTitle: String { editedTitle ?? target?.title ?? "" }
+
+    /// Searches under `title`; empty, or the book's own name, goes back to that name.
+    func search(title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let edited = trimmed.isEmpty || trimmed == target?.title ? nil : trimmed
+        guard edited != editedTitle else { return }
+        editedTitle = edited
+        // Back on the book's own name, its cached list stands in as when the sheet opens.
+        start(forceRefresh: edited != nil)
+    }
+
+    /// The name `origin` was found under, when it is not the book's: a search under a part of a
+    /// name finds other books too.
+    func otherName(of origin: BookOrigin) -> String? {
+        guard editedTitle != nil, let name = origin.bookName, !name.isEmpty, name != target?.title else { return nil }
+        return name
+    }
+
     /// The list as shown: ranked, then 篩選.
     var displayedOrigins: [BookOrigin] {
         let filter = filterText
@@ -398,6 +425,8 @@ final class ChangeSourceSearch: ObservableObject {
         self.target = target
         self.sourcesOverride = sources
         self.matchesAuthorOverride = matchesAuthor
+        // 自動換源 picks by itself, so only by the book's own name.
+        if matchesAuthor != nil { editedTitle = nil }
         start(forceRefresh: forceRefresh)
     }
 
@@ -413,7 +442,10 @@ final class ChangeSourceSearch: ObservableObject {
 
     private func start(forceRefresh: Bool) {
         guard let target else { return }
+        // The sheet opened again on what another name found: that list is in no cache.
+        if !forceRefresh, editedTitle != nil, !origins.isEmpty { return }
         searchTask?.cancel()
+        cancelResearch()
         enrichTask?.cancel()
         enrichTask = nil
         enrichQueue.removeAll()
@@ -421,7 +453,7 @@ final class ChangeSourceSearch: ObservableObject {
         emptyGroupPrompt = nil
         error = nil
 
-        if !forceRefresh, let bookId = target.bookId,
+        if !forceRefresh, editedTitle == nil, let bookId = target.bookId,
            let cached = ChangeSourceCache.shared.freshEntry(for: bookId, days: GlobalSettings.shared.searchCacheDays) {
             // A source deleted or disabled since the list was saved (here, or in 來源配置管理)
             // has nothing to switch to any more.
@@ -457,7 +489,10 @@ final class ChangeSourceSearch: ObservableObject {
         let autoPausePolicy = SearchAutoPausePolicy.configured
         let matchesAuthor = matchesAuthorOverride ?? checkAuthor
         let excluding = target.currentOriginKey
-        let bookId = target.bookId
+        let title = searchTitle
+        let matchesPartOfTitle = editedTitle != nil
+        // What another name found is not this book's list.
+        let bookId = matchesPartOfTitle ? nil : target.bookId
         progress = Progress(finished: 0, total: sources.count)
         isSearching = true
 
@@ -465,13 +500,14 @@ final class ChangeSourceSearch: ObservableObject {
             guard let self else { return }
             let startedAt = ProcessInfo.processInfo.systemUptime
             let outcome = await BookOriginSearchService.stream(
-                title: target.title,
+                title: title,
                 author: target.author,
                 sources: sources,
                 concurrency: concurrency,
                 fetcher: self.fetcher,
                 excludingOriginKey: excluding,
                 matchesAuthor: matchesAuthor,
+                matchesPartOfTitle: matchesPartOfTitle,
                 shouldStop: { autoPausePolicy.shouldPause(exactCount: $0, fuzzyCount: 0) },
                 onSourceFinished: { [weak self] in self?.progress.finished += 1 },
                 onBatch: { [weak self] batch in self?.receive(batch) }
@@ -498,6 +534,7 @@ final class ChangeSourceSearch: ObservableObject {
     func stop() {
         searchTask?.cancel()
         searchTask = nil
+        cancelResearch()
         enrichTask?.cancel()
         enrichTask = nil
         enrichQueue.removeAll()
@@ -545,6 +582,7 @@ final class ChangeSourceSearch: ObservableObject {
         tocCache = [:]
         tocCacheChapterCount = 0
         filterText = ""
+        editedTitle = nil
         progress = Progress()
     }
 
@@ -715,19 +753,28 @@ final class ChangeSourceSearch: ObservableObject {
         removeOrigins(of: sourceId)
         let matchesAuthor = matchesAuthorOverride ?? checkAuthor
         let excluding = target.currentOriginKey
-        Task { [weak self] in
-            guard let self else { return }
+        let title = searchTitle
+        let matchesPartOfTitle = editedTitle != nil
+        researchTasks[sourceId]?.cancel()
+        researchTasks[sourceId] = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
             await BookOriginSearchService.stream(
-                title: target.title,
+                title: title,
                 author: target.author,
                 sources: [source],
                 concurrency: 1,
                 fetcher: self.fetcher,
                 excludingOriginKey: excluding,
                 matchesAuthor: matchesAuthor,
+                matchesPartOfTitle: matchesPartOfTitle,
                 onBatch: { [weak self] batch in self?.receive(batch) }
             )
         }
+    }
+
+    private func cancelResearch() {
+        for task in researchTasks.values { task.cancel() }
+        researchTasks.removeAll()
     }
 
     private func removeOrigins(of sourceId: UUID) {
@@ -983,6 +1030,14 @@ final class ChangeSourceSearch: ObservableObject {
     /// with none. Used when the book's 來源配置 is gone: on opening, and after 刪除 of the one
     /// in use.
     func firstLoadable(kind: OnlineBookContentKind, excluding excludedSourceId: UUID? = nil) async -> (BookOrigin, TOCPackage)? {
+        // Nobody picks here, so what another name found is never taken for this book: its own name
+        // is searched again, the author compared as 自動換源 does. Not its cached list, which may
+        // hold another author's book and no longer says whose each one is.
+        if editedTitle != nil {
+            editedTitle = nil
+            matchesAuthorOverride = true
+            restart()
+        }
         var tried = Set<String>()
         func attempt(_ origin: BookOrigin) async -> TOCPackage? {
             let key = Self.key(origin)

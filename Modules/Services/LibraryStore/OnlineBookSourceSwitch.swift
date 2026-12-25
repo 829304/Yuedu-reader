@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// The one commit of 換源 for a book that already exists: rebinds it to `origin`, then carries
@@ -15,6 +16,9 @@ struct OnlineBookSourceSwitch {
     struct Anchor {
         var chapterIndex: Int
         var position: CoreTextReadingPosition?
+        /// The text `position` counts in (`ReadingPositionStore.offsetSpace(for:)`): a kept
+        /// offset is carried as it was counted.
+        var offsetSpace: Int? = nil
     }
 
     let store: BookStore
@@ -58,7 +62,7 @@ struct OnlineBookSourceSwitch {
         let oldRefs = before?.onlineChapters ?? []
         let key = bookId.uuidString
         let start: Anchor? = anchor ?? positionStore.loadSync(for: key).map {
-            Anchor(chapterIndex: $0.spineIndex, position: $0)
+            Anchor(chapterIndex: $0.spineIndex, position: $0, offsetSpace: positionStore.offsetSpace(for: key))
         }
 
         try await store.updateOnlineBookSource(
@@ -86,7 +90,8 @@ struct OnlineBookSourceSwitch {
         guard let mapped else { return nil }
         // Persisted before the caller reloads, so any restore path that re-reads the position
         // store already sees the mapped chapter.
-        await positionStore.save(mapped, for: key)
+        await positionStore.save(mapped, for: key, arrival: .resting, offsetSpace: start.offsetSpace)
+        store.readingPlaceWritten.send(bookId)
         return mapped
     }
 

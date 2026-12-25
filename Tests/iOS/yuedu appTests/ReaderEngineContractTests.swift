@@ -5,14 +5,13 @@ import Testing
 struct ReaderEngineContractTests {
     @Test("paged engines expose explicit capability contracts")
     func pagedEnginesExposeExplicitCapabilityContracts() {
-        assertPagedReaderEngine(CoreTextPageEngine.self)
-        assertPagedReaderEngine(TXTPageEngine.self)
+        assertPagedReaderEngine(BrowserLayoutPageEngine.self)
         assertPagedReaderEngine(FixedLayoutPageEngine.self)
     }
 
     @Test("scroll engine exposes the scroll capability contract")
     func scrollEngineExposesScrollCapabilityContract() {
-        assertScrollReaderEngine(CoreTextScrollEngine.self)
+        assertScrollReaderEngine(ReaderScrollEngine.self)
     }
 
     private func assertPagedReaderEngine<T: PagedReaderEngine>(_ type: T.Type) {

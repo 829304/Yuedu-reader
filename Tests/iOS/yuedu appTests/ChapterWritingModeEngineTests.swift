@@ -7,7 +7,7 @@ import YueduCoreText
 @testable import yuedu_app
 
 /// Paged mode lays each chapter of a publisher EPUB out in its own writing mode (`BookWritingModes`),
-/// in both engines, while pages keep turning in the book's direction. The case that started it: the
+/// while pages keep turning in the book's direction. The case that started it: the
 /// table of contents a Calibre conversion appends to a vertical book (`c0004.xhtml`, spine 3) declares
 /// no writing mode, and was laid out vertically.
 @Suite("Chapter writing modes in paged mode", .serialized)
@@ -34,31 +34,11 @@ struct ChapterWritingModeEngineTests {
         }
     }
 
-    /// The mode spine `spine` was laid out in, by whichever engine owns it.
+    /// The mode spine `spine` was laid out in by the browser engine; nil when it laid none out.
     private static func layoutMode(_ engine: BrowserLayoutPageEngine, spine: Int) -> ReaderWritingMode? {
-        if engine.choice(for: spine)?.isBrowser == true {
-            let modes = Set(engine.testLayout(for: spine)?.pages.flatMap { textModes($0.fragments) } ?? [])
-            return modes.count == 1 ? modes.first : nil
-        }
-        return engine.layouts[spine]?.writingMode
-    }
-
-    @Test("the legacy engine alone lays each chapter of the converted book out in its own mode")
-    func legacyEngine() async throws {
-        let session = try await Self.convertedVerticalBook()
-        let modes = await EPUBPageRenderer().resolveWritingModes(for: session)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let engine = CoreTextPageEngine(
-            attributedBuilder: EPUBAttributedStringBuilder(session: session, renderSize: Self.size),
-            renderSettings: Self.settings(modes), offsetStore: CharOffsetStore(directoryURL: directory)
-        )
-        engine.writingModes = modes
-        await engine.start(renderSize: Self.size, bookId: UUID().uuidString)
-        #expect(await engine.preloadChapter(at: 1).isReady)
-        #expect(await engine.preloadChapter(at: 3).isReady)
-        #expect(engine.layouts[1]?.writingMode == .verticalRTL)
-        #expect(engine.layouts[3]?.writingMode == .horizontal)
+        guard engine.choice(for: spine)?.isBrowser == true else { return nil }
+        let modes = Set(engine.testLayout(for: spine)?.pages.flatMap { textModes($0.fragments) } ?? [])
+        return modes.count == 1 ? modes.first : nil
     }
 
     @Test("BrowserAuto lays each chapter out in its own mode, reusing every admission's evaluation")
@@ -140,8 +120,8 @@ struct ChapterWritingModeEngineTests {
         #expect(renderer.bookDirection == nil)
         #expect((renderer.engine as? BrowserLayoutPageEngine)?.writingModes == nil)
         await renderer.resolveWritingModes(for: first)
-        renderer.loadTXT(text: "第一章\n一\n", title: "TXT", bookIdentifier: UUID().uuidString,
-                         renderSize: Self.size, settings: EPUBTestFixtures.renderSettings())
+        renderer.loadTXTBook(text: "第一章\n一\n", title: "TXT", renderSize: Self.size,
+                             settings: EPUBTestFixtures.renderSettings())
         #expect(renderer.bookDirection == nil)
     }
 

@@ -31,22 +31,59 @@ final class WebViewCookieMirror: @unchecked Sendable {
 
     // MARK: - Reads
 
-    /// Cookies whose domain matches `host`, priming the mirror on first use.
-    func cookies(for host: String) async -> [HTTPCookie] {
-        if let mirrored = mirroredCookies(for: host) { return mirrored }
+    /// The cookies a browser would send to `url`, priming the mirror on first use.
+    func cookies(for url: URL) async -> [HTTPCookie] {
+        if let mirrored = mirroredCookies(for: url) { return mirrored }
         await primeIfNeeded()
-        return mirroredCookies(for: host) ?? []
+        return mirroredCookies(for: url) ?? []
     }
 
     /// Mirror lookup. `nil` means "not primed yet" — distinct from "primed, and this
-    /// host has no cookies", so a cold-launch caller knows to prime instead of
+    /// URL has no cookies", so a cold-launch caller knows to prime instead of
     /// silently sending no Cookie header (which turns an authenticated source into
     /// an HTTP 401).
-    private func mirroredCookies(for host: String) -> [HTTPCookie]? {
+    private func mirroredCookies(for url: URL) -> [HTTPCookie]? {
         lock.lock()
         defer { lock.unlock() }
         guard isPrimed else { return nil }
-        return snapshot.filter { $0.domain.contains(host) }
+        return snapshot.filter { $0.isSent(to: url) }.fittingOneRequest()
+    }
+
+    // MARK: - Cookies renewed outside the browser
+
+    /// A response to a source's own request set `cookies`. Where the browser holds an older value
+    /// that `url` is sent, it gets the new one, as if it had made the request; anything else the
+    /// browser does not know is left to `HTTPCookieStorage`.
+    func renew(_ cookies: [HTTPCookie], from url: URL) {
+        let host = url.host ?? ""
+        let renewed: [HTTPCookie]? = lock.withLock {
+            guard isPrimed else { return nil }
+            let renewed = cookies.filter { new in
+                new.covers(host: host)
+                    && snapshot.contains { $0.name == new.name && ($0.isSent(to: url) || new.replaces($0)) }
+                    && !snapshot.contains { new.replaces($0) && $0.value == new.value && !new.isExpired }
+            }
+            // The next request may come before WebKit reports the change.
+            for new in renewed {
+                snapshot.removeAll { new.replaces($0) }
+                if !new.isExpired { snapshot.append(new) }
+            }
+            return renewed
+        }
+        guard let renewed else {
+            Task {
+                await primeIfNeeded()
+                renew(cookies, from: url)
+            }
+            return
+        }
+        guard !renewed.isEmpty else { return }
+        Task { @MainActor in
+            let store = WKWebsiteDataStore.default().httpCookieStore
+            for cookie in renewed {
+                if cookie.isExpired { await store.deleteCookie(cookie) } else { await store.setCookie(cookie) }
+            }
+        }
     }
 
     // MARK: - Priming / refresh
@@ -93,6 +130,11 @@ final class WebViewCookieMirror: @unchecked Sendable {
             }
         }
     }
+}
+
+private extension HTTPCookie {
+    /// How a response deletes a cookie: it sets it again, already expired.
+    var isExpired: Bool { expiresDate.map { $0 <= Date() } ?? false }
 }
 
 extension WebViewCookieMirror {

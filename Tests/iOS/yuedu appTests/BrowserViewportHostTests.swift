@@ -15,22 +15,17 @@ struct BrowserViewportHostTests {
                 + String(repeating: "中文 continuous geometry sample ", count: 3 + $0 % 9) + "</p>"
         }.joined() + "</body>"
         let chapters = [MockBrowserLayoutResource.Chapter(title: "Geometry", href: "0.xhtml", html: html, css: [])]
-        let builder = MockAttributedStringBuilder(texts: [html])
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters),
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters), settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "small-scroll-geometry")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: 0, contentWidth: size.width - 24,
                            viewportExtent: size.height, loadAdjacentChapters: false)
         let chapter = try #require(engine.browserChapter(at: 0))
         let owner = try #require(chapter.layoutOwner)
         let target = try #require(chapter.facts?.anchorOffsets["p80"])
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: 0, charOffset: target)
         let window = UIWindow(windowScene: scene)
@@ -108,22 +103,17 @@ struct BrowserViewportHostTests {
                 + String(repeating: "中文 continuous geometry sample ", count: 3 + $0 % 9) + "</p>"
         }.joined() + "</body>"
         let chapters = [MockBrowserLayoutResource.Chapter(title: "Geometry", href: "0.xhtml", html: html, css: [])]
-        let builder = MockAttributedStringBuilder(texts: [html])
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters),
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters), settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "small-scroll-geometry")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: 0, contentWidth: size.width - 24,
                            viewportExtent: size.height, loadAdjacentChapters: false)
         let chapter = try #require(engine.browserChapter(at: 0))
         _ = try #require(chapter.layoutOwner)
         let target = try #require(chapter.facts?.anchorOffsets["p80"])
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: 0, charOffset: target)
         let window = UIWindow(windowScene: scene)
@@ -202,25 +192,20 @@ struct BrowserViewportHostTests {
                 html: "<body>" + (0..<60).map { "<p id='p\($0)'>Chapter \(chapter) paragraph \($0) "
                     + String(repeating: "continuous 中文內容 ", count: 20) + "</p>" }.joined() + "</body>", css: [])
         }
-        let builder = MockAttributedStringBuilder(texts: chapters.map(\.html))
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
         // The host starts the engine itself on its first layout, adjacent chapters
         // included (kickoffEngineIfNeeded). This test starts chapter 2 first, so
         // that start owns chapter 0: hold its content, as a slow fetch would,
         // until the reader has scrolled back toward it (below).
         let resource = HeldChapterResource(MockBrowserLayoutResource(chapters: chapters), holding: 0)
         defer { resource.release() }
-        let browser = BrowserLayoutPageEngine(resource: resource,
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: resource, settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "tracking-arrival")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: 1, contentWidth: size.width - 24,
                            viewportExtent: size.height, loadAdjacentChapters: false)
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         // Begin in the middle, away from both neighbors.
         let initial = try #require(engine.browserChapter(at: 1)?.facts?.anchorOffsets["p30"])
@@ -305,17 +290,12 @@ struct BrowserViewportHostTests {
             MockBrowserLayoutResource.Chapter(title: "Chapter \(chapter)", href: "\(chapter).xhtml",
                 html: "<body>" + (0..<120).map { "<p id='p\($0)'>Chapter \(chapter) paragraph \($0) " + String(repeating: "continuous 測試內容 ", count: 12) + "</p>" }.joined() + "</body>", css: [])
         }
-        let builder = MockAttributedStringBuilder(texts: chapters.map(\.html))
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters),
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters), settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "viewport-test")
-        #expect(delegate.layouts.isEmpty, "continuous cold start must not run paged layout")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        #expect(browser.chapterPagination(forSpine: 1, charOffset: 0) == nil, "continuous cold start must not run paged layout")
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: 1, contentWidth: size.width - 24,
                            viewportExtent: size.height, loadAdjacentChapters: false)
         let initialChapter = try #require(engine.browserChapter(at: 1))
@@ -323,7 +303,7 @@ struct BrowserViewportHostTests {
         // Loading a chapter lays out its first screen only (on the layout thread).
         #expect(await initial.diagnostics().shapedLineCount < 120)
         let target = try #require(initialChapter.facts?.anchorOffsets["p60"])
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: 1, charOffset: target)
         let window = UIWindow(windowScene: scene)
@@ -442,38 +422,34 @@ struct BrowserViewportHostTests {
                     "restored spine=\(spine) row=\(String(describing: collection.indexPath(for: cell))) cellFrame=\(cell.frame) viewport=\(collection.bounds) tile=\(String(describing: tile?.documentRect)) bound=\(cell.boundRevision) chapter=\(String(describing: tile?.chapter.layoutRevision)) documentItems=\(tile.map { $0.chapter.document.items(in: $0.documentRect).items.count } ?? -1)")
             }
         }
-        #expect(delegate.layouts.isEmpty)
+        #expect(browser.chapterPagination(forSpine: 0, charOffset: 0) == nil, "scrolling lays out no pages")
         await browser.activatePagedLayout()
-        // Chapter 0 is admitted and laid out by the engine admission picks; the
-        // delegate no longer paginates it on its own before admission.
         #expect(browser.choice(for: 0) != nil, "switching back must admit chapter 0")
-        #expect(browser.chapterPagination(forSpine: 0, charOffset: 0) != nil || !delegate.layouts.isEmpty,
+        #expect(browser.chapterPagination(forSpine: 0, charOffset: 0) != nil,
                 "switching back must initialize the paged engine")
     }
 
     @Test func supersededContentTaskCannotReplaceTheNewViewportSession() async throws {
         let resource = SuspendedViewportResource()
         let settings = EPUBTestFixtures.renderSettings()
-        let delegate = CoreTextPageEngine(attributedBuilder: MockAttributedStringBuilder(texts: ["text"]), renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate, settings: settings, mode: .browserAuto)
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings, mode: .browserAuto)
         engine.usesViewportScrolling = true
         let size = CGSize(width: 320, height: 600)
         await engine.start(renderSize: size, bookId: "stale")
         // Only whether it returns is checked; the chapter itself is not Sendable.
-        let old = Task { try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size) != nil }
+        let old = Task { _ = try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size) }
         await resource.waitUntilSuspended()
         engine.cancelPendingWork()
-        let replacement = try #require(await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size))
+        let replacement = try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size)
         resource.release()
-        do { _ = try await old.value; Issue.record("retired task should not return a chapter") }
+        do { try await old.value; Issue.record("retired task should not return a chapter") }
         catch is CancellationError {} catch { Issue.record("unexpected error \(error)") }
-        let cached = try #require(await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size))
+        let cached = try await engine.makeScrollChapter(at: 0, settings: settings, contentSize: size)
         #expect(cached === replacement)
         #expect(cached.document.sourceText.contains("new content"))
         let changed = EPUBTestFixtures.renderSettings(fontSize: settings.fontSize + 3)
         engine.updateRenderSettings(changed)
-        let updated = try #require(await engine.makeScrollChapter(at: 0, settings: changed, contentSize: size))
+        let updated = try await engine.makeScrollChapter(at: 0, settings: changed, contentSize: size)
         #expect(updated !== replacement)
     }
 }
@@ -481,6 +457,8 @@ struct BrowserViewportHostTests {
 @MainActor
 private final class SuspendedViewportResource: BrowserLayoutResourceProviding {
     var chapterCount: Int { 1 }
+    var progressBasis: BookReadingProgress.Basis { .chapters }
+    func chapterDataSize(at index: Int) async -> Int { 0 }
     private var first = true
     private var suspended: CheckedContinuation<Void, Never>?
     private var observer: CheckedContinuation<Void, Never>?
@@ -521,6 +499,8 @@ private final class HeldChapterResource: BrowserLayoutResourceProviding {
         waiting.forEach { $0.resume() }
     }
     var chapterCount: Int { base.chapterCount }
+    var progressBasis: BookReadingProgress.Basis { base.progressBasis }
+    func chapterDataSize(at index: Int) async -> Int { await base.chapterDataSize(at: index) }
     func chapterTitle(at index: Int) -> String { base.chapterTitle(at: index) }
     func chapterSourceHref(at index: Int) -> String? { base.chapterSourceHref(at: index) }
     func chapterHTML(at index: Int) async throws -> String {

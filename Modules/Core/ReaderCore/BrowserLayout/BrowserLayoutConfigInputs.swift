@@ -30,6 +30,15 @@ struct BrowserLayoutConfigInputs: Sendable {
     var publicationFontResolver: BrowserFontResolver?
     /// The chapter asks to sit in the middle of its page (`PublicationPageAlignment`). Paged only.
     var centresSinglePage = false
+    /// Pages break where the chapter's styles ask for it (`BrowserLayoutResourceProviding.honorsPageBreaks`).
+    /// Paged only: the engine ignores them in a scroll column.
+    var honorsPageBreaks = false
+    /// 整章翻譯's translations, read when the chapter is laid out; nil with translation off.
+    var translation: BrowserReaderTranslation? = nil
+    /// The chapter's text comes already converted by 繁簡轉換, the reader's replace rules applied
+    /// after it (`BrowserLayoutResourceProviding.preparesChapterText`): converting again could
+    /// undo what a rule wrote.
+    var textIsPrepared = false
 
     func makeConfiguration() -> BrowserLayoutConfig {
         // Use the same reader-font policy as the EPUB builder before shaping.
@@ -37,6 +46,11 @@ struct BrowserLayoutConfigInputs: Sendable {
         let selectedFont = settings.fontPostScriptName
         let publicationResolver = publicationFontResolver
         let bodyWeight = settings.fontWeight
+        // A title in the font picked for it, else the reader's, at exactly 字重 as the legacy
+        // engine drew one (`UserReaderFontResolver.titleFont`), from this snapshot.
+        let titleFont = settings.chapterTitleStyle.nameFontName() ?? selectedFont
+        let numberFont = settings.chapterTitleStyle.numberFontName() ?? selectedFont
+        let titleWeight = settings.chapterTitleStyle.weight
         var configuration = BrowserLayoutConfig(
             renderWidth: contentWidth,
             renderHeight: contentHeight,
@@ -55,6 +69,22 @@ struct BrowserLayoutConfigInputs: Sendable {
             defaultTextAlignment: settings.bodyTextAlignment.nsTextAlignment,
             textTransform: BrowserReaderAttributes.transform(settings: settings),
             fontResolver: { families, weight, italic, size in
+                #if os(iOS)
+                // A 對話氣泡's own font, named by the bubble's text declarations.
+                if let bubbleFont = ReaderDialogueBubbleSegmenter.font(families: families, weight: weight, size: size) {
+                    return bubbleFont
+                }
+                #endif
+                // The title's fonts, named by the reader's title sheet (`ReaderChapterTitleStyleSheet`).
+                switch families.first {
+                case ReaderChapterTitleStyleSheet.fontFamily:
+                    return UserReaderFontResolver.namedFont(size: size, weight: titleWeight.uiFontWeight,
+                                                            postScriptName: titleFont)
+                case ReaderChapterTitleStyleSheet.numberFontFamily:
+                    return UserReaderFontResolver.namedFont(size: size, weight: titleWeight.uiFontWeight,
+                                                            postScriptName: numberFont)
+                default: break
+                }
                 let shiftedWeight = ReaderBodyFontWeight.shifted(weight, body: bodyWeight)
                 return UserReaderFontResolver.epubOverride(postScriptName: selectedFont,
                     size: size, weight: shiftedWeight, italic: italic)
@@ -66,12 +96,33 @@ struct BrowserLayoutConfigInputs: Sendable {
             cjkTypographyStyle: cjkTypographyStyle,
             // Scroll settings always carry false: a scroll column has no page bottom.
             bottomJustify: settings.bottomJustify,
-            centersSinglePage: centresSinglePage
+            centersSinglePage: centresSinglePage,
+            honorsPageBreaks: honorsPageBreaks
         )
+        // Every character advances its size plus 字距, so an indent of N characters, 段首縮排 or
+        // the book's own, counts it too, or the first line leaves the grid (FB-354).
+        configuration.letterSpacesTextIndent = true
+        #if os(iOS)
+        configuration.supportedExternalEmbeds = BrowserExternalEmbedPreparer.supportedKinds
+        // A video plays in place, an audio opens the player sheet, a frame's page loads in
+        // place (`InlineLiveContent`, `EPUBMediaPlayerView.sheet`).
+        configuration.supportedMediaKinds = [.video, .audio, .webPage]
+        // 對話氣泡: speech split out of its paragraphs into bubbles, sized against the body
+        // text. The Mac app has no 對話氣泡 yet.
+        configuration.paragraphSegmenter = ReaderDialogueBubbleSegmenter.segmenter(
+            style: settings.dialogueBubbleStyle, columnWidth: contentWidth,
+            bodyFontSize: configuration.rootFontSize)
+        #endif
+        // 整章翻譯: each unit's translation laid out with it, taking no character of the chapter.
+        // Offered whenever translation is on, translated or not: the units are also what the
+        // chapter is sent to the translator as (`BrowserReaderTranslation.serviceText`).
+        if let translation {
+            configuration.textSupplements = { translation.supplements($0) }
+        }
         // 繁簡轉換: the chapter is laid out, searched and read aloud converted. The conversion
         // keeps every character's UTF-16 width, so stored positions hold.
         let conversion = settings.textConversion
-        if conversion != .original {
+        if conversion != .original, !textIsPrepared {
             configuration.textConversion = BrowserTextConversion(identifier: conversion.rawValue) {
                 conversion.apply(to: $0)
             }

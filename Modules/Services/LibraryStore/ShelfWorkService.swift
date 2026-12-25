@@ -267,7 +267,9 @@ struct ShelfWorkMerger {
            let mapped = OnlineBookSourceSwitch.mappedPosition(
                oldRefs: oldRefs, newRefs: newRefs, oldIndex: place.spineIndex, livePosition: place
            ) {
-            await positionStore.save(mapped, for: survivorID.uuidString)
+            // In the duplicate's offsets: a kept offset is carried as it was counted.
+            await positionStore.save(mapped, for: survivorID.uuidString, arrival: .resting,
+                                     offsetSpace: positionStore.offsetSpace(for: duplicateID.uuidString))
         }
         store.readerSettings.carrySettings(from: duplicateID, to: survivorID)
         // The versions kept beside the merged copy are the kept copy's now: deleting the merged
@@ -306,7 +308,8 @@ struct ShelfWorkMerger {
                 chapterIndex: mapped, chapterTitle: title, position: bookmark.position,
                 length: bookmark.length, kind: bookmark.kind, note: bookmark.note,
                 excerpt: bookmark.excerpt, id: bookmark.id, date: bookmark.date,
-                annotationStyle: bookmark.annotationStyle, annotationColor: bookmark.annotationColor
+                annotationStyle: bookmark.annotationStyle, annotationColor: bookmark.annotationColor,
+                offsetSpace: bookmark.offsetSpace
             )
         }
         return Bookmark(

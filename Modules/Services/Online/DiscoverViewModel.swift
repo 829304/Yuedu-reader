@@ -185,6 +185,7 @@ final class DiscoverViewModel: ObservableObject {
     /// deliberately outside the source variable JSON so nothing the source's JS reads
     /// changes. Keyed by bookSourceUrl to match the runtime variable store.
     private let filterKeysPrefix = "discover.filterKeys."
+    private let chosenValuesPrefix = "discover.chosenValues."
     nonisolated static let defaultDiscoverPlatform = "全部"
     private var loadItemsTask: Task<Void, Never>?
     /// Guards the one-shot "reset poisoned discover variable + reload" recovery so a source
@@ -454,11 +455,13 @@ final class DiscoverViewModel: ObservableObject {
         dict[filter.paramKey] = value
         rememberFilterKeys([filter.paramKey], for: source)
         var infoMapChoices = [filter.title: value]
+        var choices = [filter.paramKey: value]
 
         switch filter.paramKey {
         case "发现页类型":
             let platform = Self.discoverPlatform(for: value, dict: dict)
             dict["发现页来源"] = platform
+            choices["发现页来源"] = platform
             rememberFilterKeys(["发现页来源"], for: source)
             Self.setDiscoverPlatform(platform, forMode: value, in: &dict)
             // The platform menu shows its infoMap value first, so it moves with the variable.
@@ -472,12 +475,19 @@ final class DiscoverViewModel: ObservableObject {
         }
 
         writeVariableDict(dict, for: source)
+        // Legado runs the select's action, a function of the source's own that keeps the
+        // choice either in the variable or with `source.put`, where its rules read it back
+        // (`source.get`, LYC's `Get`). Not running it, store the choice in both places.
+        for (key, choice) in choices {
+            runtimeStore.setSourceValue(choice, for: source.bookSourceUrl, key: key)
+        }
+        rememberChosenValues(choices, for: source)
         if let index = filters.firstIndex(where: { $0.id == filter.id }) {
             filters[index].selected = value
         }
-        let choices = infoMapChoices
+        let infoMapWrites = infoMapChoices
         return Task { [weak self] in
-            for (title, choice) in choices {
+            for (title, choice) in infoMapWrites {
                 await DiscoverQuickActionRunner.setInfoMapValue(choice, forKey: title, source: source)
             }
             self?.reload()
@@ -674,9 +684,13 @@ final class DiscoverViewModel: ObservableObject {
         // cached while there was no token. Canonical JSON stays the fingerprint for
         // object variables so key order can't cause spurious misses.
         let variableDict = currentVariableDict(for: source)
-        let fingerprint = variableDict.isEmpty
+        let variableFingerprint = variableDict.isEmpty
             ? runtimeStore.sourceVariableJSON(for: source.bookSourceUrl)
             : Self.canonicalJSON(variableDict)
+        // What the login sheet stored with `source.put` counts as well: a discover rule may
+        // read it with `source.get`, and no live page may have heard it change.
+        let revision = runtimeStore.userValueRevision(for: source.bookSourceUrl)
+        let fingerprint = revision == 0 ? variableFingerprint : "\(variableFingerprint ?? "")#user\(revision)"
         return DiscoverKindsCache.key(
             sourceUrl: source.bookSourceUrl,
             exploreUrl: source.exploreUrl,
@@ -1136,6 +1150,17 @@ final class DiscoverViewModel: ObservableObject {
         UserDefaults.standard.stringArray(forKey: filterKeysStorageKey(for: source)) ?? []
     }
 
+    /// The value `selectFilter` last stored for `source.get` under each key.
+    private func chosenValues(for source: BookSource) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: chosenValuesPrefix + source.bookSourceUrl) as? [String: String] ?? [:]
+    }
+
+    private func rememberChosenValues(_ choices: [String: String], for source: BookSource) {
+        var known = chosenValues(for: source)
+        known.merge(choices) { _, new in new }
+        UserDefaults.standard.set(known, forKey: chosenValuesPrefix + source.bookSourceUrl)
+    }
+
     private func rememberFilterKeys(_ keys: [String], for source: BookSource) {
         let incoming = keys.filter { !$0.isEmpty }
         guard !incoming.isEmpty else { return }
@@ -1146,6 +1171,14 @@ final class DiscoverViewModel: ObservableObject {
         UserDefaults.standard.set(known, forKey: filterKeysStorageKey(for: source))
     }
 
+    #if DEBUG
+    /// The poisoned-filter reset `reload` runs, for the selected source.
+    func resetFilterValuesForTesting() -> Bool {
+        guard let source = selectedSource else { return false }
+        return resetDiscoverFilterValues(for: source)
+    }
+    #endif
+
     /// Drop the filter values the discover page owns for this source (the poisoned-`csh()`
     /// recovery in `reload()`). Returns whether anything changed, so the caller only
     /// re-fetches when a retry can actually produce a different result.
@@ -1153,21 +1186,47 @@ final class DiscoverViewModel: ObservableObject {
         let keys = knownFilterKeys(for: source)
         guard !keys.isEmpty else { return false }
         var dict = currentVariableDict(for: source)
-        var changed = false
+        // `selectFilter` stores each choice in the variable and for `source.get`. A value in the
+        // key/value store is the page's while it is still the one the page stored: the one it
+        // chose, or, for a choice an earlier build made, the copy of the variable's value the
+        // store took over (`keysCopiedFromVariable`). A value written since, or one the store
+        // held before beside the same value in the variable — a login script's own `source.put` /
+        // `java.put` under the same key — stays.
+        let chosen = chosenValues(for: source)
+        let copied = runtimeStore.keysCopiedFromVariable(for: source.bookSourceUrl)
+        let owned = keys.filter { key in
+            guard let stored = runtimeStore.sourceValue(for: source.bookSourceUrl, key: key) else { return false }
+            if let choice = chosen[key] { return stored == choice }
+            return copied.contains(key) && stored == dict[key] as? String
+        }
+        var changed = runtimeStore.removeSourceValues(owned, for: source.bookSourceUrl)
+        // Nothing stored under these keys is the page's now: a value the script puts next is its own.
+        UserDefaults.standard.set(chosen.filter { !keys.contains($0.key) }, forKey: chosenValuesPrefix + source.bookSourceUrl)
+        var variableChanged = false
         for key in keys where dict[key] != nil {
             dict.removeValue(forKey: key)
+            variableChanged = true
+        }
+        if variableChanged {
+            writeVariableDict(dict, for: source)
             changed = true
         }
-        guard changed else { return false }
-        writeVariableDict(dict, for: source)
-        return true
+        return changed
     }
 
     private func repairHardcodedDiscoverSourceIfNeeded(for source: BookSource) {
-        let dict = currentVariableDict(for: source)
-        let repaired = Self.repairHardcodedDiscoverSource(in: dict)
-        guard Self.canonicalJSON(dict) != Self.canonicalJSON(repaired) else { return }
+        guard let repaired = Self.repairHardcodedDiscoverSource(in: currentVariableDict(for: source)) else { return }
         writeVariableDict(repaired, for: source)
+        // The key/value store took over the old 番茄 with the variable's other strings
+        // (`splitKeyValuesFromVariable`); a rule that reads it with `source.get` gets the repair
+        // too, while it still holds that 番茄.
+        let key = "发现页来源"
+        if runtimeStore.sourceValue(for: source.bookSourceUrl, key: key) == "番茄",
+           let platform = repaired[key] as? String {
+            runtimeStore.setSourceValue(platform, for: source.bookSourceUrl, key: key)
+            // Still the page's value, for a reset to clear.
+            rememberChosenValues([key: platform], for: source)
+        }
     }
 
     /// Older builds mirrored the source JS too literally and persisted
@@ -1175,8 +1234,9 @@ final class DiscoverViewModel: ObservableObject {
     /// actually chose for this 类型 — their discover pick (app-private memory), else
     /// the 默认搜索网站 they set in the source's own settings page (`更多设置[类型]`).
     /// A discover pick of 番茄 lands in memory, so a deliberate 番茄 is never rewritten.
-    nonisolated static func repairHardcodedDiscoverSource(in dict: [String: Any]) -> [String: Any] {
-        guard (dict["发现页来源"] as? String) == "番茄" else { return dict }
+    /// Nil when there is nothing to repair, so a reload serializes nothing.
+    nonisolated static func repairHardcodedDiscoverSource(in dict: [String: Any]) -> [String: Any]? {
+        guard (dict["发现页来源"] as? String) == "番茄" else { return nil }
 
         let moreSettings = (dict["更多设置"] as? [String: Any]) ?? [:]
         let memory = (dict[discoverPlatformMemoryKey] as? [String: Any]) ?? [:]
@@ -1188,7 +1248,7 @@ final class DiscoverViewModel: ObservableObject {
         }
         guard let saved = nonEmptyString(memory[mode]) ?? configured,
               saved != "番茄"
-        else { return dict }
+        else { return nil }
 
         var repaired = dict
         repaired["发现页来源"] = saved

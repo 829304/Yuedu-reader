@@ -14,7 +14,6 @@ import SwiftUI
 struct LibraryTabRoot: View {
     @ObservedObject var browser: BrowserState
     @EnvironmentObject private var store: BookStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var availability = PublicLibraryAvailability.shared
     @ObservedObject private var connections = RemoteLibraryConnectionStore.shared
     /// Only its publisher is received; the source list is cached in `exploreSources`.
@@ -22,10 +21,6 @@ struct LibraryTabRoot: View {
     @ObservedObject private var aozora = AozoraCatalogStore.shared
     @ObservedObject private var rss = RSSStore.shared
     @ObservedObject private var modules = RuleModuleLibrary.shared
-    @AppStorage(ExploreSettings.showsGridKey) private var showsGrid = true
-    @AppStorage(ExploreSettings.gridColumnCountKey) private var gridColumnCount = ExploreGridDensity.default.rawValue
-    /// The first-launch card saying what moved here (maintainer's choice, 2026-10-13).
-    @AppStorage(Self.noticeDismissedKey) private var noticeDismissed = false
 
     @State private var path = NavigationPath()
     @State private var browserEntry: BrowserEntryPresentation?
@@ -65,9 +60,7 @@ struct LibraryTabRoot: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.xl) {
                     if trimmedQuery.isEmpty {
-                        if !noticeDismissed {
-                            notice
-                        }
+                        LibraryTabNotice()
                         RuleModuleSection(library: modules) { key, layout in
                             publicLibraryTile(key, layout: layout)
                         }
@@ -87,7 +80,7 @@ struct LibraryTabRoot: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DSSpacing.lg)
                 .padding(.vertical, DSSpacing.sm)
-                .animation(reduceMotion ? nil : DSAnimation.standard, value: showsGrid)
+                .modifier(LibraryLayoutAnimation())
                 .rootTabTitleScrollAnchor()
             }
             .overlay {
@@ -109,7 +102,10 @@ struct LibraryTabRoot: View {
                 // The published value: the publisher sends before the store holds it.
                 SourcePerfTrace.span("library.sourceGroups", "\(library.count) sources", thresholdMs: 5) {
                     exploreSources = DiscoverViewModel.exploreSources(in: library)
-                    sourceGroups = LibrarySourceGroups.groups(of: exploreSources)
+                    let groups = LibrarySourceGroups.groups(of: exploreSources)
+                    // Set only when they differ: SwiftUI may take an equal copy for a new value,
+                    // and every group's card is made again.
+                    if groups != sourceGroups { sourceGroups = groups }
                 }
             }
             .bookSourceActionSheets(sheet: $sourceActionSheet)
@@ -144,9 +140,7 @@ struct LibraryTabRoot: View {
             }
             .environmentObject(store)
         }
-        .environment(\.openPublicLibraryBooks) { selection in
-            if let book = selection.selectedBook { path.append(WorkDetailRoute(book)) }
-        }
+        .environment(\.openPublicLibraryBooks, .onto($path))
         .environment(\.explorePush, .onto($path, store: store))
         // A source's discover page and a module's page searched from their own corner (2026-11-26).
         .environment(\.offersPageSearch, true)
@@ -234,7 +228,15 @@ struct LibraryTabRoot: View {
     /// drag sequence eager against 2926 lazy — CA commit 2250 against 1420 — with no view body
     /// running: it is SwiftUI keeping each card's geometry current as the page moves
     /// (`LibraryScrollProfilingUITests`, 2026-11-09). `testSourcesByGroup` passes lazy on iOS
-    /// 17.5, 18.6 and 26.5. Lay out lazily everywhere once it passes lazy on iOS 27 too.
+    /// 17.5, 18.6 and 26.5, `testEveryGroupIsReachedAsThePageScrolls` on 17.5.
+    ///
+    /// Eager, the cards come in batches (`LibrarySourceGroupCards`): made all together, 600 groups
+    /// held the main thread 830–1000 ms on the first open on the iOS 27.2 simulator (Crashlytics
+    /// f851b056), against ~340 for the first batch and 23–56 for each later one, the last card in
+    /// 1.4 s after the tap. Lazy was tried there again (2026-12-23) and `testSourcesByGroup` passes, but of
+    /// 40 groups the eighth row was on screen and not in the tree, with the notice closed; a lazy
+    /// stack of eager rows missed the same row. Lay out lazily everywhere once
+    /// `testEveryGroupIsReachedAsThePageScrolls` passes lazy on iOS 27 too.
     private static var groupsLaidOutAtOnce: Bool {
         if #available(iOS 27.0, *) { return true }
         return false
@@ -250,24 +252,8 @@ struct LibraryTabRoot: View {
                 .accessibilityLabel(localized("管理來源配置"))
                 .accessibilityIdentifier("library.sources")
             } content: { layout in
-                NavigationLink(value: ExploreNavigationRoute.sources(group: nil)) {
-                    ExploreEntryLabel(title: localized("所有來源配置"), artwork: .source, layout: layout,
-                                      corner: .count(exploreSources.count))
-                }
-                .buttonStyle(ExploreTileButtonStyle())
-                .accessibilityLabel(localized("所有來源配置"))
-                .accessibilityValue(String(format: localized("%d 個來源配置"), exploreSources.count))
-                .accessibilityIdentifier("library.sources.all")
-                ForEach(sourceGroups) { group in
-                    NavigationLink(value: ExploreNavigationRoute.sources(group: group.name)) {
-                        ExploreEntryLabel(title: group.name, artwork: .neutral("folder.fill"), layout: layout,
-                                          corner: .count(group.count))
-                    }
-                    .buttonStyle(ExploreTileButtonStyle())
-                    .accessibilityLabel(group.name)
-                    .accessibilityValue(String(format: localized("%d 個來源配置"), group.count))
-                    .accessibilityIdentifier("library.group.\(group.name)")
-                }
+                LibrarySourceGroupCards(sourceCount: exploreSources.count, groups: sourceGroups, layout: layout,
+                                        arrivesInBatches: Self.groupsLaidOutAtOnce)
             }
         }
     }
@@ -319,9 +305,33 @@ struct LibraryTabRoot: View {
         default: label
         }
     }
+}
 
-    /// Where sources are, until the reader closes it: listed here, added in 設定 (maintainer,
-    /// 2026-10-27). It first said what had moved here from 設定 and the RSS tab.
+/// The cards' move between 格狀 and the list. It reads the setting here, not on the page: a write
+/// to `UserDefaults`, whatever its key, may run the body that holds an `@AppStorage` again, and
+/// a sync writes many.
+private struct LibraryLayoutAnimation: ViewModifier {
+    @AppStorage(ExploreSettings.showsGridKey) private var showsGrid = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : DSAnimation.standard, value: showsGrid)
+    }
+}
+
+/// Where sources are, until the reader closes it: listed here, added in 設定 (maintainer,
+/// 2026-10-27). The first-launch card (maintainer's choice, 2026-10-13), it first said what had
+/// moved here from 設定 and the RSS tab. Its setting is read here, not on the page
+/// (`LibraryLayoutAnimation`).
+private struct LibraryTabNotice: View {
+    @AppStorage(LibraryTabRoot.noticeDismissedKey) private var dismissed = false
+
+    var body: some View {
+        if !dismissed {
+            notice
+        }
+    }
+
     private var notice: some View {
         HStack(alignment: .top, spacing: DSSpacing.md) {
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
@@ -335,7 +345,7 @@ struct LibraryTabRoot: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             Button {
-                noticeDismissed = true
+                dismissed = true
             } label: {
                 Image(systemName: "xmark")
                     .font(DSFont.footnote.weight(.semibold))

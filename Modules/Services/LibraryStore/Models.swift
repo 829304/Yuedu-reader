@@ -40,6 +40,10 @@ struct Bookmark: Identifiable, Codable, Equatable {
     /// The TXT chapter index its place counts in (`TXTIndexIdentity`); nil for one saved
     /// before places were stamped, and for a book that is not a TXT. Encoded only when present.
     var txtIndex: String?
+    /// The text its place counts in where a book's chapters moved from the legacy engine's
+    /// string to the browser engine's text (`OffsetSpace`); nil for one the legacy engine saved,
+    /// and for a book that never moved. Encoded only when present.
+    var offsetSpace: Int?
 
     init(
         chapterIndex: Int,
@@ -54,7 +58,8 @@ struct Bookmark: Identifiable, Codable, Equatable {
         annotationStyle: AnnotationStyle? = nil,
         annotationColor: AnnotationColor? = nil,
         textVersion: Int? = nil,
-        txtIndex: String? = nil
+        txtIndex: String? = nil,
+        offsetSpace: Int? = nil
     ) {
         self.id = id
         self.chapterIndex = chapterIndex
@@ -69,6 +74,7 @@ struct Bookmark: Identifiable, Codable, Equatable {
         self.annotationColor = annotationColor
         self.textVersion = textVersion
         self.txtIndex = txtIndex
+        self.offsetSpace = offsetSpace
     }
 
     /// Whether its place is one this device's reader can show: in the converted text it reads
@@ -78,6 +84,9 @@ struct Bookmark: Identifiable, Codable, Equatable {
         ConvertedTextVersions.shared.indexesReadText(textVersion, bookId: bookId.uuidString)
             && !TXTIndexIdentities.shared.isApart(self, bookId: bookId.uuidString)
     }
+
+    /// How much of a highlight's text its excerpt keeps, in characters.
+    static let highlightExcerptLength = 80
 
     /// 書籤卡片摘錄的字數上限。卡片給摘錄兩行，而章首那一頁的開頭是排進版面的
     /// 章名、顯示時會被 `ReaderBookmarkExcerpt.body(of:chapterTitle:)` 去掉，
@@ -106,7 +115,7 @@ struct Bookmark: Identifiable, Codable, Equatable {
         case id, chapterIndex, chapterTitle, position, length, kind, date, note, excerpt
         case spineIndex, charOffset, pageIndex
         case annotationStyle, annotationColor
-        case textVersion, txtIndex
+        case textVersion, txtIndex, offsetSpace
     }
 
     init(from decoder: Decoder) throws {
@@ -130,6 +139,13 @@ struct Bookmark: Identifiable, Codable, Equatable {
         annotationColor = try? c.decode(AnnotationColor.self, forKey: .annotationColor)
         textVersion = try? c.decode(Int.self, forKey: .textVersion)
         txtIndex = try? c.decode(String.self, forKey: .txtIndex)
+        do {
+            offsetSpace = try c.decodeIfPresent(Int.self, forKey: .offsetSpace)
+        } catch {
+            // Read as unstamped, which is what every record was before the stamp.
+            AppLogger.sync("Bookmark offsetSpace unreadable id=\(id)", error: error)
+            offsetSpace = nil
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -147,7 +163,16 @@ struct Bookmark: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(annotationColor, forKey: .annotationColor)
         try c.encodeIfPresent(textVersion, forKey: .textVersion)
         try c.encodeIfPresent(txtIndex, forKey: .txtIndex)
+        try c.encodeIfPresent(offsetSpace, forKey: .offsetSpace)
     }
+}
+
+/// The text a saved place counts characters in, where a book's chapters moved from one
+/// engine's text to another's (PLAN 3-5).
+enum OffsetSpace {
+    /// The browser engine's source text (`BrowserChapterLayout.sourceText`). An online or
+    /// Markdown chapter's place without it is the legacy engine's, moved once (`LegacyBookmarks`).
+    static let browserText = 1
 }
 
 extension Array where Element == Bookmark {
@@ -216,6 +241,43 @@ extension ReadingBook {
     /// iPhone, and it overwrote it (feedback #6). Only what the reader did belongs in the hash.
     func strippedForSync() -> ReadingBook {
         withoutTableOfContents().withDeviceLocalState(of: nil)
+    }
+
+    /// The value the sync hash is computed from: `strippedForSync()` without the bookmarks'
+    /// `offsetSpace`. A build that does not know the stamp uploads the book without it, and seen
+    /// in the hash that would read as an edit: taken, the stamps would be put back here
+    /// (`keepingBookmarkStamps(of:)`), and the book uploaded again on every round with that
+    /// build. A bookmark is stamped only as it moves or is made, which the hash sees. The stamps
+    /// still upload.
+    func hashedForSync() -> ReadingBook {
+        var copy = strippedForSync()
+        guard copy.bookmarks.contains(where: { $0.offsetSpace != nil }) else { return copy }
+        copy.bookmarks = copy.bookmarks.map { bookmark in
+            var unstamped = bookmark
+            unstamped.offsetSpace = nil
+            return unstamped
+        }
+        return copy
+    }
+
+    /// This book, arrived from a sync, with the stamps of `local`'s bookmarks put back on the
+    /// same bookmarks where they arrived without one: same id, place and length. A build that
+    /// does not know `offsetSpace` drops it when it uploads the book, and a bookmark that lost
+    /// its stamp is read as one saved in the legacy engine's offsets (`LegacyBookmarks`).
+    /// Delete once no build from before 3-5 (2026-12) syncs.
+    func keepingBookmarkStamps(of local: ReadingBook) -> ReadingBook {
+        let stamped = Dictionary(local.bookmarks.filter { $0.offsetSpace != nil }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        guard !stamped.isEmpty else { return self }
+        var copy = self
+        copy.bookmarks = bookmarks.map { bookmark in
+            guard bookmark.offsetSpace == nil, let mine = stamped[bookmark.id], mine.position == bookmark.position,
+                  mine.length == bookmark.length else { return bookmark }
+            var kept = bookmark
+            kept.offsetSpace = mine.offsetSpace
+            return kept
+        }
+        return copy
     }
 
     /// This book with the state each device keeps for itself taken from `local`, the record this
@@ -608,6 +670,34 @@ extension ReadingBook {
             return .epub
         }
         return contentPipelineKind
+    }
+
+    /// The offset space this book's reading places and bookmarks are counted in now, stamped on
+    /// each one saved or made (`OffsetSpace`): the browser engine's text, for a book whose places
+    /// the legacy engine saved before (an online book; a local TXT or Markdown one, PLAN 4-1,
+    /// 4-2). Nil for every other book: its offsets never moved engines, or moved by a rule of
+    /// their own (an EPUB's pictures, `PictureOffsetMigration`).
+    var currentOffsetSpace: Int? {
+        if isOnline { return resolvedPipelineKind == .html ? OffsetSpace.browserText : nil }
+        return resolvedPipelineKind == .txt ? OffsetSpace.browserText : nil
+    }
+
+    /// The bookmarks a page of this book compares with and changes by range: those whose place
+    /// counts in the text on it (`Bookmark.indexesReadText`), moved already where the book's
+    /// places moved engines (`LegacyBookmarks`). One still in the legacy engine's offsets marks
+    /// other words than the page has there: a highlight made on the page would merge with it or
+    /// replace it, and the passage it marked would be gone. The list shows every bookmark.
+    var bookmarksOnPages: [Bookmark] {
+        let readable = bookmarks.indexingReadText(of: id)
+        guard let currentOffsetSpace else { return readable }
+        return readable.filter { $0.offsetSpace == currentOffsetSpace }
+    }
+
+    /// A local Markdown file: read as TXT's kind, laid out from its own sections.
+    var isMarkdown: Bool {
+        guard !isOnline, resolvedPipelineKind == .txt else { return false }
+        let filename = contentFilename.lowercased()
+        return filename.hasSuffix(".md") || filename.hasSuffix(".markdown")
     }
 
     var allowsUserSelectedReaderFont: Bool {

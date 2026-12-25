@@ -50,7 +50,7 @@ struct EPUBAutoRoutingTests {
         }
         #expect(tile.chapter.document.sourceText.contains("Simple prose paragraph."))
         #expect(scrollEngine.chunkIndex(forChapter: 0, charOffset: 0) == 0)
-        let controller = CoreTextCollectionScrollViewController(engine: scrollEngine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: scrollEngine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 0, backgroundColor: .white)
         controller.loadViewIfNeeded()
         controller.view.frame = CGRect(x: 0, y: 0, width: 344, height: 480)
@@ -66,8 +66,9 @@ struct EPUBAutoRoutingTests {
         // The view may sit in a clip container that lets glyph ink bleed past the
         // tile; what must hold is where it is in the cell.
         #expect(cell.interactiveView.convert(cell.interactiveView.bounds, to: cell.contentView).minX == 12)
-        #expect(collection.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }
-            .contains { $0.minimumPressDuration == 0.4 && $0.delegate === controller } == true)
+        // Selection belongs to the tile's page view, which carries its own edit menu.
+        #expect(cell.interactiveView.textInteraction != nil)
+        #expect(cell.interactiveView.interactions.contains { $0 is UIEditMenuInteraction })
         let settings = ReaderRenderSettings(theme: "test", textColor: .red, backgroundColor: .white,
             fontSize: 17, lineHeightMultiple: 1.5, lineSpacing: 0, paragraphSpacing: 8,
             letterSpacing: 0, marginH: 0, marginV: 0, footerHeight: 0, contentInsets: .zero)
@@ -117,9 +118,11 @@ struct EPUBAutoRoutingTests {
         }
     }
 
+    /// A grid is what admission reports: both modes lay the chapter out on the browser
+    /// engine, its content kept (both handed it to the legacy engine until then).
     @Test func unsupportedChapterUsesTheSameAutoDecisionInBothModes() async throws {
         var entries = EPUBTestFixtures.proseSmoke().entries
-        entries["OPS/chapter1.xhtml"] = Data("<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='display:flex'><p>Retained content.</p></div></body></html>".utf8)
+        entries["OPS/chapter1.xhtml"] = Data("<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='display:grid'><p>Retained content.</p></div></body></html>".utf8)
         let session = try await PublicationSession.open(sourceURL: EPUBTestFixtures.makeArchive(entries: entries))
         let renderer = EPUBPageRenderer()
         let bookID = UUID().uuidString
@@ -127,12 +130,16 @@ struct EPUBAutoRoutingTests {
             renderSize: CGSize(width: 320, height: 480), settings: EPUBTestFixtures.renderSettings())
         let engine = try #require(renderer.engine as? BrowserLayoutPageEngine)
         for await ready in renderer.$isCoreTextReady.values where ready { break }
-        #expect(engine.choice(for: 0)?.isBrowser == false)
+        await engine.preloadChapter(at: 0)
+        #expect(engine.choice(for: 0)?.isBrowser == true)
+        #expect(engine.chapterText(forSpine: 0)?.contains("Retained content.") == true)
         let scroll = try #require(renderer.scrollEngine)
         await scroll.start(initialChapter: 0, contentWidth: 320, viewportExtent: 480, loadAdjacentChapters: false)
-        let item = try #require(scroll.chunks.first)
-        #expect(item.legacyChunk != nil)
-        #expect(item.attributedString.string.contains("Retained content."))
+        guard case .browser(let tile)? = scroll.chunks.first else {
+            Issue.record("expected a browser scroll tile, got \(String(describing: scroll.chunks.first))")
+            return
+        }
+        #expect(tile.chapter.document.sourceText.contains("Retained content."))
     }
 
 }

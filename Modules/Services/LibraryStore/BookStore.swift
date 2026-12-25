@@ -51,6 +51,11 @@ class BookStore: @MainActor ObservableObject {
     /// Every refresh that moved chapters to other indices. An event, not state: the full-screen
     /// reader does not observe the store, so it takes this with `onReceive`.
     let chapterRenumberings = PassthroughSubject<ChapterRenumbering, Never>()
+    /// A book's saved place was written: by the reader leaving it, by 換源, or by a refresh that
+    /// moved its chapters. The file is written after the shelf is told of the progress, or with no
+    /// progress to tell, so what the shelf shows of the place itself, its unread chapters, waits
+    /// for this.
+    let readingPlaceWritten = PassthroughSubject<UUID, Never>()
     var records: [ReadingBook] {
         get { recordStorage.values }
         set { replaceRecords(newValue) }
@@ -645,6 +650,24 @@ class BookStore: @MainActor ObservableObject {
         saveMeta()
     }
 
+    /// Pins or unpins several books in one pass and saves once. The last of `bookIds` comes out
+    /// on top, as pinning them one after another leaves them.
+    func setPinned(_ pinned: Bool, bookIds: [UUID]) {
+        let now = Date()
+        let order = Dictionary(bookIds.enumerated().map { ($1, $0) }, uniquingKeysWith: { _, last in last })
+        var updated = records
+        var changed = false
+        for index in updated.indices {
+            guard let place = order[updated[index].id], updated[index].isPinned != pinned else { continue }
+            // Backwards from now: a millisecond apart, none in the future.
+            updated[index].pinnedAt = pinned ? now.addingTimeInterval(Double(place + 1 - bookIds.count) / 1000) : nil
+            changed = true
+        }
+        guard changed else { return }
+        records = updated
+        saveMeta()
+    }
+
     /// The audiobook player's play mode for this book (legado-E / MD3 `Book.setPlayMode`).
     func setAudioPlayMode(bookId: UUID, mode: AudiobookPlayMode) {
         guard let idx = records.firstIndex(where: { $0.id == bookId }),
@@ -777,10 +800,13 @@ class BookStore: @MainActor ObservableObject {
         if bookmark.txtIndex == nil {
             bookmark.txtIndex = TXTIndexIdentities.shared.stamp(for: bookId.uuidString)
         }
+        if bookmark.offsetSpace == nil {
+            bookmark.offsetSpace = records[idx].currentOffsetSpace
+        }
         // Prevent duplicate bookmarks at the same stable position.
         // Top-bar bookmarks write chapter-start positions, so they share one per chapter.
         // One of another text version or chapter index stands at other words: no duplicate of it.
-        if records[idx].bookmarks.indexingReadText(of: bookId).contains(where: { $0.hasSameStableLocation(as: bookmark) }) { return }
+        if records[idx].bookmarksOnPages.contains(where: { $0.hasSameStableLocation(as: bookmark) }) { return }
         records[idx].bookmarks.append(bookmark)
         records[idx].bookmarks = records[idx].bookmarks.sortedByStablePosition()
         saveMeta()
@@ -796,7 +822,7 @@ class BookStore: @MainActor ObservableObject {
     /// mark other words, and belong to no page here.
     func pageBookmarks(bookId: UUID, in range: ReaderPageBookmarkRange) -> [Bookmark] {
         guard let book = records.first(where: { $0.id == bookId }) else { return [] }
-        return range.pageBookmarks(in: book.bookmarks.indexingReadText(of: bookId))
+        return range.pageBookmarks(in: book.bookmarksOnPages)
     }
 
     /// 一頁一個書籤：這頁沒有就加一個（位置記在頁首），已經有就把整頁範圍內的書籤都移除。
@@ -810,7 +836,7 @@ class BookStore: @MainActor ObservableObject {
         range: ReaderPageBookmarkRange, excerpt: String
     ) -> Bool {
         guard let idx = records.firstIndex(where: { $0.id == bookId }) else { return false }
-        let existing = range.pageBookmarks(in: records[idx].bookmarks.indexingReadText(of: bookId))
+        let existing = range.pageBookmarks(in: records[idx].bookmarksOnPages)
         if existing.isEmpty {
             records[idx].bookmarks.append(Bookmark(
                 chapterIndex: chapterIndex,
@@ -818,7 +844,8 @@ class BookStore: @MainActor ObservableObject {
                 position: range.bookmarkPosition,
                 excerpt: excerpt,
                 textVersion: ConvertedTextVersions.shared.version(for: bookId.uuidString),
-                txtIndex: TXTIndexIdentities.shared.stamp(for: bookId.uuidString)
+                txtIndex: TXTIndexIdentities.shared.stamp(for: bookId.uuidString),
+                offsetSpace: records[idx].currentOffsetSpace
             ))
             records[idx].bookmarks = records[idx].bookmarks.sortedByStablePosition()
             saveMeta()
@@ -853,7 +880,7 @@ class BookStore: @MainActor ObservableObject {
         guard let book = records.first(where: { $0.id == bookId }) else { return nil }
         let start = range.location
         let end = range.location + range.length
-        return book.bookmarks.indexingReadText(of: bookId).first { bm in
+        return book.bookmarksOnPages.first { bm in
             guard bm.kind == .underline || bm.kind == .highlight else { return false }
             guard bm.position.spineIndex == spineIndex else { return false }
             return bm.position.charOffset <= start
@@ -871,7 +898,7 @@ class BookStore: @MainActor ObservableObject {
     }
 
     func isBookmark(bookId: UUID, position: CoreTextReadingPosition) -> Bool {
-        records.first(where: { $0.id == bookId })?.bookmarks.indexingReadText(of: bookId).contains(where: {
+        records.first(where: { $0.id == bookId })?.bookmarksOnPages.contains(where: {
             $0.position == position
         }) ?? false
     }
@@ -1012,99 +1039,135 @@ class BookStore: @MainActor ObservableObject {
     }
 
     func delete(bookId: UUID) {
+        delete(bookIds: [bookId])
+    }
+
+    /// Deletes several books at once: one pass over the shelf, one publish, one save. One by
+    /// one, each book searched the shelf, published it and queued a write of all of it.
+    func delete(bookIds: [UUID]) {
+        guard !bookIds.isEmpty else { return }
         // The versions kept beside a shelf book (`ShelfVersionSwitch`) are the same work, and only
         // its 換源 lists them: deleting the book deletes them. A merge relinks them first
         // (`ShelfWorkMerger.absorb`).
-        for version in records where version.versionOf == bookId {
-            delete(bookId: version.id)
+        var versions: [UUID: [UUID]] = [:]
+        for record in records {
+            if let shelved = record.versionOf { versions[shelved, default: []].append(record.id) }
         }
+        var doomed = Set(bookIds)
+        var unvisited = bookIds
+        while let id = unvisited.popLast() {
+            for version in versions[id] ?? [] where doomed.insert(version).inserted { unvisited.append(version) }
+        }
+        let doomedIds = doomed
         #if os(iOS)
         // The AI and 朗讀 features keep data per book; the Mac app has neither yet.
         Task { @MainActor in
-            do { try await AICharacterMemoryService.shared.clear(book: bookId) }
-            catch { AppLogger.error("Character memory cleanup failed") }
+            for id in doomedIds {
+                do { try await AICharacterMemoryService.shared.clear(book: id) }
+                catch { AppLogger.error("Character memory cleanup failed") }
+            }
         }
         #endif
-        if let idx = records.firstIndex(where: { $0.id == bookId }) {
-            let book = records[idx]
+        // A version before the book it belongs to, so the book's own read is the one kept.
+        let books = records.filter { doomedIds.contains($0.id) }
+        let isVersion = { (book: ReadingBook) in book.versionOf.map(doomedIds.contains) ?? false }
+        for book in books.filter(isVersion) + books.filter({ !isVersion($0) }) {
             recordOffShelfRead(book)
-            if book.remoteSource != nil {
-                // Removing a remote shelf reference keeps the same reading record
-                // and explicit offline copy available from its library detail.
-                records[idx].isInBookshelf = false
-                persistReadingRecords()
-                saveMetaImmediately()
-                return
-            }
-            if book.isOnline {
-                // Delete cache directory
-                let cacheDir = StorageLocations.onlineCache.appendingPathComponent(bookId.uuidString)
-                do {
-                    try FileManager.default.removeItem(at: cacheDir)
-                } catch {
-                    AppLogger.cache("Failed to remove cache directory \(cacheDir): \(error)")
-                }
-            } else {
-                do {
-                    let fileUrl = documentsURL(for: book.contentFilename)
-                    try FileManager.default.removeItem(at: fileUrl)
-                } catch {
-                    AppLogger.cache("Failed to remove document file \(book.contentFilename): \(error)")
-                }
-                // A book converted at import keeps its original beside the EPUB.
-                if let original = book.convertedOriginalFilename {
-                    do {
-                        try FileManager.default.removeItem(at: documentsURL(for: original))
-                    } catch {
-                        AppLogger.cache("Failed to remove the converted book's original \(original): \(error)")
-                    }
-                }
-                #if os(iOS)
-                // Manga and TXT books are not on the Mac yet.
-                if book.resolvedPipelineKind == .manga || book.resolvedPipelineKind == .fixedPage {
-                    // Pages extracted at import by builds up to 2.0.7, if this book has any.
-                    LocalMangaArchive.removeLegacyExtractedPages(bookId: book.id)
-                }
-                TXTChapterParser.deleteCachedIndexes(bookId: bookId)
-                #endif
-                // Also delete EPUB font resource directory
-                if book.isLegacyParsedEPUB {
-                    let assetsDir = book.contentFilename.replacingOccurrences(
-                        of: "_epub.json", with: "_epub_assets")
-                    do {
-                        let assetsUrl = documentsURL(for: assetsDir)
-                        try FileManager.default.removeItem(at: assetsUrl)
-                    } catch {
-                        AppLogger.cache("Failed to remove assets directory \(assetsDir): \(error)")
-                    }
-                }
-            }
-            readerSettings.removeSettings(for: bookId)
+        }
+        // Removing a remote shelf reference keeps the same reading record
+        // and explicit offline copy available from its library detail.
+        let unshelved = Set(books.filter { $0.remoteSource != nil }.map(\.id))
+        let removed = books.filter { $0.remoteSource == nil }
+        let removedIds = Set(removed.map(\.id))
+        guard !books.isEmpty else { return }
+        for book in removed {
+            removeFiles(of: book)
             // legado's chapters go with their book (`ForeignKey.CASCADE`); so does the list here.
-            chapterStore.removeChapters(for: bookId)
-            importedMetadata.remove(copyID: bookId)
-            #if os(iOS)
-            // The 多角色朗讀 cast is keyed by book id and would otherwise outlive the book.
-            let globalSettings = GlobalSettings.shared
-            let remainingRoleVoices = TTSRoleVoiceCast.clearing(bookID: bookId, in: globalSettings.ttsRoleVoices)
+            chapterStore.removeChapters(for: book.id)
+            importedMetadata.remove(copyID: book.id)
+        }
+        readerSettings.removeSettings(for: removedIds)
+        #if os(iOS)
+        // The 多角色朗讀 cast is keyed by book id and would otherwise outlive the book.
+        let globalSettings = GlobalSettings.shared
+        if !globalSettings.ttsRoleVoices.isEmpty {
+            let remainingRoleVoices = removedIds.reduce(globalSettings.ttsRoleVoices) {
+                TTSRoleVoiceCast.clearing(bookID: $1, in: $0)
+            }
             if remainingRoleVoices.count != globalSettings.ttsRoleVoices.count {
                 globalSettings.ttsRoleVoices = remainingRoleVoices
             }
-            // So is the AI's analysis of its chapters and the voices it picked.
-            Task { @MainActor in await AIDialogueCastService.shared.clear(book: bookId) }
-            // Nothing draws this book's covers any more: release their bitmaps. The
-            // files themselves stay where deletion has always left them. The Mac app does
-            // not draw covers through this pipeline yet (Technotes/MacAppPlan-2026-12-14.md).
-            let coverSources = [book.coverImagePath, book.originalCoverImagePath]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .map { CoverImageSource.bookCover(filename: $0) }
-            CoverImagePipeline.shared.invalidate(Set(coverSources))
-            #endif
-            records.remove(at: idx)
-            // Its files are gone already: a debounced save lost to an app kill brought the
-            // record back with nothing behind it.
-            saveMetaImmediately()
+        }
+        // So is the AI's analysis of its chapters and the voices it picked.
+        Task { @MainActor in
+            for id in removedIds { await AIDialogueCastService.shared.clear(book: id) }
+        }
+        // Nothing draws these books' covers any more: release their bitmaps. The
+        // files themselves stay where deletion has always left them. The Mac app does
+        // not draw covers through this pipeline yet (Technotes/MacAppPlan-2026-12-14.md).
+        let coverSources = removed.flatMap { [$0.coverImagePath, $0.originalCoverImagePath] }
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .map { CoverImageSource.bookCover(filename: $0) }
+        CoverImagePipeline.shared.invalidate(Set(coverSources))
+        #endif
+        records = records.compactMap { record in
+            if removedIds.contains(record.id) { return nil }
+            guard unshelved.contains(record.id) else { return record }
+            var kept = record
+            kept.isInBookshelf = false
+            return kept
+        }
+        if !unshelved.isEmpty { persistReadingRecords() }
+        // Their files are gone already: a debounced save lost to an app kill brought the
+        // records back with nothing behind them.
+        saveMetaImmediately()
+    }
+
+    /// The files a deleted book leaves on this device.
+    private func removeFiles(of book: ReadingBook) {
+        if book.isOnline {
+            // Delete cache directory
+            let cacheDir = StorageLocations.onlineCache.appendingPathComponent(book.id.uuidString)
+            do {
+                try FileManager.default.removeItem(at: cacheDir)
+            } catch {
+                AppLogger.cache("Failed to remove cache directory \(cacheDir): \(error)")
+            }
+            return
+        }
+        do {
+            let fileUrl = documentsURL(for: book.contentFilename)
+            try FileManager.default.removeItem(at: fileUrl)
+        } catch {
+            AppLogger.cache("Failed to remove document file \(book.contentFilename): \(error)")
+        }
+        // A book converted at import keeps its original beside the EPUB.
+        if let original = book.convertedOriginalFilename {
+            do {
+                try FileManager.default.removeItem(at: documentsURL(for: original))
+            } catch {
+                AppLogger.cache("Failed to remove the converted book's original \(original): \(error)")
+            }
+        }
+        #if os(iOS)
+        // Manga and TXT books are not on the Mac yet.
+        if book.resolvedPipelineKind == .manga || book.resolvedPipelineKind == .fixedPage {
+            // Pages extracted at import by builds up to 2.0.7, if this book has any.
+            LocalMangaArchive.removeLegacyExtractedPages(bookId: book.id)
+        }
+        TXTChapterParser.deleteCachedIndexes(bookId: book.id)
+        #endif
+        // Also delete EPUB font resource directory
+        if book.isLegacyParsedEPUB {
+            let assetsDir = book.contentFilename.replacingOccurrences(
+                of: "_epub.json", with: "_epub_assets")
+            do {
+                let assetsUrl = documentsURL(for: assetsDir)
+                try FileManager.default.removeItem(at: assetsUrl)
+            } catch {
+                AppLogger.cache("Failed to remove assets directory \(assetsDir): \(error)")
+            }
         }
     }
 

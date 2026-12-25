@@ -4,7 +4,7 @@ import Testing
 import UIKit
 @testable import yuedu_app
 
-/// Mock resource provider + mock attributed-string builder for engine tests.
+/// Mock resource provider for engine tests.
 @MainActor
 final class MockBrowserLayoutResource: BrowserLayoutResourceProviding {
     struct Chapter {
@@ -16,22 +16,39 @@ final class MockBrowserLayoutResource: BrowserLayoutResourceProviding {
 
     var chapters: [Chapter]
     var failChapterHTML: Set<Int> = []
+    /// Chapters whose content has not arrived (an online chapter not downloaded yet).
+    var pendingChapterHTML: Set<Int> = []
+    /// Called after each read is counted, before it answers: a test changes what later reads see.
+    var onChapterHTMLRead: ((Int) -> Void)?
+    /// Awaited after `onChapterHTMLRead`, before the read answers: a test holds a read in flight.
+    /// The held read answers with what the resource had when it started.
+    var holdChapterHTMLRead: ((Int) async -> Void)?
     /// Every `chapterHTML` call, by chapter: a settled failure must not be read again.
     var chapterHTMLReads: [Int: Int] = [:]
     var failChapterCSS: Set<Int> = []
     var preparedFontRequests: [Set<BrowserFontRequest>] = []
+    /// The chapters are the reader's own, as an online chapter is (`OnlineChapterHTML`).
+    var preparesChapterText = false
 
     init(chapters: [Chapter]) {
         self.chapters = chapters
     }
 
     var chapterCount: Int { chapters.count }
+    var progressBasis: BookReadingProgress.Basis = .chapterSizes
+    func chapterDataSize(at index: Int) async -> Int { chapters[safe: index]?.html.utf8.count ?? 0 }
     func chapterTitle(at index: Int) -> String { chapters[safe: index]?.title ?? "" }
     func chapterSourceHref(at index: Int) -> String? { chapters[safe: index]?.href }
     func chapterHTML(at index: Int) async throws -> String {
         chapterHTMLReads[index, default: 0] += 1
-        if failChapterHTML.contains(index) { throw MockError.failed }
-        return chapters[safe: index]?.html ?? ""
+        onChapterHTMLRead?(index)
+        // What the read sees is taken when it starts: a held read answers with it.
+        let fails = failChapterHTML.contains(index), pending = pendingChapterHTML.contains(index)
+        let html = chapters[safe: index]?.html ?? ""
+        await holdChapterHTMLRead?(index)
+        if fails { throw MockError.failed }
+        if pending { throw BrowserChapterContentPending(spineIndex: index) }
+        return html
     }
     func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
         let css = failChapterCSS.contains(index) ? [] : (chapters[safe: index]?.css ?? [])
@@ -47,55 +64,6 @@ final class MockBrowserLayoutResource: BrowserLayoutResourceProviding {
     enum MockError: Error { case failed }
 }
 
-/// Plain-text attributed builder so the legacy delegate can paginate without
-/// the full HTML pipeline.
-final class MockAttributedStringBuilder: AttributedStringBuilding {
-    let texts: [String]
-    private let buildCountsStorage = OSAllocatedUnfairLock(initialState: [Int: Int]())
-    /// Documents built per chapter: a legacy layout that is not kept builds again.
-    var buildCounts: [Int: Int] { buildCountsStorage.withLock { $0 } }
-
-    init(texts: [String]) {
-        self.texts = texts
-    }
-
-    var chapterCount: Int { texts.count }
-
-    func chapterTitle(at index: Int) -> String { "Chapter \(index)" }
-
-    func chapterSourceHref(at index: Int) -> String? { "chapter\(index).xhtml" }
-
-    func chapterDataSize(at index: Int) async -> Int {
-        texts[safe: index]?.utf8.count ?? 0
-    }
-
-    func chapterIndex(for href: String) -> Int? {
-        texts.indices.first { "chapter\($0).xhtml" == href }
-    }
-
-    func buildChapter(
-        at index: Int,
-        settings: ReaderRenderSettings,
-        themeTextColor: UIColor,
-        themeBackgroundColor: UIColor
-    ) async throws -> AttributedChapterBuildResult {
-        guard texts.indices.contains(index) else { throw AttributedStringBuildingError.chapterOutOfRange(index) }
-        buildCountsStorage.withLock { $0[index, default: 0] += 1 }
-        let text = texts[index]
-        let attributed = NSMutableAttributedString(string: text, attributes: [
-            .font: UIFont.systemFont(ofSize: settings.fontSize),
-            .foregroundColor: themeTextColor,
-        ])
-        return AttributedChapterBuildResult(
-            attributedString: attributed,
-            imagePage: nil,
-            pageBackgroundImage: nil,
-            anchorOffsets: [:],
-            revision: ContentRevision()
-        )
-    }
-}
-
 private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
@@ -107,8 +75,9 @@ private extension Array {
 @MainActor
 struct BrowserLayoutPageEngineTests {
 
-    private func makeSettings(fontSize: CGFloat = 17) -> ReaderRenderSettings {
-        ReaderRenderSettings(
+    /// `translated` turns on 整章翻譯.
+    private func makeSettings(fontSize: CGFloat = 17, translated: Bool = false) -> ReaderRenderSettings {
+        var settings = ReaderRenderSettings(
             theme: "paper",
             textColor: .black,
             backgroundColor: .white,
@@ -122,6 +91,8 @@ struct BrowserLayoutPageEngineTests {
             footerHeight: 24,
             contentInsets: UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         )
+        if translated { settings.translation = ReaderTranslationPresentation(mode: .bilingual) }
+        return settings
     }
 
     private func makeEngine(
@@ -129,20 +100,16 @@ struct BrowserLayoutPageEngineTests {
         fontSize: CGFloat = 17,
         fontPostScriptName: String? = nil,
         mode: EPUBLayoutEngineMode = .browserAuto,
-        refusedChapters: RefusedChapterHandling = .fallbackEngine,
-        builder: MockAttributedStringBuilder? = nil
-    ) async -> (engine: BrowserLayoutPageEngine, resource: MockBrowserLayoutResource, delegate: CoreTextPageEngine) {
+        translated: Bool = false,
+        translations: [String: String] = [:]
+    ) async -> (engine: BrowserLayoutPageEngine, resource: MockBrowserLayoutResource) {
         let resource = MockBrowserLayoutResource(chapters: chapters)
-        let builder = builder ?? MockAttributedStringBuilder(texts: chapters.map { $0.title })
-        let store = CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("bl-test-\(UUID().uuidString)"))
-        var settings = makeSettings(fontSize: fontSize)
+        var settings = makeSettings(fontSize: fontSize, translated: translated)
         settings.fontPostScriptName = fontPostScriptName
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings, offsetStore: store)
-        let engine = BrowserLayoutPageEngine(
-            resource: resource, delegate: delegate, settings: settings, mode: mode, refusedChapters: refusedChapters
-        )
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings, mode: mode)
+        if !translations.isEmpty { engine.translationSource = FixedTranslations(translations) }
         await engine.start(renderSize: CGSize(width: 300, height: 400), bookId: "test")
-        return (engine, resource, delegate)
+        return (engine, resource)
     }
 
     private func plainChapter(_ text: String, index: Int = 0) -> MockBrowserLayoutResource.Chapter {
@@ -157,7 +124,7 @@ struct BrowserLayoutPageEngineTests {
     @Test func selectedEPUBFontOverridesAuthorFamilyAndResets() async throws {
         let chapter = MockBrowserLayoutResource.Chapter(title: "Fonts", href: "fonts.xhtml",
             html: "<html><body><p style=\"font-family:Georgia\">Regular <b>Bold</b> <i>Italic</i></p></body></html>", css: [])
-        let (engine, _, _) = await makeEngine(chapters: [chapter], fontPostScriptName: "Courier")
+        let (engine, _) = await makeEngine(chapters: [chapter], fontPostScriptName: "Courier")
         func textItems() throws -> [DisplayTextItem] {
             let vc = try #require(engine.pageViewController(at: 0) as? BrowserLayoutPageViewController)
             return vc.pageView.displayList.items.compactMap { if case .text(let t) = $0 { return t }; return nil }
@@ -176,7 +143,7 @@ struct BrowserLayoutPageEngineTests {
 
     @Test func browserChapterPagesAndOffsetMapping() async throws {
         let chapter = plainChapter(String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 20))
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         #expect(engine.choice(for: 0)?.isBrowser == true)
         #expect(engine.totalPages >= 2)
 
@@ -206,16 +173,20 @@ struct BrowserLayoutPageEngineTests {
         #expect(engine.chapterText(forSpine: 0)?.contains("quick brown fox") == true)
     }
 
+    /// The middle chapter holds a float in a float, which admission reports: the browser
+    /// engine lays it out all the same (it went to the legacy engine until the reader laid
+    /// out every chapter admission reports), and its pages join the walk like any other.
     @Test func everyPageStartRoundTripsAndTapWalkerAdvances() async throws {
-        let (engine, _, _) = await makeEngine(chapters: [
+        let (engine, _) = await makeEngine(chapters: [
             plainChapter(String(repeating: "每一頁的起點必須屬於該頁，點擊翻頁不能返回原頁。", count: 120)),
-            .init(title: "Table fallback", href: "chapter1.xhtml",
-                  html: "<html><body><table><caption>legacy</caption><tr><td>Fallback content</td></tr></table></body></html>", css: []),
-            plainChapter(String(repeating: "Browser prose after the fallback chapter. ", count: 60), index: 2)
+            .init(title: "Reported chapter", href: "chapter1.xhtml",
+                  html: "<html><body><div style=\"float: left\"><div style=\"float: left\">x</div></div><p>Reported content</p></body></html>", css: []),
+            plainChapter(String(repeating: "Browser prose after the reported chapter. ", count: 60), index: 2)
         ])
         _ = await engine.preloadChapter(at: 1)
         _ = await engine.preloadChapter(at: 2)
-        #expect(engine.choice(for: 1)?.isBrowser == false)
+        #expect(engine.choice(for: 1)?.isBrowser == true)
+        #expect(engine.chapterText(forSpine: 1)?.contains("Reported content") == true)
         #expect(engine.choice(for: 2)?.isBrowser == true)
         #expect(engine.totalPages > 3)
         for page in 0..<engine.totalPages {
@@ -244,11 +215,8 @@ struct BrowserLayoutPageEngineTests {
         let next = MockBrowserLayoutResource.Chapter(
             title: "ch1", href: "c1.xhtml", html: "<html><body><p>Real chapter text.</p></body></html>", css: [])
         let resource = MockBrowserLayoutResource(chapters: [blank, next])
-        let store = CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("bl-blank-\(UUID().uuidString)"))
         let settings = makeSettings()
-        let delegate = CoreTextPageEngine(attributedBuilder: MockAttributedStringBuilder(texts: ["cover", "next1"]),
-                                          renderSettings: settings, offsetStore: store)
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate, settings: settings, mode: .browserAuto)
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings, mode: .browserAuto)
         await engine.start(renderSize: CGSize(width: 390, height: 844), bookId: "blank")
         _ = await engine.preloadChapter(at: 1)
 
@@ -259,40 +227,12 @@ struct BrowserLayoutPageEngineTests {
         #expect(engine.totalPages >= 2)
     }
 
-    @Test func fallbackNavigationCallbacksTranslateDelegatePageSpace() async throws {
-        let (engine, _, delegate) = await makeEngine(chapters: [
-            plainChapter(String(repeating: "Browser has more pages than its legacy test builder. ", count: 120)),
-            .init(title: "Fallback", href: "chapter1.xhtml",
-                  html: "<html><body><table><caption>legacy</caption><tr><td>Link destination</td></tr></table></body></html>", css: [])
-        ])
-        _ = await engine.preloadChapter(at: 1)
-        let position = CoreTextReadingPosition.chapterStart(1)
-        let legacyPage = try #require(delegate.pageIndex(for: position))
-        let compositePage = try #require(engine.pageIndex(for: position))
-        #expect(legacyPage != compositePage)
-        var barsPage: Int?
-        engine.pageBarsProvider = { page in
-            barsPage = page
-            return nil
-        }
-        _ = delegate.pageBars(forGlobalPage: legacyPage)
-        #expect(barsPage == compositePage, "Fallback bars must use BrowserAuto's page numbering")
-        var linkedPage: Int?
-        var navigatedPage: Int?
-        engine.onLinkNavigate = { linkedPage = $0 }
-        engine.onNavigateToPage = { navigatedPage = $0 }
-        delegate.onLinkNavigate?(legacyPage)
-        delegate.onNavigateToPage?(legacyPage)
-        #expect(linkedPage == compositePage)
-        #expect(navigatedPage == compositePage)
-    }
-
     @Test func longPressSelectsSemanticParagraphWithoutChangingSourceOffsets() async throws {
         let chapter = MockBrowserLayoutResource.Chapter(
             title: "paragraphs", href: "p.xhtml",
             html: "<html><body><p>第一段<em>包含行內文字</em>。</p><p>第二段不應一起反白。</p></body></html>", css: []
         )
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         let controller = try #require(engine.pageViewController(at: 0) as? BrowserLayoutPageViewController)
         let source = try #require(engine.chapterText(forSpine: 0))
         #expect(source == "第一段包含行內文字。第二段不應一起反白。")
@@ -310,7 +250,7 @@ struct BrowserLayoutPageEngineTests {
     }
 
     @Test func browserPageReceivesBackgroundAndSupportsVoiceOverAndPlayback() async throws {
-        let (engine, _, _) = await makeEngine(chapters: [plainChapter("The quick brown fox jumps.")])
+        let (engine, _) = await makeEngine(chapters: [plainChapter("The quick brown fox jumps.")])
         let backgroundURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("browser-background-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: backgroundURL) }
@@ -336,15 +276,9 @@ struct BrowserLayoutPageEngineTests {
         #expect(actions == [.toggleMenu, .nextPage])
 
         view.setPlaybackHighlight(ReaderPlaybackHighlight(text: "quick brown fox"))
-        #expect(view.layer.sublayers?.contains {
-            guard let shape = $0 as? CAShapeLayer else { return false }
-            return !shape.isHidden && shape.path?.isEmpty == false
-        } == true)
+        #expect(view.playbackWash?.rects.isEmpty == false)
         view.setPlaybackHighlight(nil)
-        #expect(view.layer.sublayers?.allSatisfy {
-            guard let shape = $0 as? CAShapeLayer else { return true }
-            return shape.isHidden
-        } == true)
+        #expect(view.playbackWash == nil)
     }
 
     /// VoiceOver reads an ordered list's numbers where its items start and each
@@ -355,7 +289,7 @@ struct BrowserLayoutPageEngineTests {
         let chapter = MockBrowserLayoutResource.Chapter(title: "Lists", href: "lists.xhtml",
             html: "<html><body><ol><li>Apple</li><li>Banana</li></ol><ul><li>Pear</li></ul><p>End.</p></body></html>",
             css: [])
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         let controller = try #require(engine.pageViewController(at: 0) as? BrowserLayoutPageViewController)
         controller.loadViewIfNeeded()
         let view = controller.pageView
@@ -378,7 +312,7 @@ struct BrowserLayoutPageEngineTests {
     /// chapter was still paginating threw the reader back to the front cover.
     @Test func placeholderForUnlaidChapterCarriesItsOwnPageIndex() async throws {
         let text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 20)
-        let (engine, _, _) = await makeEngine(chapters: [
+        let (engine, _) = await makeEngine(chapters: [
             plainChapter(text, index: 0),
             plainChapter(text, index: 1),
         ])
@@ -399,7 +333,7 @@ struct BrowserLayoutPageEngineTests {
 
     @Test func positionRestoresNearOffsetAfterInvalidate() async throws {
         let text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 30)
-        let (engine, _, _) = await makeEngine(chapters: [plainChapter(text)])
+        let (engine, _) = await makeEngine(chapters: [plainChapter(text)])
         let offset = 600
         let pageBefore = engine.pageIndex(forSpine: 0, charOffset: offset)
         _ = engine.pageViewController(at: pageBefore)  // sets currentPage
@@ -415,7 +349,7 @@ struct BrowserLayoutPageEngineTests {
 
     @Test func fontChangeRestoresByOffsetNotPageNumber() async throws {
         let text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 30)
-        let (engine, _, _) = await makeEngine(chapters: [plainChapter(text)], fontSize: 17)
+        let (engine, _) = await makeEngine(chapters: [plainChapter(text)], fontSize: 17)
         let offset = 600
         let pageSmall = engine.pageIndex(forSpine: 0, charOffset: offset)
         #expect(pageSmall != 0)
@@ -430,49 +364,12 @@ struct BrowserLayoutPageEngineTests {
         #expect(abs(restored - offset) < 600)
     }
 
-
-    /// Toggling 粗體 — or any other relayout setting — on a local EPUB whose
-    /// visible chapter fell back to the legacy engine left the reader on the
-    /// pre-change page until the book was reopened.
-    ///
-    /// `invalidateLayout` cleared `choices` and then re-preloaded only the
-    /// chapters the BROWSER engine owned, so a legacy chapter's routing entry
-    /// never came back. `choices[spine] ?? .browser` then sent its pagination,
-    /// drawing and page count to a browser layout that had just been discarded:
-    /// `rebuildOffsets` fell back to its 1-page estimate and `EPUBPageRenderer`
-    /// refused the visible commit with `.layoutUnavailable`. Online books never
-    /// construct this engine, which is why only local books showed it.
-    @Test func legacyChapterKeepsRoutingAcrossRelayout() async throws {
-        let body = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 40)
-        let floaty = MockBrowserLayoutResource.Chapter(
-            // The legacy mock builds its content from the chapter title.
-            title: body,
-            href: "floaty.xhtml",
-            html: "<html><body><div style=\"float: left\"><div style=\"float: left\">x</div></div><p>\(body)</p></body></html>",
-            css: []
-        )
-        let (engine, _, _) = await makeEngine(chapters: [floaty])
-        #expect(engine.choice(for: 0)?.isBrowser == false, "fixture must fall back to the legacy engine")
-        let pagesBefore = engine.totalPages
-        #expect(pagesBefore > 1, "fixture must paginate to more than the 1-page browser estimate")
-
-        engine.updateRenderSettings(makeSettings(fontSize: 24))
-        await engine.invalidateLayout(newSize: CGSize(width: 300, height: 400))
-
-        #expect(engine.choice(for: 0) != nil, "legacy chapter lost its engine choice")
-        #expect(
-            engine.chapterPagination(forSpine: 0, charOffset: 0) != nil,
-            "legacy chapter has no pagination after relayout"
-        )
-        #expect(engine.totalPages >= pagesBefore, "page count collapsed to the browser estimate")
-    }
-
     @Test func anchorNavigation() async throws {
         let html = """
         <html><body><p id="mark">Target paragraph with anchor.</p><p>More text.</p></body></html>
         """
         let chapter = MockBrowserLayoutResource.Chapter(title: "c", href: "c.xhtml", html: html, css: [])
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         let offset = try #require(engine.charOffset(forSpine: 0, fragment: "mark"))
         let page = engine.pageIndex(forSpine: 0, charOffset: offset)
         let (_, restored) = engine.charOffset(forPage: page)
@@ -482,56 +379,167 @@ struct BrowserLayoutPageEngineTests {
     @Test func linkResolutionNavigatesToTargetChapter() async throws {
         let c0 = plainChapter("First chapter text.", index: 0)
         let c1 = plainChapter("Second chapter text.", index: 1)
-        let (engine, _, _) = await makeEngine(chapters: [c0, c1])
+        let (engine, _) = await makeEngine(chapters: [c0, c1])
         // Link from chapter 0 to chapter1.xhtml.
         let page = await engine.resolveInternalLink("chapter1.xhtml", fromSpineIndex: 0)
         let (spine, _) = engine.localPosition(for: try #require(page))
         #expect(spine == 1)
     }
 
-    @Test func capabilityFailureFallsBackWholeChapterToLegacy() async throws {
-        // a float inside a float → scanner rejects → the DELEGATE lays out the chapter.
+    /// A float inside a float is what admission reports: the browser engine lays the
+    /// chapter out all the same, every character kept. It handed the whole chapter to the
+    /// legacy engine until then.
+    @Test func aChapterAdmissionReportsIsTheBrowserEngines() async throws {
         let chapter = MockBrowserLayoutResource.Chapter(
             title: "floaty",
             href: "f.xhtml",
-            html: "<html><body><div style=\"float: left\"><div style=\"float: left\">x</div></div></body></html>",
+            html: "<html><body><div style=\"float: left\"><div style=\"float: left\">x</div></div><p>after</p></body></html>",
             css: []
         )
-        let (engine, _, delegate) = await makeEngine(chapters: [chapter])
-        let choice = engine.choice(for: 0)
-        guard case .legacyFallback(let reasons) = choice else {
-            Issue.record("expected legacyFallback, got \(String(describing: choice))")
-            return
-        }
-        #expect(reasons.contains(.float))
-        // The chapter must be laid out on the DELEGATE (atomic fallback).
-        #expect(delegate.layouts[0] != nil)
-        #expect(engine.totalPages >= 1)
-        // Page view comes from the legacy engine.
-        let vc = engine.pageViewController(at: 0)
-        #expect(vc is CoreTextPageViewController)
+        let (engine, _) = await makeEngine(chapters: [chapter])
+        #expect(engine.choice(for: 0)?.isBrowser == true)
+        #expect(engine.testChapterLayoutStates[0] == .ready)
+        #expect(engine.chapterText(forSpine: 0)?.contains("x") == true)
+        #expect(engine.chapterText(forSpine: 0)?.contains("after") == true)
+        #expect(engine.pageViewController(at: 0) is BrowserLayoutPageViewController)
     }
 
-    /// With no engine behind (the Mac), a chapter admission refuses is one page of its own
-    /// saying it cannot be shown here; the delegate lays out nothing.
-    @Test func refusedChapterWithoutFallbackEngineIsItsOwnPage() async throws {
+    /// A highlight added or removed reaches a page already on screen, drawn there in place: the
+    /// reader no longer reloads the page for it.
+    @Test func annotationsRedrawAPageAlreadyVended() async throws {
+        let (engine, _) = await makeEngine(chapters: [plainChapter("First words of the chapter.")])
+        let vc = try #require(engine.pageViewController(at: 0) as? BrowserLayoutPageViewController)
+        vc.loadViewIfNeeded()
+        let highlight = CoreTextTextAnnotation(spineIndex: 0, range: NSRange(location: 0, length: 5),
+                                               style: .highlight, color: .yellow)
+        var reloads = 0
+        engine.onChapterReady = { _ in reloads += 1 }
+        engine.setTextAnnotations([highlight])
+        #expect(vc.pageView.textInteraction?.annotations == [highlight])
+        #expect(vc.pageView.subviews.contains { ($0 as? InteractionOverlayView)?.showsHandles == false })
+        engine.setTextAnnotations([])
+        #expect(!vc.pageView.subviews.contains { ($0 as? InteractionOverlayView)?.showsHandles == false })
+        #expect(reloads == 0)
+    }
+
+    /// 整章翻譯 lays the chapter out on the browser engine: each translation after its
+    /// paragraph, and the service is sent the chapter's paragraphs, one a line.
+    @Test func translationLaysOutOnTheBrowserEngine() async throws {
         let chapter = MockBrowserLayoutResource.Chapter(
-            title: "floaty",
-            href: "f.xhtml",
-            html: "<html><body><div style=\"float: left\"><div style=\"float: left\">x</div></div></body></html>",
-            css: []
-        )
-        let (engine, _, delegate) = await makeEngine(chapters: [chapter], refusedChapters: .placeholderPage)
-        guard case .unsupportedDiagnostic(let page) = engine.testChapterLayoutStates[0] else {
-            Issue.record("expected unsupportedDiagnostic, got \(String(describing: engine.testChapterLayoutStates[0]))")
-            return
+            title: "translated", href: "t.xhtml",
+            html: "<html><body><p>First paragraph.</p><p>Second paragraph.</p></body></html>", css: [])
+        let (engine, _) = await makeEngine(chapters: [chapter], translated: true,
+                                                     translations: ["First paragraph.": "第一段的譯文。"])
+        #expect(engine.choice(for: 0)?.isBrowser == true)
+        let vc = try #require(engine.pageViewController(at: 0) as? BrowserLayoutPageViewController)
+        let drawn = vc.pageView.displayList.items.compactMap { item -> String? in
+            if case .text(let text) = item { return text.renderedTextOverride ?? text.text }
+            return nil
+        }.joined()
+        #expect(drawn.contains("第一段的譯文"), "\(drawn)")
+        #expect(drawn.contains("Second paragraph"))
+        let source = try #require(engine.chapterText(forSpine: 0) as NSString?)
+        let first = try #require(engine.chapterTranslationText(forSpine: 0, readingOffset: 0))
+        #expect(first.text == "First paragraph.\nSecond paragraph.")
+        #expect(first.readingOffset == 0)
+        let second = try #require(engine.chapterTranslationText(
+            forSpine: 0, readingOffset: source.range(of: "paragraph.", options: .backwards).location))
+        #expect(second.readingOffset == ("First paragraph.\n" as NSString).length)
+    }
+
+    /// A chapter publishes its first page before the rest are laid out, and counts only that
+    /// page until they are, so the page numbering puts the next chapter right after it. A turn
+    /// from it goes on in the chapter, to the first character not laid out yet.
+    @Test func turnFromAChapterLaidOutInPartGoesOnInIt() async throws {
+        let long = MockBrowserLayoutResource.Chapter(
+            title: "Long", href: "long.xhtml",
+            html: "<html><body>" + String(repeating: "<p>Reading page, line after line.</p>", count: 120)
+                + "</body></html>", css: [])
+        let (engine, _) = await makeEngine(chapters: [plainChapter("First chapter text.", index: 0), long,
+                                                      plainChapter("Third chapter text.", index: 2)])
+        var stepsInPart: [CoreTextReadingPosition?] = []
+        engine.onChapterReady = { spine in
+            guard spine == 1, !engine.chapterIsLaidOut(1), stepsInPart.isEmpty else { return }
+            stepsInPart.append(engine.positionAfter(.chapterStart(1)))
         }
-        #expect(page.reason == .noFallbackEngine)
-        #expect(page.unsupportedFeatures.contains(.float))
-        #expect(page.message == localized("Reader.ChapterNotOnMac"))
-        #expect(delegate.layouts[0] == nil)
-        #expect(engine.totalPages == 1)
-        #expect(await engine.preloadChapter(at: 0) == .buildFailed)
+        _ = await engine.preloadChapter(at: 1)
+        let step = try #require(stepsInPart.first ?? nil, "no turn was offered from the first page published")
+        #expect(step.spineIndex == 1)
+        #expect(step.charOffset > 0)
+        // Laid out in full, that place is the chapter's second page.
+        #expect(engine.pageIndex(for: step) == engine.pageIndex(for: .chapterStart(1)).map { $0 + 1 })
+    }
+
+    /// A chapter whose text all fits on its first page has nothing left to lay out: a turn from
+    /// it in that window goes on to the next chapter, not to a place on the page on screen.
+    @Test func turnFromAOnePageChapterLaidOutInPartGoesOnToTheNext() async throws {
+        let (engine, _) = await makeEngine(chapters: (0..<3).map { plainChapter("Chapter text \($0).", index: $0) })
+        var stepsInPart: [CoreTextReadingPosition?] = []
+        engine.onChapterReady = { spine in
+            guard spine == 1, !engine.chapterIsLaidOut(1), stepsInPart.isEmpty else { return }
+            stepsInPart.append(engine.positionAfter(.chapterStart(1)))
+        }
+        _ = await engine.preloadChapter(at: 1)
+        try #require(!stepsInPart.isEmpty, "the first page was not published before the rest")
+        #expect(stepsInPart.first == .some(.chapterStart(2)))
+    }
+
+    /// The app leaving the foreground cancels a chapter part-way. Counted as whole, it ended at
+    /// the pages published so far, and the next turn skipped the rest of it.
+    @Test func turnFromAChapterCutShortGoesOnInIt() async throws {
+        let long = MockBrowserLayoutResource.Chapter(
+            title: "Long", href: "long.xhtml",
+            html: "<html><body>" + String(repeating: "<p>Reading page, line after line.</p>", count: 120)
+                + "</body></html>", css: [])
+        let (engine, _) = await makeEngine(chapters: [plainChapter("First chapter text.", index: 0), long,
+                                                      plainChapter("Third chapter text.", index: 2)])
+        var cut = false
+        engine.onChapterReady = { spine in
+            guard spine == 1, !cut, !engine.chapterIsLaidOut(1) else { return }
+            cut = true
+            engine.cancelPendingWork(cause: .appPhaseChange)
+        }
+        _ = await engine.preloadChapter(at: 1)
+        try #require(cut, "the first page was not published before the rest")
+        #expect(!engine.chapterIsLaidOut(1))
+        let step = try #require(engine.positionAfter(.chapterStart(1)))
+        #expect(step.spineIndex == 1)
+        #expect(step.charOffset > 0)
+        #expect(engine.pageIndex(for: step) == nil, "that page is still to be laid out")
+
+        _ = await engine.preloadChapter(at: 1)
+        #expect(engine.chapterIsLaidOut(1))
+        #expect(engine.pageIndex(for: step) == engine.pageIndex(for: .chapterStart(1)).map { $0 + 1 })
+    }
+
+    /// 整章翻譯: the text of a short chapter all fits on its first page and its translation runs
+    /// on. The turn waits for those pages instead of leaving the chapter.
+    @Test func turnFromATranslationStillLayingOutStaysInTheChapter() async throws {
+        let translation = String(repeating: "很長的一段譯文，一行接著一行。", count: 120)
+        let (engine, _) = await makeEngine(chapters: (0..<3).map { plainChapter("Chapter text \($0).", index: $0) },
+                                           translated: true, translations: ["Chapter text 1.": translation])
+        var stepsInPart: [CoreTextReadingPosition?] = []
+        engine.onChapterReady = { spine in
+            guard spine == 1, !engine.chapterIsLaidOut(1), stepsInPart.isEmpty else { return }
+            stepsInPart.append(engine.positionAfter(.chapterStart(1)))
+        }
+        _ = await engine.preloadChapter(at: 1)
+        try #require(!stepsInPart.isEmpty, "the first page was not published before the rest")
+        #expect(stepsInPart.first == .some(nil))
+        #expect(engine.positionAfter(.chapterStart(1))?.spineIndex == 1, "the translation goes on to a second page")
+    }
+
+    /// Back from a chapter's first page into one not laid out yet, the turn lands on that
+    /// chapter's end. It counts as one page until it is laid out, which named its start.
+    @Test func turnBackIntoAChapterNotLaidOutLandsOnItsEnd() async throws {
+        let (engine, _) = await makeEngine(chapters: (0..<3).map { plainChapter("Chapter text \($0).", index: $0) })
+        _ = await engine.preloadChapter(at: 2)
+        try #require(!engine.chapterIsLaidOut(1))
+        #expect(engine.positionBefore(.chapterStart(2)) == .chapterEnd(1))
+
+        _ = await engine.preloadChapter(at: 1)
+        let lastPage = try #require(engine.lastPageIndex(ofChapter: 1))
+        #expect(engine.positionBefore(.chapterStart(2)) == engine.readingPosition(forPage: lastPage))
     }
 
     /// The Mac draws pages itself from `pageContent(at:)`: a laid-out page with its start, a
@@ -539,7 +547,7 @@ struct BrowserLayoutPageEngineTests {
     @Test func pageContentNamesPagesLoadingChaptersAndFailures() async throws {
         let chapters = [plainChapter("First chapter text.", index: 0), plainChapter("Second chapter text.", index: 1),
                         plainChapter("Third chapter text.", index: 2)]
-        let (engine, resource, _) = await makeEngine(chapters: chapters)
+        let (engine, resource) = await makeEngine(chapters: chapters)
         #expect(engine.chapterIsLaidOut(0))
         #expect(!engine.chapterIsLaidOut(1))
         guard case .page(_, let start) = engine.pageContent(at: 0) else {
@@ -575,7 +583,7 @@ struct BrowserLayoutPageEngineTests {
         let long = String(repeating: "A long chapter that fills several pages of the reader. ", count: 120)
         let chapters = [plainChapter("Opening.", index: 0), plainChapter(long, index: 1),
                         plainChapter("Third chapter text.", index: 2)]
-        let (engine, _, _) = await makeEngine(chapters: chapters)
+        let (engine, _) = await makeEngine(chapters: chapters)
         await engine.preloadChapter(at: 2)
         let thirdStart = try #require(engine.pageIndex(for: .chapterStart(2)))
         guard case .page(let before, _) = engine.pageContent(at: thirdStart) else {
@@ -603,7 +611,7 @@ struct BrowserLayoutPageEngineTests {
     /// never handed to the legacy engine, which would only have hidden why.
     @Test func unreadableChapterShowsFailurePage() async throws {
         let chapter = plainChapter("Text that will fail to load.", index: 0)
-        let (engine, resource, _) = await makeEngine(chapters: [chapter])
+        let (engine, resource) = await makeEngine(chapters: [chapter])
         resource.failChapterHTML.insert(0)
         await engine.notifyChapterDataChanged(at: 0)
         #expect(engine.choice(for: 0)?.isBrowser == true)
@@ -625,7 +633,7 @@ struct BrowserLayoutPageEngineTests {
             plainChapter("First chapter.", index: 0),
             plainChapter(String(repeating: "Second chapter text. ", count: 40), index: 1),
         ]
-        let (engine, resource, _) = await makeEngine(chapters: chapters)
+        let (engine, resource) = await makeEngine(chapters: chapters)
         resource.failChapterHTML.insert(1)
         await engine.notifyChapterDataChanged(at: 1)
         await engine.preloadChapter(at: 1)
@@ -649,7 +657,7 @@ struct BrowserLayoutPageEngineTests {
 
     @Test func themeChangeKeepsBrowserPages() async throws {
         let chapter = plainChapter("Theme text.")
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         engine.applyThemeChange(textColor: .systemBlue, backgroundColor: .systemGray6)
         let vc = engine.pageViewController(at: 0)
         guard let pageVC = vc as? BrowserLayoutPageViewController else {
@@ -666,7 +674,7 @@ struct BrowserLayoutPageEngineTests {
 
     @Test func readingPositionRoundTrip() async throws {
         let chapter = plainChapter(String(repeating: "A sentence for position mapping. ", count: 10))
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         let page = engine.totalPages - 1
         let position = try #require(engine.readingPosition(forPage: page))
         let restored = engine.pageIndex(for: position)
@@ -682,7 +690,7 @@ struct BrowserLayoutPageEngineTests {
     /// start "delivered" the restore and the reader stayed there.
     @Test func openingRestoreIsNotDeliveredByAChapterStillLayingOut() async throws {
         let text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 200)
-        let (engine, _, _) = await makeEngine(chapters: [plainChapter("Cover", index: 0), plainChapter(text, index: 1)])
+        let (engine, _) = await makeEngine(chapters: [plainChapter("Cover", index: 0), plainChapter(text, index: 1)])
         let chapterStart = engine.pageIndex(forSpine: 1, charOffset: 0)
         let saved = CoreTextReadingPosition(spineIndex: 1, charOffset: 6000)
 
@@ -722,7 +730,7 @@ struct BrowserLayoutPageEngineTests {
     /// main thread per round on a large EPUB chapter, for two minutes.
     @Test func cancellingPendingWorkKeepsAFinishedChapter() async throws {
         let chapter = plainChapter(String(repeating: "Una frase para llenar el capítulo. ", count: 80))
-        let (engine, _, _) = await makeEngine(chapters: [chapter])
+        let (engine, _) = await makeEngine(chapters: [chapter])
         #expect(engine.testSessionEnsureTotals[0] == 1)
         let pages = engine.totalPages
         for _ in 0..<5 {
@@ -740,13 +748,13 @@ struct BrowserLayoutPageEngineTests {
     /// engine, never re-ensured). Position queries must not start a second
     /// session, and the reader must be able to turn past the diagnostic.
     @Test func browserForcedImageOnlyChapterPublishesDiagnosticPage() async throws {
-        // A chapter that lays out ZERO pages (SVG-only body). The legacy
-        // delegate would render the title placeholder; forced mode must NOT
-        // delegate — it publishes the browser engine's diagnostic page.
+        // A chapter that lays out ZERO pages: a cover whose only picture did not load (a
+        // vector svg until the reader drew those for 0.39.0). Forced mode publishes the
+        // browser engine's diagnostic page.
         let emptyCover = MockBrowserLayoutResource.Chapter(
             title: "cover",
             href: "c0.xhtml",
-            html: "<html><body><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><rect width=\"100\" height=\"100\"/></svg></body></html>",
+            html: "<html><body><img src=\"missing-cover.png\" alt=\"\"/></body></html>",
             css: []
         )
         let nextChapter = MockBrowserLayoutResource.Chapter(
@@ -755,15 +763,12 @@ struct BrowserLayoutPageEngineTests {
             css: []
         )
         let resource = MockBrowserLayoutResource(chapters: [emptyCover, nextChapter])
-        let builder = MockAttributedStringBuilder(texts: ["cover", "next1"])
-        let store = CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("bl-rg-\(UUID().uuidString)"))
         let settings = makeSettings()
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings, offsetStore: store)
         // Forced mode is injected, never set on the global: two tests in this
         // suite run in parallel, and flipping a shared `var` made the capability
         // fallback test fail depending on interleaving.
         let engine = BrowserLayoutPageEngine(
-            resource: resource, delegate: delegate, settings: settings,
+            resource: resource, settings: settings,
             mode: .browserForced, showDebugOverlay: true
         )
         await engine.start(renderSize: CGSize(width: 390, height: 844), bookId: "rg")
@@ -778,7 +783,8 @@ struct BrowserLayoutPageEngineTests {
         }
         #expect(page.reason == .imageOnlyDocument)
         #expect(page.spineIndex == 0)
-        #expect(page.unsupportedFeatures.contains(.unsupportedSVG))
+        // Nothing in it was turned away: it has nothing to draw.
+        #expect(page.unsupportedFeatures.isEmpty)
         // The diagnostic counts as exactly ONE page so the reader can turn past.
         #expect(engine.totalPages >= 1)
 
@@ -819,7 +825,7 @@ struct BrowserLayoutPageEngineTests {
         let big = MockBrowserLayoutResource.Chapter(title: "Volumen 23", href: "c1.xhtml",
             html: Self.largeSyntheticChapterHTML(paragraphs: 1500),
             css: ["p{text-indent:1em;margin:0 0 .5em 0;text-align:justify} h1{text-align:center}"])
-        let (engine, _, _) = await makeEngine(chapters: [plainChapter("Start.", index: 0), big])
+        let (engine, _) = await makeEngine(chapters: [plainChapter("Start.", index: 0), big])
         let watchdog = MainThreadWatchdog()
         watchdog.start()
         let start = ContinuousClock.now
@@ -908,4 +914,20 @@ final class MainThreadWatchdog: @unchecked Sendable {
             return longest
         }
     }
+}
+
+/// 整章翻譯's translations, by paragraph.
+@MainActor
+private final class FixedTranslations: ReaderTranslationSource {
+    private let byKey: [String: String]
+
+    init(_ byParagraph: [String: String]) {
+        byKey = Dictionary(uniqueKeysWithValues: byParagraph.map { (ReaderTranslationText.storageKey($0.key), $0.value) })
+    }
+
+    func translation(forParagraph key: String, language: AIAnswerLanguage) -> String? {
+        byKey[ReaderTranslationText.storageKey(key)]
+    }
+
+    func translations(language: AIAnswerLanguage) -> [String: String] { byKey }
 }

@@ -1835,8 +1835,7 @@ struct ReaderView: View {
                 .navigationBarBackButtonHidden(true)
                 .toolbar { modernToolbarContent }
                 .toolbar(showBars ? .visible : .hidden, for: .navigationBar)
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbarColorScheme(readerColorScheme, for: .navigationBar)
+                .readerTopBarBackground(readerColorScheme)
         }
         // What this reader's capsule cover opens, over this reader: another book's narration
         // reopens that book, whose reader takes the narration over (`ReaderView.init`); an
@@ -1858,7 +1857,10 @@ struct ReaderView: View {
         // content area under the navigation bar. See `reportsReaderViewport`.
         .reportsReaderViewport { handleReaderViewportSizeChange($0) }
         // Also keeps `readerWindow` pointed at the reader's window.
-        .reportsReaderWindowObstructions(in: readerWindow) { handleReaderWindowObstructions($0) }
+        .reportsReaderWindowObstructions(
+            in: readerWindow,
+            statusBarShownWhileReading: settings.readerShowsStatusBar
+        ) { handleReaderWindowObstructions($0) }
         .task {
             guard readerSessionCoordinator == nil else { return }
             let fallback = CoreTextReadingPosition(spineIndex: 0, charOffset: 0)
@@ -2261,9 +2263,9 @@ struct ReaderView: View {
             }
 
             if let toast = bookmarkToast {
-                // A banner at the top, just under the Dynamic Island: the status bar
-                // is hidden while reading, so that band is free. With the chrome up it
-                // sits over the top bar's empty middle, clear of its buttons.
+                // A banner at the top, just under the Dynamic Island, below the top safe
+                // area the status bar stands in when 顯示狀態列 keeps it up. With the chrome
+                // up it sits over the top bar's empty middle, clear of its buttons.
                 ReaderBookmarkToastView(
                     toast: toast,
                     colorScheme: readerTheme == .night ? .dark : .light
@@ -2344,7 +2346,8 @@ struct ReaderView: View {
         .statusBarHidden(
             ReaderOverlayPresentationPolicy.hidesStatusBar(
                 showsReaderChrome: showBars,
-                isEditing: false
+                isEditing: false,
+                showsWhileReading: settings.readerShowsStatusBar
             )
         )
         // The home indicator is the other half of the system chrome the immersive

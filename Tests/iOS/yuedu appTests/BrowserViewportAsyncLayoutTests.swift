@@ -10,8 +10,8 @@ import UIKit
 @MainActor
 struct BrowserViewportAsyncLayoutTests {
     private struct Mounted {
-        let engine: CoreTextScrollEngine
-        let controller: CoreTextCollectionScrollViewController
+        let engine: ReaderScrollEngine
+        let controller: ReaderScrollViewController
         let collection: UICollectionView
         let window: UIWindow
         let chapter: BrowserScrollChapter
@@ -26,21 +26,16 @@ struct BrowserViewportAsyncLayoutTests {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let settings = EPUBTestFixtures.renderSettings()
         let chapters = [MockBrowserLayoutResource.Chapter(title: "Async", href: "0.xhtml", html: Self.html, css: [])]
-        let builder = MockAttributedStringBuilder(texts: [Self.html])
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters),
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: MockBrowserLayoutResource(chapters: chapters), settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         let size = scene.coordinateSpace.bounds.size
         await browser.start(renderSize: size, bookId: "async-layout-\(UUID().uuidString)")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: 0, contentWidth: size.width - 24,
                            viewportExtent: size.height, loadAdjacentChapters: false)
         let chapter = try #require(engine.browserChapter(at: 0))
         let target = try #require(chapter.facts?.anchorOffsets[anchor])
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: 0, charOffset: target)
         let window = UIWindow(windowScene: scene)

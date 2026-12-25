@@ -8,10 +8,10 @@ import YueduCoreText
 import YueduCoreTextTypography
 
 /// Reader adapter for the browser-layout engine. Implements the FULL
-/// `PageRenderingProvider` contract with per-chapter dispatch: chapters that
-/// pass the capability scan (or are forced in `browserForced` mode) render with
-/// the browser engine; everything else — and any internal error — falls back to
-/// a legacy `CoreTextPageEngine` delegate for the WHOLE chapter (atomic).
+/// `PageRenderingProvider` contract: every chapter renders with the browser engine, one the
+/// capability scan reports laid out with less than its CSS asks (degraded, logged by feature
+/// name); a chapter it cannot lay out shows its failure page. The book's reading progress is
+/// its own too (`BookReadingProgress`).
 ///
 /// The browser engine depends only on `BrowserLayoutResourceProviding` and
 /// reader MODEL types — never on ReaderView/GlobalSettings/Readium UI.
@@ -22,13 +22,6 @@ final class BrowserLayoutPageEngine {
     }
 
     func refreshPageBars() {
-        delegate.pageBarsProvider = { [weak self] page in
-            guard let self else { return nil }
-            let (spine, local) = self.delegate.localPosition(for: page)
-            guard self.spinePageOffsets.indices.contains(spine) else { return nil }
-            return self.pageBarsProvider?(self.spinePageOffsets[spine] + local)
-        }
-        delegate.refreshPageBars()
         #if canImport(UIKit)
         for page in annotationPages.allObjects {
             if let position = page.readingPositionForBars,
@@ -44,10 +37,6 @@ final class BrowserLayoutPageEngine {
 
     private(set) var totalPages: Int = 0
     private(set) var currentPage: Int = 0
-    #if canImport(UIKit)
-    var layouts: [Int: CoreTextPaginator.ChapterLayout] { delegate.layouts }
-    var offsetStore: CharOffsetStore { delegate.offsetStore }
-    #endif
     private(set) var renderSize: CGSize = .zero
 
     var onChapterReady: ((Int?) -> Void)?
@@ -56,6 +45,11 @@ final class BrowserLayoutPageEngine {
     /// chapter's bookmarks saved before pictures took up source text. Only for a chapter
     /// that has pictures.
     var onBrowserChapterPictures: ((_ spine: Int, _ sourceText: String, _ pictures: BrowserPictureOffsets) -> Void)?
+    /// Every browser chapter's source text as it is laid out, on the main actor, before
+    /// `onBrowserChapterPictures` and `onChapterReady`: what moves an online chapter's bookmarks
+    /// saved in the legacy engine's offsets (`LegacyBookmarks`). Every layout, since such
+    /// a bookmark can arrive by sync after the chapter's first.
+    var onBrowserChapterText: ((_ spine: Int, _ sourceText: String) -> Void)?
     var onChapterLayoutUnresolved: ((Int, ChapterLayoutOutcome) -> Void)?
     var onNavigateToPage: ((Int) -> Void)?
     var onLinkNavigate: ((Int) -> Void)?
@@ -63,18 +57,24 @@ final class BrowserLayoutPageEngine {
     // MARK: - Dependencies
 
     private let resource: any BrowserLayoutResourceProviding
-    private let delegate: any BrowserFallbackDelegate
+    /// The book's reading progress, for every chapter laid out or not.
+    private let readingProgress: BookReadingProgress
     private var settings: ReaderRenderSettings
     /// The settings chapters are laid out with now.
     var renderSettings: ReaderRenderSettings { settings }
-    /// Each chapter's writing mode in a publisher EPUB. Handed to the legacy delegate too, so a chapter
-    /// this engine refuses is laid out in the same mode. Nil lays every chapter out in
+    /// Each chapter's writing mode in a publisher EPUB. Nil lays every chapter out in
     /// `settings.writingMode`, the user's 排版方向 or the mode a test fixes. Scroll mode lays chapters
     /// out in its own settings' mode.
-    var writingModes: BookWritingModes? {
-        didSet { delegate.writingModes = writingModes }
-    }
-    private var regexHighlightNeedsRelayout = false
+    var writingModes: BookWritingModes?
+    /// 整章翻譯's translations for the book (`browserTranslation`). Nil lays chapters out without.
+    var translationSource: (any ReaderTranslationSource)?
+    /// The pages' colours are baked at layout and a theme change does not lay out again
+    /// (`applyThemeChange`); what it cannot recolour — regex-highlight decorations and a
+    /// formula or svg drawn in the theme's text colour — asks for a layout instead.
+    private var appearanceNeedsRelayout = false
+    /// Chapters laid out with a picture drawn in the theme's text colour
+    /// (`BrowserExternalRenderRequest.usesThemeTextColor`, `drawsInThemeColors`).
+    private var themedEmbedSpines: Set<Int> = []
     private var themeTextColor: PlatformColor
     private var themeBackgroundColor: PlatformColor
     private var cachedReaderBackgroundImageURL: URL?
@@ -93,10 +93,21 @@ final class BrowserLayoutPageEngine {
     /// (ready / diagnostic) MUST NOT re-ensure a session (livelock fix:
     /// `pages.isEmpty` no longer means "not laid out yet").
     private var chapterLayoutStates: [Int: ChapterLayoutState] = [:]
-    /// Unsupported-feature list recorded by the forced-mode capability scan —
-    /// preserved so the FORCED UNSUPPORTED diagnostic page shows WHAT the
-    /// scanner rejected even though the browser engine attempted the layout.
-    private var forcedUnsupportedFeatures: [Int: [UnsupportedFeature]] = [:]
+    /// Chapters whose last read found no content yet (`BrowserChapterContentPending`). They
+    /// have no state above: unsettled, on their 載入中 page, until a read finds the content.
+    private var contentPendingSpines: Set<Int> = []
+    /// The chapter the reader last settled on (`updateReadingPosition`).
+    private var readingSpine: Int?
+    /// Chapters held laid out either side of the one being read: five in all, as the legacy
+    /// engine held. Every chapter read stayed laid out before (simulator,
+    /// 2026-12-20: 2.8 MB a chapter of Project Hail Mary, 113 MB after 40 chapters; 0.5 MB a
+    /// chapter of a web novel, read hundreds of chapters at a sitting). A chapter let go is laid
+    /// out again when it is next shown, on its 載入中 page like one never laid out.
+    static let heldChapterRadius = 2
+    /// What the capability scan reported for a chapter the browser engine lays out
+    /// anyway (degraded): the debug status names it, and so does the chapter's failure
+    /// page should its layout fail.
+    private var degradedFeatures: [Int: [UnsupportedFeature]] = [:]
     /// sessionEnsure attempts per "\(generation):\(spine)". Seal: a normal
     /// chapter ensures exactly ONCE per generation; >2 on a NON-terminal
     /// chapter is a retry storm (device fault log + debug assertion).
@@ -133,12 +144,25 @@ final class BrowserLayoutPageEngine {
     private(set) var testStaleAdmissionSpines: [Int] = []
     /// Chapters with pages left to lay out, each on its own layout owner.
     private var browserSessions: [Int: BrowserPageLayoutOwner] = [:]
+    /// Chapters with some of their pages published whose layout was cancelled before the rest
+    /// (`cancelPendingWork`): laid out again when next asked for, and not whole until then.
+    private var cutShortSpines: Set<Int> = []
+    /// Each chapter's source text length as last laid out, kept once the layout is let go: the
+    /// reader goes on showing a scrolled chapter `cancelPendingWork` discarded, and progress is
+    /// counted in it by this. By its bytes instead, a Chinese book's half read as a sixth.
+    private var sourceLengths: [Int: Int] = [:]
+    /// Those waiting for a chapter's text (`prepareText`).
+    private var textWaiters: [Int: [CheckedContinuation<ChapterLayoutOutcome, Never>]] = [:]
+    /// The reader left for good (`.readerTeardown`): work it retired is not started again.
+    private(set) var isReaderClosed = false
     private var backgroundFinishTasks: [Int: Task<Void, Never>] = [:]
     private var spinePageOffsets: [Int] = []
-    private var chapterPageCounts: [Int: Int] = [:]
+    private var chapterPageCounts: [Int] = []
     var usesViewportScrolling = false
     private var startBookID: String?
-    private var delegateStarted = false
+    /// Whether paged reading has started: a book opened in horizontal scroll mode lays out no
+    /// page until it does.
+    private var pagedLayoutStarted = false
     private var scrollChapters: [Int: BrowserScrollChapter] = [:]
     private var scrollSizes: [Int: CGSize] = [:]
     private var scrollPreparationIDs: [Int: UUID] = [:]
@@ -146,11 +170,8 @@ final class BrowserLayoutPageEngine {
 
     func activatePagedLayout() async {
         usesViewportScrolling = false
-        if !delegateStarted, let startBookID {
-            await delegate.start(renderSize: renderSize, bookId: startBookID, preloadingFirstChapter: false)
-            delegateStarted = true
-            // Chapter 0 goes through admission like every other chapter; the
-            // delegate lays it out only when admission hands it over.
+        if !pagedLayoutStarted, startBookID != nil {
+            pagedLayoutStarted = true
             await preloadChapter(at: 0)
         }
     }
@@ -209,43 +230,31 @@ final class BrowserLayoutPageEngine {
     /// set it once at startup), and a decision path that re-reads it can be
     /// changed underneath itself. That is not hypothetical — two tests in one
     /// suite, one flipping the global to `.browserForced` while the other
-    /// asserted the capability fallback, raced and made
-    /// `capabilityFailureFallsBackWholeChapterToLegacy` fail intermittently.
+    /// asserted the capability fallback (since retired), raced and made that
+    /// test fail intermittently.
     /// The app sets the mode before any engine exists, so pinning it at init
     /// changes nothing at runtime.
     private let mode: EPUBLayoutEngineMode
-    private let refusedChapters: RefusedChapterHandling
     private let showDebugOverlay: Bool
 
     init(
         resource: any BrowserLayoutResourceProviding,
-        delegate: any BrowserFallbackDelegate,
         settings: ReaderRenderSettings,
         mode: EPUBLayoutEngineMode = BrowserLayoutFeature.mode,
-        refusedChapters: RefusedChapterHandling = .platformDefault,
         showDebugOverlay: Bool = BrowserLayoutFeature.showDebugOverlay
     ) {
         self.resource = resource
-        self.delegate = delegate
+        readingProgress = BookReadingProgress(resource: resource)
         self.settings = settings
         self.mode = mode
-        self.refusedChapters = refusedChapters
         self.showDebugOverlay = showDebugOverlay
         self.themeTextColor = settings.textColor
         self.themeBackgroundColor = settings.backgroundColor
-        delegate.onChapterReady = { [weak self] spine in
+        // Pages counted by chapter until now may read as other percentages: the reader shows
+        // them again.
+        readingProgress.onSizesRead = { [weak self] in
             self?.rebuildOffsets()
-            self?.onChapterReady?(spine)
-        }
-        delegate.onNavigateToPage = { [weak self] page in
-            guard let self, let position = self.delegate.readingPosition(forPage: page),
-                  let mapped = self.pageIndex(for: position) ?? self.estimatedGlobalPage(for: position) else { return }
-            self.onNavigateToPage?(mapped)
-        }
-        delegate.onLinkNavigate = { [weak self] page in
-            guard let self, let position = self.delegate.readingPosition(forPage: page),
-                  let mapped = self.pageIndex(for: position) ?? self.estimatedGlobalPage(for: position) else { return }
-            self.onLinkNavigate?(mapped)
+            self?.onChapterReady?(nil)
         }
     }
 
@@ -259,11 +268,13 @@ final class BrowserLayoutPageEngine {
     func start(renderSize: CGSize, bookId: String) async {
         self.renderSize = renderSize
         startBookID = bookId
+        isReaderClosed = false
+        // Scrolled or paged: the shelf's progress is written from it in both. Counted only once
+        // pages were laid out, a book scrolled from the start was saved at its chapter's index,
+        // a TXT of one chapter at 0% wherever it was read to.
+        readingProgress.start(bookID: bookId)
         if usesViewportScrolling { rebuildOffsets(); return }
-        // The delegate starts without building chapter 0: admission below decides
-        // its engine, and only a fallback asks the delegate to lay it out.
-        await delegate.start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: false)
-        delegateStarted = true
+        pagedLayoutStarted = true
         await preloadChapter(at: 0)
         #if DEBUG
         // Diagnostics hook: `-warmup-chapters <N>` preloads chapters 0..<N at
@@ -287,17 +298,11 @@ final class BrowserLayoutPageEngine {
         guard !Task.isCancelled else { return .cancelled }
         if usesViewportScrolling, settings.writingMode == .horizontal {
             do {
-                if try await makeScrollChapter(at: spineIndex, settings: settings,
-                    contentSize: CGSize(width: contentWidth, height: contentHeight)) != nil {
-                    return Task.isCancelled ? .cancelled : .laidOut
-                }
-                // Preserve the existing capability fallback for unsupported EPUB chapters.
-                // Their legacy renderer still needs its own pagination/semantic content.
-                if !delegateStarted, let startBookID {
-                    await delegate.start(renderSize: renderSize, bookId: startBookID, preloadingFirstChapter: false)
-                    delegateStarted = true
-                }
-                return await delegate.preloadChapter(at: spineIndex)
+                _ = try await makeScrollChapter(at: spineIndex, settings: settings,
+                    contentSize: CGSize(width: contentWidth, height: contentHeight))
+                return Task.isCancelled ? .cancelled : .laidOut
+            } catch is BrowserChapterContentPending {
+                return .contentUnavailable
             } catch {
                 AppLogger.render("[Viewport] content preparation failed spine=\(spineIndex): \(error)")
                 return (error is CancellationError || Task.isCancelled) ? .cancelled : .buildFailed
@@ -342,12 +347,7 @@ final class BrowserLayoutPageEngine {
         return chapterLayoutStates[spineIndex]?.diagnosticPage != nil ? .buildFailed : .contentUnavailable
     }
 
-    /// Whether this chapter has a layout on WHICHEVER engine owns it.
-    ///
-    /// `layouts[spine] != nil` answers only for the delegate, so a
-    /// browser-rendered chapter reported `.contentUnavailable` no matter how
-    /// well it had laid out — and every caller that branches on
-    /// `ChapterLayoutOutcome.isReady` acted on that.
+    /// Whether this chapter has a layout: what `ChapterLayoutOutcome.isReady` reports for it.
     private func isLaidOut(_ spineIndex: Int) -> Bool {
         chapterPagination(forSpine: spineIndex, charOffset: 0) != nil
     }
@@ -357,46 +357,26 @@ final class BrowserLayoutPageEngine {
     }
 
     private func preloadChapterInternal(_ spineIndex: Int, generation: Int) async {
-        guard let admission = await decideEngine(for: spineIndex, generation: generation),
-              isCurrentWork(generation) else { return }
+        let admission: ChapterAdmission
+        do {
+            guard let decided = try await decideEngine(for: spineIndex, generation: generation),
+                  isCurrentWork(generation) else { return }
+            admission = decided
+        } catch {
+            noteContentPending(spineIndex)
+            return
+        }
         if let failure = admission.failure {
-            // The chapter could not be read or parsed: the delegate would read the same
-            // bytes, so the chapter shows its failure page.
+            // The chapter could not be read or parsed: it shows its failure page.
             publishFailurePage(spineIndex, reason: failure)
             return
         }
-        let choice = admission.choice
-        choices[spineIndex] = choice
-        switch choice {
-        case .browser:
-            await layoutBrowserChapter(spineIndex, admitted: admission.evaluation)
-        case .legacyFallback, .legacyEngineFailure:
-            if mode == .browserForced {
-                // Forced mode NEVER hands a chapter to the legacy engine.
-                // Publish the browser engine's own terminal page instead.
-                let reason: BrowserChapterFailureReason
-                if case .legacyEngineFailure(let r) = choice {
-                    reason = r
-                } else {
-                    reason = .unsupportedLayoutProperty("forced-scan-fallback")
-                }
-                publishFailurePage(spineIndex, reason: reason)
-                return
-            }
-            if refusedChapters == .placeholderPage {
-                // No engine to hand it to: the chapter is one page saying so.
-                AppLogger.render("[BrowserLayout] refused chapter stands on its placeholder page",
-                                 context: ["spine": spineIndex, "choice": choice.debugLabel])
-                if case .legacyFallback(let features) = choice {
-                    forcedUnsupportedFeatures[spineIndex] = features
-                }
-                publishFailurePage(spineIndex, reason: .noFallbackEngine)
-                return
-            }
-            await delegate.preloadChapter(at: spineIndex)
-        }
+        choices[spineIndex] = admission.choice
+        await layoutBrowserChapter(spineIndex, admitted: admission.evaluation)
         guard isCurrentWork(generation) else { return }
         rebuildOffsets()
+        // Its content was gone when the layout read it: it waits as above, and is not ready.
+        guard chapterLayoutStates[spineIndex] != nil else { return }
         onChapterReady?(spineIndex)
     }
 
@@ -416,10 +396,11 @@ final class BrowserLayoutPageEngine {
         var failure: BrowserChapterFailureReason? = nil
     }
 
-    private func decideEngine(for spineIndex: Int, generation: Int) async -> sending ChapterAdmission? {
-        if settings.translation.isActive {
-            return ChapterAdmission(choice: .legacyEngineFailure(.readerTranslation))
-        }
+    /// Throws for a chapter whose content has not arrived: no choice is made and nothing is
+    /// kept, so the chapter is decided afresh once the content is supplied.
+    private func decideEngine(
+        for spineIndex: Int, generation: Int
+    ) async throws(BrowserChapterContentPending) -> sending ChapterAdmission? {
         if let cached = choices[spineIndex] {
             BrowserLayoutDeviceDiagnostic.log(
                 .engineDecision(spine: spineIndex, generation: layoutGeneration),
@@ -431,6 +412,9 @@ final class BrowserLayoutPageEngine {
         let html: String
         do {
             html = try await resource.chapterHTML(at: spineIndex)
+        } catch let pending as BrowserChapterContentPending {
+            guard isCurrentWork(generation) else { return nil }
+            throw pending
         } catch {
             guard isCurrentWork(generation) else { return nil }
             AppLogger.parse("Browser admission could not read the chapter", context: [
@@ -439,6 +423,7 @@ final class BrowserLayoutPageEngine {
             return ChapterAdmission(choice: .browser, failure: .resourceFailure("chapterHTML"))
         }
         guard isCurrentWork(generation) else { return nil }
+        contentPendingSpines.remove(spineIndex)
         let input = await styleInput(forChapter: spineIndex, html: html)
         guard isCurrentWork(generation) else { return nil }
         // Parses the chapter's HTML and CSS: off the main thread, which a chapter
@@ -481,40 +466,23 @@ final class BrowserLayoutPageEngine {
         SourcePerfTrace.record("browser.admission", "spine=\(spineIndex)", since: parseStart, thresholdMs: 0)
         let scan = evaluation.capabilities
         guard isCurrentWork(generation) else { return nil }
-        let decision: ChapterEngineChoice
-        if scan.supported {
-            decision = .browser
-        } else if mode == .browserForced {
-            // Forced mode: attempt the browser engine anyway; failures below
-            // become engine failures, never silent capability fallbacks.
-            // Preserve the scan findings so a forced diagnostic page can show
-            // WHAT was rejected alongside WHY layout failed.
-            forcedUnsupportedFeatures[spineIndex] = scan.unsupportedFeatures
-            engineStatus[spineIndex] = "forced (unsupported: \(scan.unsupportedFeatures.map(\.description).joined(separator: ",")))"
-            decision = .browser
-        } else {
-            decision = .legacyFallback(scan.unsupportedFeatures)
+        // Every chapter is the browser engine's. One the scan reports is laid out with less
+        // than its CSS asks (YueduCoreText lays out what admission reports, every character
+        // kept): the report is a diagnostic, kept for the debug status and a failure page,
+        // and logged by feature name only.
+        let decision = ChapterEngineChoice.browser
+        if !scan.supported {
+            degradedFeatures[spineIndex] = scan.unsupportedFeatures
+            BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) degraded=\(scan.unsupportedFeatures.map(\.description).joined(separator: ",")) spine=\(spineIndex)")
         }
-        if decision.isBrowser {
-            chapterFontRequests[spineIndex] = scan.fontRequests
-        }
-        let isBrowser: Bool
-        switch decision {
-        case .browser: isBrowser = true
-        case .legacyFallback, .legacyEngineFailure: isBrowser = false
-        }
+        chapterFontRequests[spineIndex] = scan.fontRequests
         BrowserLayoutDeviceDiagnostic.log(
             .engineDecision(spine: spineIndex, generation: layoutGeneration),
             spine: spineIndex, generation: layoutGeneration,
             message: "engineDecision mode=\(mode) scanSupported=\(scan.supported) "
-                + "unsupported=\(scan.unsupportedFeatures.map(\.description)) "
-                + "selectedEngine=\(decision.debugLabel) effectiveEngine=\(isBrowser ? "browser" : "legacy") "
-                + "fallbackReason=\(isBrowser ? "none" : scan.unsupportedFeatures.map(\.description).joined(separator: ","))"
+                + "unsupported=\(scan.unsupportedFeatures.map(\.description)) selectedEngine=\(decision.debugLabel)"
         )
-        if case .legacyFallback(let reasons) = decision {
-            BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) fallbackReason=\(reasons.map(\.description).joined(separator: ",")) spine=\(spineIndex)")
-        }
-        return ChapterAdmission(choice: decision, evaluation: decision.isBrowser ? evaluation : nil)
+        return ChapterAdmission(choice: decision, evaluation: evaluation)
     }
 
     private func layoutBrowserChapter(_ spineIndex: Int, admitted: sending BrowserChapterEvaluation?) async {
@@ -530,6 +498,7 @@ final class BrowserLayoutPageEngine {
         do {
             let html = try await resource.chapterHTML(at: spineIndex)
             guard isCurrentWork(generation) else { return }
+            contentPendingSpines.remove(spineIndex)
             let input = await styleInput(forChapter: spineIndex, html: html)
             guard isCurrentWork(generation) else { return }
             await prepareBrowserFonts(at: spineIndex)
@@ -538,6 +507,7 @@ final class BrowserLayoutPageEngine {
                 forChapter: spineIndex, html: html, renderWidth: contentWidth
             ))
             guard isCurrentWork(generation) else { return }
+            if resource.drawsInThemeColors(forChapter: spineIndex) { themedEmbedSpines.insert(spineIndex) }
 
             // The configuration is made after the fonts are prepared so its resolver
             // sees them; its cascade inputs are the admission configuration's.
@@ -551,6 +521,14 @@ final class BrowserLayoutPageEngine {
             await loadBackgroundImages(evaluation.backgroundImageSources, forChapter: spineIndex,
                                        renderWidth: contentWidth, into: store)
             guard isCurrentWork(generation) else { return }
+            #if os(iOS)
+            await BrowserExternalEmbedPreparer.prepare(evaluation.externalRenderRequests, renderWidth: contentWidth,
+                                                       displayScale: settings.displayScale, into: store)
+            guard isCurrentWork(generation) else { return }
+            if evaluation.externalRenderRequests.contains(where: \.usesThemeTextColor) {
+                themedEmbedSpines.insert(spineIndex)
+            }
+            #endif
             if settings.regexHighlightConfiguration.isEnabled {
                 await ReaderStyleAssetStore.shared.prewarmRegexHighlightAssets(
                     configuration: settings.regexHighlightConfiguration,
@@ -558,6 +536,13 @@ final class BrowserLayoutPageEngine {
                 )
                 guard isCurrentWork(generation) else { return }
             }
+            #if os(iOS)
+            // 對話氣泡's skins and avatars: drawing reads them from the cache only.
+            if settings.dialogueBubbleStyle.isEnabled {
+                await ReaderStyleAssetStore.shared.prewarmDialogueBubbleAssets(style: settings.dialogueBubbleStyle)
+                guard isCurrentWork(generation) else { return }
+            }
+            #endif
             // Retry-storm seal: count session creation per (generation, spine).
             // A chapter ensures at most once normally; more than twice on a
             // NON-terminal chapter is the livelock — fault loudly in debug.
@@ -609,6 +594,7 @@ final class BrowserLayoutPageEngine {
                                           fragments: [])
             }
             browserSessions[spineIndex] = owner
+            cutShortSpines.remove(spineIndex)
             var layout = BrowserChapterLayout(
                 spineIndex: spineIndex,
                 pages: [firstPage],
@@ -620,6 +606,7 @@ final class BrowserLayoutPageEngine {
                 },
                 pronunciationHints: facts.pronunciationHints,
                 paragraphRanges: facts.paragraphRanges,
+                textUnits: facts.textUnits,
                 pictureOffsets: facts.pictureOffsets,
                 fontSize: settings.fontSize,
                 themeTextColor: self.themeTextColor,
@@ -628,9 +615,17 @@ final class BrowserLayoutPageEngine {
             layout.diagnosticGeneration = generation
             layout.recordLifecycleBytes(nodeCount: facts.nodeCount, boxCount: facts.boxCount)
             browserChapters[spineIndex] = layout
+            sourceLengths[spineIndex] = (layout.sourceText as NSString).length
+            resumeTextWaiters(ofSpine: spineIndex, .laidOut)
             chapterLayoutStates[spineIndex] = .ready
-            engineStatus[spineIndex] = "browser"
+            engineStatus[spineIndex] = degradedFeatures[spineIndex].map {
+                "browser (degraded: \($0.map(\.description).joined(separator: ",")))"
+            } ?? "browser"
+            // Before the offsets are rebuilt: the chapters let go reach the reader with this one's
+            // `onChapterReady`, which finds the page on screen again by its position.
+            releaseDistantChapters(keeping: spineIndex)
             rebuildOffsets()
+            onBrowserChapterText?(spineIndex, layout.sourceText)
             reportPictures(spineIndex, sourceText: layout.sourceText, pictures: layout.pictureOffsets)
             onChapterReady?(spineIndex)
 
@@ -642,6 +637,18 @@ final class BrowserLayoutPageEngine {
             return
         } catch HTMLLayoutError.cancelled {
             return
+        } catch is BrowserChapterContentPending {
+            // A chapter whose choice was kept and whose content is gone again (移除下載, then a
+            // relayout): back to unsettled, on its 載入中 page.
+            guard isCurrentWork(generation) else { return }
+            chapterLayoutStates.removeValue(forKey: spineIndex)
+            if cutShortSpines.remove(spineIndex) != nil {
+                // The pages it was cut short at go too: the rest cannot follow, and taken for the
+                // chapter they answered every request for one of its later pages as laid out.
+                browserChapters.removeValue(forKey: spineIndex)?.releaseLifecycleBytes()
+                evictAllDisplayLists()
+            }
+            noteContentPending(spineIndex)
         } catch {
             guard isCurrentWork(generation) else { return }
             AppLogger.render("[BrowserLayout] chapter layout failed spine=\(spineIndex): \(error)")
@@ -682,7 +689,8 @@ final class BrowserLayoutPageEngine {
     /// Extends a browser chapter's layout to cover `sourceOffset` on demand
     /// (the caller may then resolve the offset to an exact page).
     func extendLayout(spineIndex: Int, toSourceOffset offset: Int) async {
-        // A chapter whose owner is gone has every page laid out already.
+        // A chapter whose owner is gone has every page laid out already, or was cut short and is
+        // laid out again when one of its pages is asked for.
         guard let owner = browserSessions[spineIndex] else { return }
         let pages: [PageFragments]
         do {
@@ -710,10 +718,12 @@ final class BrowserLayoutPageEngine {
         writingMode: ReaderWritingMode,
         scrollSettings: ReaderRenderSettings? = nil, scrollSize: CGSize? = nil) -> BrowserLayoutConfigInputs {
         let settings = scrollSettings ?? self.settings
+        let textIsPrepared = resource.preparesChapterText
         // The same decision the legacy builders reach from their rendered text: what the
         // reader will show, after 繁簡轉換.
+        let sample = CJKTypographyStyleResolver.textSample(fromHTML: html)
         let cjkTypographyStyle = CJKTypographyStyleResolver.shared.style(
-            for: CJKTypographyStyleResolver.textSample(fromHTML: html).converted(to: settings.textConversion),
+            for: textIsPrepared ? sample : sample.converted(to: settings.textConversion),
             book: settings.bookID, conversion: settings.textConversion,
             declaredLanguage: resource.declaredLanguage)
         return BrowserLayoutConfigInputs(
@@ -729,8 +739,20 @@ final class BrowserLayoutPageEngine {
             publicationFontResolver: resource.fontResolver(),
             // A scroll column has no page to sit in the middle of.
             centresSinglePage: scrollSettings == nil
-                && PublicationPageAlignment.centresSinglePage(bodyInlineStyle: bodyInlineStyle)
+                && PublicationPageAlignment.centresSinglePage(bodyInlineStyle: bodyInlineStyle),
+            honorsPageBreaks: resource.honorsPageBreaks,
+            translation: browserTranslation(settings),
+            textIsPrepared: textIsPrepared
         )
+    }
+
+    /// 整章翻譯 for a chapter laid out now: the book's translations as they stand, so a batch that
+    /// lands later lays the chapter out again (`notifyChapterDataChanged`, the scroll refresh).
+    private func browserTranslation(_ settings: ReaderRenderSettings) -> BrowserReaderTranslation? {
+        let presentation = settings.translation
+        guard presentation.isActive, let translationSource else { return nil }
+        return BrowserReaderTranslation(mode: presentation.mode, language: presentation.language,
+                                        translations: translationSource.translations(language: presentation.language))
     }
 
     /// The mode a paged chapter is laid out in. Admission has usually resolved it already.
@@ -764,12 +786,12 @@ final class BrowserLayoutPageEngine {
     /// The result is `sending`: built from `admitted` and a configuration made off
     /// this class's isolation, nothing on the main actor holds it, so the scroll
     /// path can move it to a layout owner.
-    /// The chapter's stylesheets as the book ships them, then the reader's own sheet when
-    /// 套用書本間距 is off. Every layout path asks here, so the admission scan and the layout
+    /// The chapter's stylesheets as the book ships them, then the reader's own sheet
+    /// (`ReaderStyleSheet`). Every layout path asks here, so the admission scan and the layout
     /// read the same sheets.
     private func styleInput(forChapter spineIndex: Int, html: String) async -> CSSFrontendInput {
         let input = await resource.cssFrontendInput(forChapter: spineIndex, html: html)
-        return ReaderBookSpacingStyleSheet.applying(to: input, settings: settings)
+        return ReaderStyleSheet.applying(to: input, settings: settings, readerChapters: resource.preparesChapterText)
     }
 
     private func chapterEvaluation(
@@ -809,7 +831,7 @@ final class BrowserLayoutPageEngine {
         let page = BrowserChapterFailurePage(
             spineIndex: spineIndex,
             reason: reason,
-            unsupportedFeatures: forcedUnsupportedFeatures[spineIndex] ?? []
+            unsupportedFeatures: degradedFeatures[spineIndex] ?? []
         )
         let state: ChapterLayoutState = reason.isUnsupportedKind
             ? .unsupportedDiagnostic(page)
@@ -857,7 +879,8 @@ final class BrowserLayoutPageEngine {
         // Every caller relays the whole book out, and some reach here without a refresh
         // transaction (setFontSize, setPageMargins): name each in the Crashlytics log.
         CrashContext.breadcrumb("browser invalidateLayout size=\(newSize) ensuring=\(ensuringSpine.map(String.init) ?? "nil")")
-        regexHighlightNeedsRelayout = false
+        appearanceNeedsRelayout = false
+        themedEmbedSpines.removeAll()
         let restore = readingPosition(forPage: currentPage)
         layoutGeneration += 1
         discardScrollPreparation()
@@ -865,9 +888,7 @@ final class BrowserLayoutPageEngine {
         renderSize = newSize
         // Rebuild browser chapters from scratch (settings may have changed).
         // Background finish tasks observe the bumped generation and drop.
-        // Every previously routed chapter must regain its choice, including
-        // legacy chapters. Otherwise clearing choices sends those chapters to
-        // the default browser route even though only the delegate has pages.
+        // Every chapter decided or laid out is laid out again.
         var spinesToReload = Set(choices.keys).union(browserChapters.keys).union(preloadTasks.keys)
         if let ensuringSpine, (0..<resource.chapterCount).contains(ensuringSpine) {
             spinesToReload.insert(ensuringSpine)
@@ -876,6 +897,7 @@ final class BrowserLayoutPageEngine {
         for layout in browserChapters.values { layout.releaseLifecycleBytes() }
         browserChapters.removeAll()
         browserSessions.removeAll()
+        cutShortSpines.removeAll()
         evictAllDisplayLists()
         for task in backgroundFinishTasks.values { task.cancel() }
         backgroundFinishTasks.removeAll()
@@ -883,11 +905,11 @@ final class BrowserLayoutPageEngine {
         chapterFontRequests.removeAll()
         engineStatus.removeAll()
         chapterLayoutStates.removeAll()
-        forcedUnsupportedFeatures.removeAll()
+        degradedFeatures.removeAll()
         sessionEnsureCounts.removeAll()
         for task in preloadTasks.values { task.cancel() }
         preloadTasks.removeAll()
-        if !usesViewportScrolling { await activatePagedLayout(); await delegate.invalidateLayout(newSize: newSize) }
+        if !usesViewportScrolling { await activatePagedLayout() }
         guard isCurrentWork(generation) else { return }
         for spine in loadedSpines {
             await preloadChapter(at: spine)
@@ -902,10 +924,6 @@ final class BrowserLayoutPageEngine {
     }
 
     func warmUpNext(currentGlobalPage: Int) {
-        if let position = readingPosition(forPage: currentGlobalPage),
-           let delegatePage = delegate.pageIndex(for: position) {
-            delegate.warmUpNext(currentGlobalPage: delegatePage)
-        }
         let (spine, _) = localPosition(for: currentGlobalPage)
         if spine + 1 < resource.chapterCount, choices[spine + 1] == nil {
             Task { [weak self] in
@@ -916,8 +934,8 @@ final class BrowserLayoutPageEngine {
 
     func cancelPendingWork(cause: LayoutInvalidationCause = .unspecified) {
         // Cancelling a restore/refresh retires this generation. Resource providers
-        // may finish after cancellation; their result must never install legacy
-        // failure choices or clear the replacement generation's task/session.
+        // may finish after cancellation; their result must never install a choice
+        // or clear the replacement generation's task/session.
         layoutGeneration += 1
         discardScrollPreparation()
         // A chapter still holding a session had pages left to lay out; cancelling ends that,
@@ -925,7 +943,11 @@ final class BrowserLayoutPageEngine {
         let unfinishedSpines = Set(browserSessions.keys)
         for session in browserSessions.values { session.cancel() }
         browserSessions.removeAll()
-        delegate.cancelPendingWork(cause: cause)
+        cutShortSpines.formUnion(unfinishedSpines)
+        if cause == .readerTeardown {
+            isReaderClosed = true
+            readingProgress.stop()
+        }
         for task in preloadTasks.values { task.cancel() }
         preloadTasks.removeAll()
         for task in backgroundFinishTasks.values { task.cancel() }
@@ -963,16 +985,62 @@ final class BrowserLayoutPageEngine {
         choices.removeValue(forKey: spineIndex)
         chapterFontRequests.removeValue(forKey: spineIndex)
         chapterLayoutStates.removeValue(forKey: spineIndex)
-        forcedUnsupportedFeatures.removeValue(forKey: spineIndex)
+        degradedFeatures.removeValue(forKey: spineIndex)
         sessionEnsureCounts.removeValue(forKey: "\(layoutGeneration):\(spineIndex)")
-        if !usesViewportScrolling { await delegate.notifyChapterDataChanged(at: spineIndex) }
+        contentPendingSpines.remove(spineIndex)
+        // The book's progress is unchanged: comments and translations add nothing to a
+        // chapter's source size, and an online book counts by chapter.
         await preloadChapter(at: spineIndex)
+    }
+
+    /// The chapter's content arrived (an online chapter downloaded): this engine lays it out.
+    /// An online book's progress counts by chapter, so its size changes nothing.
+    func notifyChapterDataAvailable(at spineIndex: Int) async -> ChapterLayoutOutcome {
+        await preloadChapter(at: spineIndex)
+    }
+
+    /// Lets go of every finished chapter farther than `heldChapterRadius` from the one being
+    /// read, back to the state of one never laid out. Kept: `spine`, the chapter just laid out
+    /// (a jump lays its target out before the reader settles there); the chapters around the
+    /// page last shown, which a jump shows before the reader settles and whose neighbours are
+    /// laid out meanwhile; and a chapter still laying out pages, until it finishes.
+    private func releaseDistantChapters(keeping spine: Int) {
+        // `currentPage` and the offsets are from before this chapter's pages are counted.
+        let centers = [readingSpine ?? spine, localPosition(for: currentPage).spineIndex]
+        let distant = browserChapters.keys.filter { other in
+            other != spine && browserSessions[other] == nil
+                && centers.allSatisfy { abs(other - $0) > Self.heldChapterRadius }
+        }
+        guard !distant.isEmpty else { return }
+        for other in distant {
+            browserChapters.removeValue(forKey: other)?.releaseLifecycleBytes()
+            choices.removeValue(forKey: other)
+            chapterFontRequests.removeValue(forKey: other)
+            chapterLayoutStates.removeValue(forKey: other)
+            degradedFeatures.removeValue(forKey: other)
+            engineStatus.removeValue(forKey: other)
+            sessionEnsureCounts.removeValue(forKey: "\(layoutGeneration):\(other)")
+        }
+        // Global pages after a chapter let go moved: no cached artifact keyed by one still
+        // names what it drew.
+        evictAllDisplayLists()
+    }
+
+    /// A chapter whose content has not arrived. `notice`, as the legacy engine logs it: for an
+    /// online book it is the ordinary state of a neighbour preloaded ahead of its fetch.
+    private func noteContentPending(_ spineIndex: Int) {
+        contentPendingSpines.insert(spineIndex)
+        // The first chapter asked for, and nothing laid out yet: every chapter counts as its one
+        // 載入中 page, so a reader whose first chapter fails to load can turn past it.
+        if spinePageOffsets.isEmpty { rebuildOffsets() }
+        AppLogger.render("⟐ browser preload contentUnavailable spine=\(spineIndex) generation=\(layoutGeneration)",
+                         level: .notice)
     }
 
     // MARK: - StablePositionResolving
 
     func updateReadingPosition(_ position: CoreTextReadingPosition) {
-        delegate.updateReadingPosition(position)
+        readingSpine = position.spineIndex
         if let page = pageIndex(for: position) ?? estimatedGlobalPage(for: position) {
             currentPage = max(0, min(page, max(totalPages - 1, 0)))
         }
@@ -988,7 +1056,7 @@ final class BrowserLayoutPageEngine {
     /// page of nothing but such pictures is found by it (`BrowserChapterLayout.pageAddedStarts`).
     ///
     /// Exact, as `StablePositionResolving` asks: nil until the chapter's layout reaches the
-    /// position, the same answer `CoreTextPageEngine` gives. A chapter with no layout is one
+    /// position. A chapter with no layout is one
     /// 載入中 page and one with only its first page published clamps every offset to that
     /// page; answering for either named the chapter's start, so the reader settling there
     /// delivered the opening restore and a reopened book stayed on the chapter's first page
@@ -1009,28 +1077,28 @@ final class BrowserLayoutPageEngine {
     }
 
     /// Whether the chapter's layout covers `position`: laid out, or its failure page, or — while
-    /// the rest of its pages are still being laid out (`browserSessions` holds its owner until
-    /// `finishBrowserChapter`) — the pages published so far reach the offset.
+    /// the rest of its pages are still to be laid out (`hasPagesToCome`) — the pages published
+    /// so far reach the offset.
     private func layoutReaches(_ position: CoreTextReadingPosition) -> Bool {
         let spine = position.spineIndex
-        switch choices[spine] ?? .browser {
-        case .browser:
-            if chapterLayoutStates[spine]?.diagnosticPage != nil { return true }
-            guard let layout = browserChapters[spine], !layout.pages.isEmpty else { return false }
-            guard browserSessions[spine] != nil else { return true }
-            let coveredEnd = layout.pageSourceRanges.last.map { $0.location + $0.length } ?? 0
-            return position.charOffset < coveredEnd
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.pageIndex(for: position) != nil
-        }
+        if chapterLayoutStates[spine]?.diagnosticPage != nil { return true }
+        guard let layout = browserChapters[spine], !layout.pages.isEmpty else { return false }
+        guard hasPagesToCome(spine) else { return true }
+        let coveredEnd = layout.pageSourceRanges.last.map { $0.location + $0.length } ?? 0
+        return position.charOffset < coveredEnd
+    }
+
+    /// Whether chapter `spine` has pages published and more to come: its layout is under way
+    /// (`browserSessions` holds its owner until `finishBrowserChapter`) or was cut short.
+    fileprivate func hasPagesToCome(_ spine: Int) -> Bool {
+        browserChapters[spine] != nil && (browserSessions[spine] != nil || cutShortSpines.contains(spine))
     }
 
     func readingPosition(forPage page: Int) -> CoreTextReadingPosition? {
         let (spine, local) = localPosition(for: page)
         let offset = charOffset(forPage: page).charOffset
         var added: Int?
-        if case .browser = choices[spine] ?? .browser, let starts = browserChapters[spine]?.pageAddedStarts,
-           starts.indices.contains(local) {
+        if let starts = browserChapters[spine]?.pageAddedStarts, starts.indices.contains(local) {
             added = starts[local]
         }
         return CoreTextReadingPosition(spineIndex: spine, charOffset: offset, translationOffset: added)
@@ -1038,25 +1106,15 @@ final class BrowserLayoutPageEngine {
 
     func charOffset(forPage page: Int) -> (spineIndex: Int, charOffset: Int) {
         let (spine, local) = localPosition(for: page)
-        switch choices[spine] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spine],
-                  layout.pageSourceRanges.indices.contains(local) else {
-                return (spine, 0)
-            }
-            return (spine, layout.pageSourceRanges[local].location)
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.charOffset(forPage: delegatePageIndex(for: spine, localPage: local))
+        guard let layout = browserChapters[spine],
+              layout.pageSourceRanges.indices.contains(local) else {
+            return (spine, 0)
         }
+        return (spine, layout.pageSourceRanges[local].location)
     }
 
     func charOffset(forSpine spineIndex: Int, fragment: String) -> Int? {
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            return scrollChapters[spineIndex]?.document.anchorOffsets[fragment] ?? browserChapters[spineIndex]?.anchorOffsets[fragment]
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.charOffset(forSpine: spineIndex, fragment: fragment)
-        }
+        scrollChapters[spineIndex]?.document.anchorOffsets[fragment] ?? browserChapters[spineIndex]?.anchorOffsets[fragment]
     }
 
     func localPosition(for globalPage: Int) -> (spineIndex: Int, localPage: Int) {
@@ -1078,117 +1136,159 @@ final class BrowserLayoutPageEngine {
     }
 
     func lastPageIndex(ofChapter spineIndex: Int) -> Int? {
-        guard let count = chapterPageCounts[spineIndex], count > 0 else { return nil }
+        guard chapterPageCounts.indices.contains(spineIndex) else { return nil }
+        let count = chapterPageCounts[spineIndex]
+        guard count > 0 else { return nil }
         let base = spinePageOffsets.indices.contains(spineIndex) ? spinePageOffsets[spineIndex] : 0
         return base + count - 1
     }
 
-    /// Per-chapter dispatch, like every other query here: a browser chapter
-    /// answers from `browserChapters`, a fallen-back chapter from the delegate.
-    ///
-    /// The protocol default reads `layouts[spineIndex]`, which for this engine
-    /// is the DELEGATE's dictionary — a browser chapter has no entry there, so
-    /// inheriting the default would report every browser-rendered chapter as
-    /// "not laid out". That is exactly what the reader used to see.
-    func chapterPagination(forSpine spineIndex: Int, charOffset: Int) -> ChapterPagination? {
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
-            return ChapterPagination(
-                localPageIndex: layout.pageIndex(forCharOffset: charOffset),
-                // A chapter publishes its first page before the rest are laid
-                // out, so this grows as `finishBrowserChapter` completes — the
-                // same "estimate now, exact later" contract as the legacy
-                // engine's `displayPageCount`.
-                displayPageCount: layout.pages.count
-            )
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.chapterPagination(forSpine: spineIndex, charOffset: charOffset)
+    // MARK: - Position walking
+
+    /// One page on. A chapter still laying out the rest of its pages counts only the pages
+    /// published so far, so the index after its last one is the next chapter's start: a tap
+    /// in that window skipped the rest of the chapter (回饋中心 #140's shape). The first
+    /// character not laid out yet is where the next page starts; it shows as 載入中 until
+    /// that page lands. Only when it is ahead of `position`: handed back to a reader standing
+    /// on it, the next page would be the page on screen. With text left and no such place,
+    /// the turn waits for the chapter (nil), as the legacy engine's walker did. A chapter whose
+    /// text is all laid out goes on to the next one, unless 整章翻譯 is on: a translation takes
+    /// no source text, so the last one's pages can be still to come, and the turn waits.
+    func positionAfter(_ position: CoreTextReadingPosition) -> CoreTextReadingPosition? {
+        guard let page = pageIndex(for: position) else { return nil }
+        let spine = position.spineIndex
+        if hasPagesToCome(spine), page == lastPageIndex(ofChapter: spine), let layout = browserChapters[spine] {
+            let coveredEnd = layout.pageSourceRanges.last.map { $0.location + $0.length } ?? 0
+            if coveredEnd < layout.sourceText.utf16.count {
+                return coveredEnd > position.charOffset ? CoreTextReadingPosition(spineIndex: spine, charOffset: coveredEnd) : nil
+            }
+            if settings.translation.isActive {
+                // Nothing else lays out a chapter cut short while the reader stands in it.
+                if cutShortSpines.contains(spine) { Task { [weak self] in await self?.preloadChapter(at: spine) } }
+                return nil
+            }
         }
+        guard page + 1 < totalPages else { return nil }
+        return readingPosition(forPage: page + 1)
+    }
+
+    /// One page back. Into a chapter not laid out to its end, the page before is that
+    /// chapter's end: a chapter not laid out counts as one page, which names its start, and
+    /// one still laying out counts only its first pages. `.chapterEnd` resolves once the
+    /// chapter lands; until then the turn shows its 載入中 page.
+    func positionBefore(_ position: CoreTextReadingPosition) -> CoreTextReadingPosition? {
+        guard let page = pageIndex(for: position), page > 0 else { return nil }
+        let previous = localPosition(for: page - 1).spineIndex
+        if previous != position.spineIndex, !layoutReaches(.chapterEnd(previous)) {
+            return .chapterEnd(previous)
+        }
+        return readingPosition(forPage: page - 1)
+    }
+
+    /// From `browserChapters`. The protocol default reads `layouts[spineIndex]`, which this
+    /// engine leaves empty: inheriting it would report every chapter as "not laid out".
+    func chapterPagination(forSpine spineIndex: Int, charOffset: Int) -> ChapterPagination? {
+        guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
+        return ChapterPagination(
+            localPageIndex: layout.pageIndex(forCharOffset: charOffset),
+            // A chapter publishes its first page before the rest are laid
+            // out, so this grows as `finishBrowserChapter` completes — the
+            // same "estimate now, exact later" contract as the legacy
+            // engine's `displayPageCount`.
+            displayPageCount: layout.pages.count
+        )
     }
 
     func chapterText(forSpine spineIndex: Int) -> String? {
         if let chapter = scrollChapters[spineIndex] { return chapter.document.sourceText }
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
-            return layout.sourceText
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.chapterText(forSpine: spineIndex)
+        guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
+        return layout.sourceText
+    }
+
+    /// A browser chapter is sent to 整章翻譯 as its units of text, what its translations are laid
+    /// out by (`BrowserReaderTranslation.serviceText`); none without translation on.
+    func chapterTranslationText(forSpine spineIndex: Int, readingOffset: Int) -> (text: String, readingOffset: Int)? {
+        if let chapter = scrollChapters[spineIndex] {
+            return BrowserReaderTranslation.serviceText(chapter.textUnits, readingOffset: readingOffset)
         }
+        guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
+        return BrowserReaderTranslation.serviceText(layout.textUnits, readingOffset: readingOffset)
     }
 
     func chapterPronunciationHints(forSpine spineIndex: Int) -> [TTSPronunciationHint] {
         if let facts = scrollChapters[spineIndex]?.facts { return facts.pronunciationHints }
-        switch choices[spineIndex] ?? .browser {
-        case .browser: return browserChapters[spineIndex]?.pronunciationHints ?? []
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.chapterPronunciationHints(forSpine: spineIndex)
-        }
+        return browserChapters[spineIndex]?.pronunciationHints ?? []
+    }
+
+    func chapterParagraphRanges(forSpine spineIndex: Int) -> [NSRange] {
+        if let chapter = scrollChapters[spineIndex] { return chapter.paragraphRanges }
+        return browserChapters[spineIndex]?.paragraphRanges ?? []
     }
 
     func chapterAnchorOffsets(forSpine spineIndex: Int) -> [String: Int]? {
         if let chapter = scrollChapters[spineIndex] { return chapter.document.anchorOffsets }
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
-            return layout.anchorOffsets
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.chapterAnchorOffsets(forSpine: spineIndex)
-        }
+        guard let layout = browserChapters[spineIndex], !layout.pages.isEmpty else { return nil }
+        return layout.anchorOffsets
     }
 
     // MARK: - ProgressResolving
 
     func plainText(forPage page: Int) -> String {
         let (spine, local) = localPosition(for: page)
-        switch choices[spine] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spine],
-                  layout.pageSourceRanges.indices.contains(local) else { return "" }
-            let range = layout.pageSourceRanges[local]
-            let ns = layout.sourceText as NSString
-            guard range.location >= 0, range.location + range.length <= ns.length else { return "" }
-            return ns.substring(with: range)
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.plainText(forPage: delegatePageIndex(for: spine, localPage: local))
-        }
+        guard let layout = browserChapters[spine],
+              layout.pageSourceRanges.indices.contains(local) else { return "" }
+        let range = layout.pageSourceRanges[local]
+        let ns = layout.sourceText as NSString
+        guard range.location >= 0, range.location + range.length <= ns.length else { return "" }
+        return ns.substring(with: range)
     }
 
     func totalProgress(forSpine spineIndex: Int, charOffset: Int) -> Double {
-        // Prefer the shared content-unit map, which needs the chapter's own
-        // character count — the delegate would look that up in `layouts` and
-        // find nothing for a browser chapter, then silently fall through to
-        // scaling bytes as if they were characters.
-        if let metrics = contentMetrics(
-            forSpine: spineIndex,
-            charOffset: charOffset,
-            currentChapterCharacterCount: nil
-        ), metrics.totalUnitCount > 0 {
-            return min(1.0, Double(metrics.currentUnitOffset) / Double(metrics.totalUnitCount))
-        }
-        return delegate.totalProgress(forSpine: spineIndex, charOffset: charOffset)
+        readingProgress.fraction(forSpine: spineIndex, charOffset: charOffset,
+                                 characterCount: characterCount(ofSpine: spineIndex))
     }
 
-    /// The delegate owns the book-wide unit map; only the CURRENT chapter's
-    /// character count has to come from whichever engine laid that chapter out.
+    /// The chapter's source text length as this engine laid it out; nil for one it never did.
+    private func characterCount(ofSpine spineIndex: Int) -> Int? { sourceLengths[spineIndex] }
+
     func contentMetrics(
         forSpine spineIndex: Int,
         charOffset: Int,
         currentChapterCharacterCount: Int?
     ) -> ReaderContentMetrics? {
-        let characterCount = currentChapterCharacterCount
-            ?? scrollChapters[spineIndex].map { ($0.document.sourceText as NSString).length }
-            ?? browserChapters[spineIndex].map { ($0.sourceText as NSString).length }
-        return delegate.contentMetrics(
-            forSpine: spineIndex,
-            charOffset: charOffset,
-            currentChapterCharacterCount: characterCount
-        )
+        readingProgress.metrics(forSpine: spineIndex, charOffset: charOffset,
+                                characterCount: currentChapterCharacterCount ?? characterCount(ofSpine: spineIndex))
     }
 
     func position(forProgress progress: Double) -> (spineIndex: Int, charOffset: Int) {
-        delegate.position(forProgress: progress)
+        readingProgress.place(forProgress: progress, characterCount: { self.characterCount(ofSpine: $0) })
+    }
+
+    /// The count of a chapter never laid out is taken from its bytes, three to a Chinese character,
+    /// and that of one let go (`releaseDistantChapters`) is of its text before the settings changed.
+    func resolvePosition(forProgress progress: Double) async -> (spineIndex: Int, charOffset: Int)? {
+        let spineIndex = position(forProgress: progress).spineIndex
+        var outcome = ChapterLayoutOutcome.supersededByGeneration
+        // Retired when the app leaves the foreground and at every refresh, the jump still wanted: as in
+        // `ReaderScrollEngine.loadChapterThroughRetirement`.
+        while browserChapters[spineIndex] == nil, outcome == .supersededByGeneration || outcome == .cancelled {
+            guard !isReaderClosed, !Task.isCancelled else { return nil }
+            outcome = await prepareText(ofSpine: spineIndex)
+        }
+        return isReaderClosed ? nil : position(forProgress: progress)
+    }
+
+    /// Returns once the chapter's text is known, its first page laid out, or its preparation ended
+    /// without it. The rest of a long chapter is not waited for.
+    private func prepareText(ofSpine spineIndex: Int) async -> ChapterLayoutOutcome {
+        await withCheckedContinuation { waiter in
+            textWaiters[spineIndex, default: []].append(waiter)
+            Task { resumeTextWaiters(ofSpine: spineIndex, await preloadChapter(at: spineIndex)) }
+        }
+    }
+
+    private func resumeTextWaiters(ofSpine spineIndex: Int, _ outcome: ChapterLayoutOutcome) {
+        for waiter in textWaiters.removeValue(forKey: spineIndex) ?? [] { waiter.resume(returning: outcome) }
     }
 
     // MARK: - InternalLinkResolving
@@ -1206,7 +1306,7 @@ final class BrowserLayoutPageEngine {
 
     // MARK: - ThemeUpdatable / AnnotationApplying / SnapshotRenderable
 
-    /// Same one-entry cache as `CoreTextPageEngine`: the placeholder page needs the
+    /// A one-entry cache: the placeholder page needs the
     /// artwork a laid-out page draws for itself, and decoding it per page turn is not
     /// something a loading screen should pay for.
     private func currentReaderBackgroundImage() -> PlatformImage? {
@@ -1219,7 +1319,7 @@ final class BrowserLayoutPageEngine {
 
     func applyThemeChange(textColor: PlatformColor, backgroundColor: PlatformColor) {
         if textColor != themeTextColor || backgroundColor != themeBackgroundColor { discardScrollPreparation() }
-        delegate.applyThemeChange(textColor: textColor, backgroundColor: backgroundColor)
+        if textColor != themeTextColor, !themedEmbedSpines.isEmpty { appearanceNeedsRelayout = true }
         themeTextColor = textColor
         themeBackgroundColor = backgroundColor
         // Browser fragment colors are baked at layout time; DisplayList builds
@@ -1238,9 +1338,8 @@ final class BrowserLayoutPageEngine {
 
     func updateRenderSettings(_ settings: ReaderRenderSettings) {
         if self.settings != settings { discardScrollPreparation() }
-        // Admission owns font demand as well as the translation routing choice.
-        if self.settings.translation.isActive != settings.translation.isActive
-            || self.settings.fontPostScriptName != settings.fontPostScriptName
+        // Admission owns font demand.
+        if self.settings.fontPostScriptName != settings.fontPostScriptName
             || self.settings.isBold != settings.isBold
             || self.settings.bodyFontWeight != settings.bodyFontWeight {
             choices.removeAll()
@@ -1253,23 +1352,30 @@ final class BrowserLayoutPageEngine {
             || self.settings.readerStyleAppearance != settings.readerStyleAppearance
             || self.settings.readerStyleAssetRevision != settings.readerStyleAssetRevision
             || self.settings.textColor != settings.textColor {
-            regexHighlightNeedsRelayout = true
+            appearanceNeedsRelayout = true
+        }
+        // 對話氣泡's skins and avatars are drawn from the cache a layout fills
+        // (`ReaderStyleAssetStore.prewarmDialogueBubbleAssets`).
+        if self.settings.dialogueBubbleStyle.isEnabled || settings.dialogueBubbleStyle.isEnabled,
+           self.settings.readerStyleAssetRevision != settings.readerStyleAssetRevision {
+            appearanceNeedsRelayout = true
         }
         self.settings = settings
-        delegate.updateRenderSettings(settings)
     }
 
     /// Appearance refresh is awaited by the same reader refresh transaction as
-    /// pagination. Rule decorations and dark variants are baked into CTLines;
-    /// evicting display lists alone cannot replace those immutable attributes.
-    func refreshRegexHighlightAppearanceIfNeeded() async {
-        guard regexHighlightNeedsRelayout else { return }
+    /// pagination. Rule decorations and dark variants are baked into CTLines, and a
+    /// formula's colour into its picture; evicting display lists alone cannot replace
+    /// those immutable attributes.
+    func refreshAppearanceRelayoutIfNeeded() async {
+        guard appearanceNeedsRelayout else { return }
         await invalidateLayout(newSize: renderSize)
     }
 
     func setTextAnnotations(_ annotations: [CoreTextTextAnnotation]) {
         textAnnotations = annotations
-        delegate.setTextAnnotations(annotations)
+        // Each page vended redraws its annotations in place
+        // (`BrowserTextInteractionController.annotations`).
         #if canImport(UIKit)
         for page in annotationPages.allObjects { page.textInteraction?.annotations = annotations }
         #endif
@@ -1278,34 +1384,21 @@ final class BrowserLayoutPageEngine {
     #if canImport(UIKit)
     func renderSnapshot(forPage globalPage: Int) -> PlatformImage? {
         let (spine, local) = localPosition(for: globalPage)
-        switch choices[spine] ?? .browser {
-        case .browser:
-            guard let layout = browserChapters[spine] else { return nil }
-            let list = layout.displayList(forPage: local, themeTextColor: themeTextColor, oldThemeColor: layout.themeTextColor)
-            return DisplayListRenderer.render(
-                list,
-                size: renderSize,
-                backgroundColor: themeBackgroundColor,
-                readerBackgroundImage: currentReaderBackgroundImage(),
-                bars: pageBarsProvider?(globalPage)
-            )
-        case .legacyFallback, .legacyEngineFailure:
-            return delegate.renderSnapshot(forPage: delegatePageIndex(for: spine, localPage: local))
-        }
+        guard let layout = browserChapters[spine] else { return nil }
+        let list = layout.displayList(forPage: local, themeTextColor: themeTextColor, oldThemeColor: layout.themeTextColor)
+        return DisplayListRenderer.render(
+            list,
+            size: renderSize,
+            backgroundColor: themeBackgroundColor,
+            readerBackgroundImage: currentReaderBackgroundImage(),
+            bars: pageBarsProvider?(globalPage)
+        )
     }
     #endif
 
-    /// Browser chapters draw from display lists and are left as they are; the
-    /// CoreText chapters this engine hands to `delegate` prefetch there.
-    func prefetchPageImages(around globalPage: Int) {
-        let (spine, local) = localPosition(for: globalPage)
-        switch choices[spine] ?? .browser {
-        case .browser:
-            return
-        case .legacyFallback, .legacyEngineFailure:
-            delegate.prefetchPageImages(around: delegatePageIndex(for: spine, localPage: local))
-        }
-    }
+    /// Nothing to prefetch: a chapter's pictures are loaded with its layout, and its pages draw
+    /// from display lists.
+    func prefetchPageImages(around globalPage: Int) {}
 
     #if canImport(UIKit)
     // MARK: - PageViewControllerVending
@@ -1313,113 +1406,105 @@ final class BrowserLayoutPageEngine {
     func pageViewController(at index: Int) -> UIViewController {
         let (spine, local) = localPosition(for: index)
         currentPage = index
-        switch choices[spine] ?? .browser {
-        case .browser:
-            if let state = chapterLayoutStates[spine], let diag = state.diagnosticPage {
-                // Terminal diagnostic chapter: ONE real page owned by the
-                // browser engine (never a placeholder, never a re-ensure).
-                return BrowserChapterFailureViewController(
-                    globalPageIndex: index,
-                    readingPosition: CoreTextReadingPosition(spineIndex: spine, charOffset: 0),
-                    diagnosticPage: diag,
-                    chapterTitle: resource.chapterTitle(at: spine),
-                    themeBackgroundColor: themeBackgroundColor,
-                    themeTextColor: themeTextColor,
-                    readerBackgroundImage: currentReaderBackgroundImage(),
-                    showOverlay: showDebugOverlay
-                )
-            }
-            guard let layout = browserChapters[spine],
-                  layout.pages.indices.contains(local) else {
-                return notYetLaidOutPlaceholder(spine: spine, localPage: local, globalPage: index)
-            }
-            let artifacts = cachedArtifacts(globalPage: index, spine: spine, local: local, layout: layout)
-            let list = artifacts.displayList
-            let pageRange = layout.pageSourceRanges[local]
-            let offset = pageRange.location
-            // A page of nothing but added pictures is found by the one it starts with.
-            let added = layout.pageAddedStarts.indices.contains(local) ? layout.pageAddedStarts[local] : nil
-            let vc = BrowserLayoutPageViewController(
+        if let state = chapterLayoutStates[spine], let diag = state.diagnosticPage {
+            // Terminal diagnostic chapter: ONE real page owned by the
+            // browser engine (never a placeholder, never a re-ensure).
+            return BrowserChapterFailureViewController(
                 globalPageIndex: index,
-                readingPosition: CoreTextReadingPosition(spineIndex: spine, charOffset: offset, translationOffset: added),
-                displayList: list,
-                mediaAttachments: layout.mediaAttachments,
-                backgroundColor: themeBackgroundColor,
+                readingPosition: CoreTextReadingPosition(spineIndex: spine, charOffset: 0),
+                diagnosticPage: diag,
+                chapterTitle: resource.chapterTitle(at: spine),
+                themeBackgroundColor: themeBackgroundColor,
+                themeTextColor: themeTextColor,
                 readerBackgroundImage: currentReaderBackgroundImage(),
-                // VoiceOver reads this and the TTS wash searches it: both must
-                // be the page's SOURCE text, in the same offset space as the
-                // fragments' `sourceRange`.
-                pageSourceText: plainText(forPage: index),
-                pageSourceRange: pageRange,
-                statusText: showDebugOverlay ? statusLabel(for: spine) : nil,
-                interactionRegions: artifacts.interactionRegions,
-                // The press wash follows the reader theme rather than the system
-                // tint: on a sepia/night page a systemBlue flash is the only
-                // non-themed thing on screen.
-                pressedLinkColor: themeTextColor.withAlphaComponent(0.15)
-            ) { _ in }
-            vc.pageView.configureTextInteraction(sourceText: layout.sourceText, spineIndex: spine,
-                                                annotations: textAnnotations, paragraphRanges: layout.paragraphRanges)
-            vc.pageView.readingPositionForBars = CoreTextReadingPosition(spineIndex: spine, charOffset: offset, translationOffset: added)
-            vc.pageView.pageBars = pageBarsProvider?(index)
-            annotationPages.add(vc.pageView)
-            // Bound after construction so the closure can reference THIS page's
-            // controller — it is the presenter, and it must be the instance that
-            // is actually on screen (vending a fresh one would present from a
-            // detached view controller and show nothing).
-            vc.pageView.onLinkActivate = { [weak self, weak vc] region in
-                guard let self, let vc else { return }
-                // A comment bubble or card (`ReaderHTMLUtilities.reviewHref`): its comments, as on
-                // a CoreText page. No link of the book has this scheme.
-                if let target = ReaderHTMLUtilities.reviewTarget(fromHref: region.href) {
-                    vc.presentReview(target)
-                    return
-                }
-                self.activateLink(region) { note in
-                    vc.presentFootnote(note, anchor: region.pageLocalRect)
-                }
-            }
-            // DEBUG: expose coordinate truth on the REAL page view (overlay
-            // lines + superview chain + commit SHA). Never affects layout.
-            let k1Rect = Self.k1PageLocalRect(in: list)
-            let modeLabel: String
-            switch mode {
-            case .legacy: modeLabel = "legacy"
-            case .browserAuto: modeLabel = "browserAuto"
-            case .browserForced: modeLabel = "browserForced"
-            }
-            let spec = BrowserLayoutPageView.DebugSpec(
-                commitSHA: Self.currentCommitSHA,
-                engineMode: modeLabel,
-                fallbackReason: engineStatus[spine].flatMap {
-                    $0.hasPrefix("legacy") || $0.hasPrefix("failed") ? $0 : nil
-                },
-                k1PageLocalRect: k1Rect,
-                traceID: BrowserLayoutDeviceDiagnostic.traceID(for: spine, generation: layoutGeneration),
-                spine: spine,
-                generation: layoutGeneration,
-                pageContentRect: CGRect(
-                    x: settings.contentInsets.left,
-                    y: settings.contentInsets.top,
-                    width: max(0, renderSize.width - settings.contentInsets.left - settings.contentInsets.right),
-                    height: max(0, renderSize.height - settings.contentInsets.top - settings.contentInsets.bottom)
-                ),
-                bodyBorderRect: Self.genericBodyRect(in: list),
-                firstLineBoxRect: Self.firstLineBoxRect(in: list)
-            )
-            vc.pageView.debugSpec = spec
-            BrowserLayoutDeviceDiagnostic.log(
-                .pageViewConfigure(spine: spine, generation: layoutGeneration),
-                spine: spine, generation: layoutGeneration, page: local,
-                message: "pageViewConfigure trace=\(spec.traceID) k1PageLocalRect=\(BrowserLayoutDeviceDiagnostic.rect(k1Rect, space: "coordinate=pageLocal"))"
-            )
-            return vc
-        case .legacyFallback, .legacyEngineFailure:
-            return rebaseDelegatePage(
-                delegate.pageViewController(at: delegatePageIndex(for: spine, localPage: local)),
-                globalPage: index
+                showOverlay: showDebugOverlay
             )
         }
+        guard let layout = browserChapters[spine],
+              layout.pages.indices.contains(local) else {
+            return notYetLaidOutPlaceholder(spine: spine, localPage: local, globalPage: index)
+        }
+        let artifacts = cachedArtifacts(globalPage: index, spine: spine, local: local, layout: layout)
+        let list = artifacts.displayList
+        let pageRange = layout.pageSourceRanges[local]
+        let offset = pageRange.location
+        // A page of nothing but added pictures is found by the one it starts with.
+        let added = layout.pageAddedStarts.indices.contains(local) ? layout.pageAddedStarts[local] : nil
+        let vc = BrowserLayoutPageViewController(
+            globalPageIndex: index,
+            readingPosition: CoreTextReadingPosition(spineIndex: spine, charOffset: offset, translationOffset: added),
+            displayList: list,
+            mediaAttachments: layout.mediaAttachments,
+            backgroundColor: themeBackgroundColor,
+            readerBackgroundImage: currentReaderBackgroundImage(),
+            // VoiceOver reads this and the TTS wash searches it: both must
+            // be the page's SOURCE text, in the same offset space as the
+            // fragments' `sourceRange`.
+            pageSourceText: plainText(forPage: index),
+            pageSourceRange: pageRange,
+            statusText: showDebugOverlay ? statusLabel(for: spine) : nil,
+            interactionRegions: artifacts.interactionRegions,
+            // The press wash follows the reader theme rather than the system
+            // tint: on a sepia/night page a systemBlue flash is the only
+            // non-themed thing on screen.
+            pressedLinkColor: themeTextColor.withAlphaComponent(0.15)
+        ) { _ in }
+        vc.pageView.configureTextInteraction(sourceText: layout.sourceText, spineIndex: spine,
+                                            annotations: textAnnotations, paragraphRanges: layout.paragraphRanges)
+        vc.pageView.readingPositionForBars = CoreTextReadingPosition(spineIndex: spine, charOffset: offset, translationOffset: added)
+        vc.pageView.pageBars = pageBarsProvider?(index)
+        annotationPages.add(vc.pageView)
+        // Bound after construction so the closure can reference THIS page's
+        // controller — it is the presenter, and it must be the instance that
+        // is actually on screen (vending a fresh one would present from a
+        // detached view controller and show nothing).
+        vc.pageView.onLinkActivate = { [weak self, weak vc] region in
+            guard let self, let vc else { return }
+            // A comment bubble or card (`ReaderHTMLUtilities.reviewHref`): its comments, as on
+            // a CoreText page. No link of the book has this scheme.
+            if let target = ReaderHTMLUtilities.reviewTarget(fromHref: region.href) {
+                vc.presentReview(target)
+                return
+            }
+            self.activateLink(region) { note in
+                vc.presentFootnote(note, anchor: region.pageLocalRect)
+            }
+        }
+        // DEBUG: expose coordinate truth on the REAL page view (overlay
+        // lines + superview chain + commit SHA). Never affects layout.
+        let k1Rect = Self.k1PageLocalRect(in: list)
+        let modeLabel: String
+        switch mode {
+        case .legacy: modeLabel = "legacy"
+        case .browserAuto: modeLabel = "browserAuto"
+        case .browserForced: modeLabel = "browserForced"
+        }
+        let spec = BrowserLayoutPageView.DebugSpec(
+            commitSHA: Self.currentCommitSHA,
+            engineMode: modeLabel,
+            fallbackReason: engineStatus[spine].flatMap {
+                $0.hasPrefix("legacy") || $0.hasPrefix("failed") || $0.hasPrefix("browser (degraded") ? $0 : nil
+            },
+            k1PageLocalRect: k1Rect,
+            traceID: BrowserLayoutDeviceDiagnostic.traceID(for: spine, generation: layoutGeneration),
+            spine: spine,
+            generation: layoutGeneration,
+            pageContentRect: CGRect(
+                x: settings.contentInsets.left,
+                y: settings.contentInsets.top,
+                width: max(0, renderSize.width - settings.contentInsets.left - settings.contentInsets.right),
+                height: max(0, renderSize.height - settings.contentInsets.top - settings.contentInsets.bottom)
+            ),
+            bodyBorderRect: Self.genericBodyRect(in: list),
+            firstLineBoxRect: Self.firstLineBoxRect(in: list)
+        )
+        vc.pageView.debugSpec = spec
+        BrowserLayoutDeviceDiagnostic.log(
+            .pageViewConfigure(spine: spine, generation: layoutGeneration),
+            spine: spine, generation: layoutGeneration, page: local,
+            message: "pageViewConfigure trace=\(spec.traceID) k1PageLocalRect=\(BrowserLayoutDeviceDiagnostic.rect(k1Rect, space: "coordinate=pageLocal"))"
+        )
+        return vc
     }
 
     /// Placeholder for a page whose chapter layout has not reached it yet.
@@ -1427,12 +1512,11 @@ final class BrowserLayoutPageEngine {
     /// It MUST carry `globalPage` and, where known, a reading position. A
     /// placeholder built with the memberwise defaults reports
     /// `globalPageIndex == 0` and `coreTextReadingPosition == nil`; when the
-    /// turn settles, `CoreTextPagedView.Coordinator.readingPosition(from:)`
+    /// turn settles, `CoreTextPageEngineView.Coordinator.readingPosition(from:)`
     /// falls back to that 0 and resolves it to spine 0 / offset 0, so turning a
     /// page inside a still-paginating chapter threw the reader back to the front
-    /// cover. Same contract as `CoreTextPageEngine.pageViewController(at:)`,
-    /// including the preload kick: nothing else drives layout for a chapter
-    /// entered through the page-index path.
+    /// cover. It also kicks the chapter's layout: nothing else drives layout for a
+    /// chapter entered through the page-index path.
     private func notYetLaidOutPlaceholder(
         spine: Int,
         localPage: Int,
@@ -1456,9 +1540,13 @@ final class BrowserLayoutPageEngine {
         )
         Task { [weak self] in
             guard let self else { return }
-            await self.preloadChapter(at: spine)
+            let outcome = await self.preloadChapter(at: spine)
             guard self.browserChapters[spine] != nil
-                    || self.chapterLayoutStates[spine]?.isTerminal == true else { return }
+                    || self.chapterLayoutStates[spine]?.isTerminal == true else {
+                // Bookkeeping for the stuck-placeholder report, as the legacy engine does.
+                self.onChapterLayoutUnresolved?(spine, outcome)
+                return
+            }
             self.onChapterReady?(spine)
         }
         return placeholder
@@ -1475,69 +1563,51 @@ final class BrowserLayoutPageEngine {
             return pageViewController(at: 0)
         }
         // Already decided/laid out → normal path.
-        switch choices[spine] ?? .browser {
-        case .browser:
-            // Terminal diagnostic: return the real diagnostic page — the
-            // reader can turn past it, and it never re-ensures the session.
-            if let state = chapterLayoutStates[spine], let diag = state.diagnosticPage {
-                BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) pageVCPosition diagnostic spine=\(spine) pageKind=\(state.label) reason=\(diag.reason.description)")
-                let global = pageIndex(forSpine: spine, charOffset: 0)
-                return BrowserChapterFailureViewController(
-                    globalPageIndex: global,
-                    readingPosition: position,
-                    diagnosticPage: diag,
-                    chapterTitle: resource.chapterTitle(at: spine),
-                    themeBackgroundColor: themeBackgroundColor,
-                    themeTextColor: themeTextColor,
-                    readerBackgroundImage: currentReaderBackgroundImage(),
-                    showOverlay: showDebugOverlay
-                )
-            }
-            if let layout = browserChapters[spine], !layout.pages.isEmpty {
-                if let page = pageIndex(for: position) {
-                    return pageViewController(at: page)
-                }
-            }
-            // Not laid out yet: placeholder + preload.
-            let title = resource.chapterTitle(at: spine)
-            let estimated = estimatedGlobalPage(for: position) ?? 0
-            BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) pageVCPosition placeholder spine=\(spine) estimated=\(estimated) title=\(title)")
-            let placeholder = PlaceholderPageViewController(
-                chapterTitle: title,
-                globalPage: estimated,
+        // Terminal diagnostic: return the real diagnostic page — the
+        // reader can turn past it, and it never re-ensures the session.
+        if let state = chapterLayoutStates[spine], let diag = state.diagnosticPage {
+            BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) pageVCPosition diagnostic spine=\(spine) pageKind=\(state.label) reason=\(diag.reason.description)")
+            let global = pageIndex(forSpine: spine, charOffset: 0)
+            return BrowserChapterFailureViewController(
+                globalPageIndex: global,
                 readingPosition: position,
+                diagnosticPage: diag,
+                chapterTitle: resource.chapterTitle(at: spine),
                 themeBackgroundColor: themeBackgroundColor,
                 themeTextColor: themeTextColor,
-                readerBackgroundImage: currentReaderBackgroundImage()
+                readerBackgroundImage: currentReaderBackgroundImage(),
+                showOverlay: showDebugOverlay
             )
-            Task { [weak self] in
-                guard let self else { return }
-                await self.preloadChapter(at: spine)
-                let stillBrowser: Bool
-                switch self.choices[spine] {
-                case .browser: stillBrowser = true
-                case .legacyFallback, .legacyEngineFailure, nil: stillBrowser = false
-                }
-                guard stillBrowser, self.browserChapters[spine] != nil else { return }
-                self.onChapterReady?(spine)
+        }
+        if let layout = browserChapters[spine], !layout.pages.isEmpty {
+            if let page = pageIndex(for: position) {
+                return pageViewController(at: page)
             }
-            return placeholder
-        case .legacyFallback, .legacyEngineFailure:
-            return rebaseDelegatePage(delegate.pageViewController(for: position),
-                                      globalPage: pageIndex(forSpine: spine, charOffset: position.charOffset))
         }
-    }
-
-    /// UIKit tap/transition code consumes this adapter's global page sequence,
-    /// never the delegate's. Leaking the delegate index can make "previous"
-    /// equal the visible index and suppress a real cross-engine page turn.
-    private func rebaseDelegatePage(_ controller: UIViewController, globalPage: Int) -> UIViewController {
-        if let page = controller as? CoreTextPageViewController {
-            page.rebaseGlobalPageIndex(to: globalPage)
-        } else if let placeholder = controller as? PlaceholderPageViewController {
-            placeholder.rebaseGlobalPageIndex(to: globalPage)
+        // Not laid out yet: placeholder + preload.
+        let title = resource.chapterTitle(at: spine)
+        let estimated = estimatedGlobalPage(for: position) ?? 0
+        BrowserLayoutDeviceDiagnostic.summary("\(BrowserLayoutDeviceDiagnostic.prefix) pageVCPosition placeholder spine=\(spine) estimated=\(estimated) title=\(title)")
+        let placeholder = PlaceholderPageViewController(
+            chapterTitle: title,
+            globalPage: estimated,
+            readingPosition: position,
+            themeBackgroundColor: themeBackgroundColor,
+            themeTextColor: themeTextColor,
+            readerBackgroundImage: currentReaderBackgroundImage()
+        )
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.preloadChapter(at: spine)
+            guard self.choices[spine] != nil, self.browserChapters[spine] != nil else {
+                if self.chapterLayoutStates[spine]?.isTerminal != true {
+                    self.onChapterLayoutUnresolved?(spine, outcome)
+                }
+                return
+            }
+            self.onChapterReady?(spine)
         }
-        return controller
+        return placeholder
     }
     #endif
 
@@ -1618,13 +1688,7 @@ final class BrowserLayoutPageEngine {
     /// text fragments intersecting the range). Rects remain source-range
     /// semantic across relayouts — the same range re-derives the same text.
     func rects(forSpine spineIndex: Int, range: NSRange) -> [(page: Int, rects: [CGRect])] {
-        guard range.length > 0,
-              case .browser = choices[spineIndex] ?? .browser,
-              let layout = browserChapters[spineIndex] else {
-            // Fallback chapters delegate selection to the legacy engine's own
-            // mechanisms (out of scope for Phase 2B's browser contract).
-            return []
-        }
+        guard range.length > 0, let layout = browserChapters[spineIndex] else { return [] }
         return BrowserPageGeometry.rects(pages: layout.pages, sourceText: layout.sourceText, range: range)
     }
 
@@ -1635,27 +1699,43 @@ final class BrowserLayoutPageEngine {
         onBrowserChapterPictures?(spine, sourceText, pictures)
     }
 
-    /// `spine`'s picture characters as this engine reads the chapter — the admission real
-    /// layout makes, then the box tree alone. Lays out, publishes and keeps nothing, so a
-    /// position saved before 0.11 can be moved before the reader restores it. Nil for a
-    /// chapter the legacy engine renders: its offsets have always counted every picture.
+    /// `spine`'s picture characters as this engine reads the chapter (`chapterSource`).
     func pictureOffsets(forSpine spine: Int, renderSize size: CGSize) async -> BrowserPictureOffsets? {
+        await chapterSource(forSpine: spine, renderSize: size)?.pictures
+    }
+
+    /// `spine`'s source text and picture characters as this engine reads the chapter — the
+    /// admission real layout makes, then the box tree alone. Lays out, publishes and keeps
+    /// nothing, so a position saved in other offsets (before 0.11, or by the legacy engine) can
+    /// be moved before the reader restores it. Nil for an online chapter not downloaded.
+    func chapterSource(forSpine spine: Int, renderSize size: CGSize) async
+        -> (text: String, pictures: BrowserPictureOffsets)? {
         if renderSize == .zero { renderSize = size }
         let generation = layoutGeneration
-        guard let admission = await decideEngine(for: spine, generation: generation),
-              isCurrentWork(generation), admission.choice.isBrowser else { return nil }
+        let decided: ChapterAdmission?
+        do {
+            decided = try await decideEngine(for: spine, generation: generation)
+        } catch {
+            // Only an online chapter not downloaded has no content: nothing to count yet.
+            AppLogger.render("[ChapterSource] no content yet spine=\(spine)", level: .notice)
+            return nil
+        }
+        guard let admission = decided, isCurrentWork(generation) else { return nil }
         guard let evaluation = admission.evaluation else {
             // Only a choice cached by an earlier layout comes without its evaluation, and
-            // that layout reported its pictures.
-            return browserChapters[spine]?.pictureOffsets ?? scrollChapters[spine]?.pictureOffsets
+            // that layout is kept.
+            if let layout = browserChapters[spine] { return (layout.sourceText, layout.pictureOffsets) }
+            if let chapter = scrollChapters[spine] { return (chapter.document.sourceText, chapter.pictureOffsets) }
+            return nil
         }
         do {
             // The same box tree as a layout, so it is built on a layout owner too.
             let owner = try Self.makePageLayoutOwner(evaluation, store: BrowserLayoutImageStore(),
                                                      generation: generation, spine: spine)
-            return try await owner.prepare().pictureOffsets
+            let facts = try await owner.prepare()
+            return (facts.sourceText, facts.pictureOffsets)
         } catch {
-            AppLogger.render("[PictureOffsets] box tree failed spine=\(spine): \(error)")
+            AppLogger.render("[ChapterSource] box tree failed spine=\(spine): \(error)")
             return nil
         }
     }
@@ -1708,46 +1788,35 @@ final class BrowserLayoutPageEngine {
     }
 
     private func localPageIndex(in spineIndex: Int, charOffset: Int, addedIndex: Int? = nil) -> Int {
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            return browserChapters[spineIndex]?.pageIndex(forCharOffset: charOffset, addedIndex: addedIndex) ?? 0
-        case .legacyFallback, .legacyEngineFailure:
-            let delegateBase = delegate.pageIndex(forSpine: spineIndex, charOffset: 0)
-            return max(0, delegate.pageIndex(forSpine: spineIndex, charOffset: charOffset) - delegateBase)
-        }
+        browserChapters[spineIndex]?.pageIndex(forCharOffset: charOffset, addedIndex: addedIndex) ?? 0
     }
 
-    private func delegatePageIndex(for spineIndex: Int, localPage: Int) -> Int {
-        delegate.pageIndex(forSpine: spineIndex, charOffset: 0) + localPage
-    }
-
+    /// Every chapter's page count and where it starts in the book's page space. Only the
+    /// chapters this engine holds something for are looked up: the rest count as the one page
+    /// below in a pass over plain integers, where a dictionary read per chapter cost a
+    /// 30,000-chapter book 6 ms a call, three calls for every chapter laid out (PLAN 4-0d).
     private func rebuildOffsets() {
+        // Laid out → real page count. NOT laid out yet → estimate 1 page (legacy-engine
+        // semantics) so spinePageOffsets stays contiguous and pageForward's
+        // `globalPage < totalPages-1` guard lets the reader cross INTO the chapter,
+        // triggering its preload via pageViewController(for:). A 0 here pins the reader
+        // at the last laid-out chapter with no way forward.
+        var counts = [Int](repeating: 1, count: resource.chapterCount)
+        for (spine, layout) in browserChapters where counts.indices.contains(spine) {
+            counts[spine] = layout.pages.count
+        }
         var offsets: [Int] = []
-        var counts: [Int: Int] = [:]
+        offsets.reserveCapacity(counts.count)
         var running = 0
-        for spine in 0..<resource.chapterCount {
+        for count in counts {
             offsets.append(running)
-            let count: Int
-            switch choices[spine] ?? .browser {
-            case .browser:
-                // Laid out → real page count. NOT laid out yet → estimate 1
-                // page (legacy-engine semantics) so spinePageOffsets stays
-                // contiguous and pageForward's `globalPage < totalPages-1`
-                // guard lets the reader cross INTO the chapter, triggering its
-                // preload via pageViewController(for:). A 0 here pins the
-                // reader at the last laid-out chapter with no way forward.
-                count = browserChapters[spine]?.pages.count ?? 1
-            case .legacyFallback, .legacyEngineFailure:
-                count = max(0, delegate.lastPageIndex(ofChapter: spine).map { $0 - delegate.pageIndex(forSpine: spine, charOffset: 0) + 1 } ?? 0)
-            }
-            counts[spine] = count
             running += count
         }
         spinePageOffsets = offsets
         chapterPageCounts = counts
         totalPages = running
-        // Chapter counts change the composite page space. Invalidate delegate
-        // snapshots and update visible bars after that mapping becomes valid.
+        // Chapter counts change the composite page space: update visible bars after that
+        // mapping becomes valid.
         refreshPageBars()
     }
 
@@ -1780,12 +1849,10 @@ final class BrowserLayoutPageEngine {
     // MARK: - Link interaction (Phase 3A)
 
     /// Every link region of one global page, in page-local coordinates.
-    /// Empty for pages the browser engine does not own (legacy fallback,
-    /// diagnostic pages, chapters not laid out yet).
+    /// Empty for diagnostic pages and chapters not laid out yet.
     func interactionRegions(forGlobalPage globalPage: Int) -> LinkInteractionRegionSet {
         let (spine, local) = localPosition(for: globalPage)
-        guard case .browser = choices[spine] ?? .browser,
-              let layout = browserChapters[spine],
+        guard let layout = browserChapters[spine],
               layout.pages.indices.contains(local) else { return .empty }
         return cachedArtifacts(globalPage: globalPage, spine: spine, local: local, layout: layout)
             .interactionRegions
@@ -1899,10 +1966,16 @@ extension BrowserLayoutPageEngine {
 
 
 extension BrowserLayoutPageEngine {
-    /// Both hosts consult this engine's chapter decision. A rejected chapter
-    /// keeps the existing Legacy route; supported chapters use continuous flow.
+    /// The book's chapters, as its resource lists them.
+    var chapterCount: Int { resource.chapterCount }
+
+    func chapterTitle(at index: Int) -> String { resource.chapterTitle(at: index) }
+
+    /// A chapter laid out as one continuous column for the scroll host. Throws
+    /// `BrowserChapterContentPending` for content not fetched yet, `CancellationError` for
+    /// retired work, and any other error for a chapter that cannot be read or laid out.
     func makeScrollChapter(at spine: Int, settings: ReaderRenderSettings,
-                           contentSize: CGSize) async throws -> BrowserScrollChapter? {
+                           contentSize: CGSize) async throws -> BrowserScrollChapter {
         if self.settings != settings { updateRenderSettings(settings) }
         if let chapter = scrollChapters[spine], scrollSizes[spine] == contentSize { return chapter }
         // The preparation installs its own chapter, on the main actor, and its task
@@ -1926,18 +1999,25 @@ extension BrowserLayoutPageEngine {
                     throw CancellationError()
                 }
                 self.scrollChapters[spine] = chapter
+                self.sourceLengths[spine] = (chapter.document.sourceText as NSString).length
                 self.scrollPreparations.removeValue(forKey: spine)
-                if let chapter {
-                    self.reportPictures(spine, sourceText: chapter.document.sourceText, pictures: chapter.pictureOffsets)
-                }
+                self.onBrowserChapterText?(spine, chapter.document.sourceText)
+                self.reportPictures(spine, sourceText: chapter.document.sourceText, pictures: chapter.pictureOffsets)
             }
             scrollPreparations[spine] = task
         }
         do {
             try await task.value
             try Task.checkCancellation()
-            guard generation == layoutGeneration, scrollPreparationIDs[spine] == owner else { throw CancellationError() }
-            return scrollChapters[spine]
+            // The preparation that installed it also discards it, by a new generation or owner.
+            guard generation == layoutGeneration, scrollPreparationIDs[spine] == owner,
+                  let chapter = scrollChapters[spine] else { throw CancellationError() }
+            return chapter
+        } catch HTMLLayoutError.cancelled {
+            // Retired inside the layout, which says so in its own error: retired work all the same.
+            // Passed on as it is, the chapter stood on its 章節載入失敗 row.
+            if scrollPreparationIDs[spine] == owner { scrollPreparations.removeValue(forKey: spine) }
+            throw CancellationError()
         } catch {
             if scrollPreparationIDs[spine] == owner { scrollPreparations.removeValue(forKey: spine) }
             throw error
@@ -1945,20 +2025,32 @@ extension BrowserLayoutPageEngine {
     }
 
     private func prepareScrollChapter(at spine: Int, settings: ReaderRenderSettings,
-                           contentSize: CGSize) async throws -> BrowserScrollChapter? {
+                           contentSize: CGSize) async throws -> BrowserScrollChapter {
         let trace = ReaderPerfTrace.begin(.chapterLoad, metadata: ReaderPerfMetadata(
             resourceID: "continuous", spineIndex: spine, executor: "main", generation: layoutGeneration))
         defer { ReaderPerfTrace.end(trace) }
         let admitted: BrowserChapterEvaluation?
         if settings.writingMode.isVertical {
-            await preloadChapter(at: spine)
+            let outcome = await preloadChapter(at: spine)
+            // The scroll engine stands the chapter on its 載入中 placeholder and asks for it.
+            if contentPendingSpines.contains(spine) { throw BrowserChapterContentPending(spineIndex: spine) }
+            switch outcome {
+            case .cancelled, .supersededByGeneration:
+                // Retired work, not a chapter that failed: nothing stands in its place.
+                throw CancellationError()
+            case .alreadyLaidOut, .laidOut, .contentUnavailable, .buildFailed, .outOfRange:
+                break
+            }
             admitted = nil
         } else {
-            guard let admission = await decideEngine(for: spine, generation: layoutGeneration) else { throw CancellationError() }
+            guard let admission = try await decideEngine(for: spine, generation: layoutGeneration) else { throw CancellationError() }
             choices[spine] = admission.choice
             admitted = admission.evaluation
         }
-        guard choice(for: spine)?.isBrowser == true else { return nil }
+        // A vertical chapter that could not be read or laid out stands on its failure page,
+        // decided nothing (`preloadChapterInternal`); the scroll engine stands it on its
+        // 章節載入失敗 row.
+        guard choice(for: spine) != nil else { throw BrowserScrollChapterUnavailable(spineIndex: spine) }
         let html = try await resource.chapterHTML(at: spine)
         let input = await styleInput(forChapter: spine, html: html)
         await prepareBrowserFonts(at: spine)
@@ -1976,10 +2068,21 @@ extension BrowserLayoutPageEngine {
         }
         await loadBackgroundImages(evaluation.backgroundImageSources, forChapter: spine,
                                    renderWidth: contentSize.width, into: store)
+        #if os(iOS)
+        // A theme change discards scroll preparation, so its pictures are drawn again here
+        // in the new colour.
+        await BrowserExternalEmbedPreparer.prepare(evaluation.externalRenderRequests, renderWidth: contentSize.width,
+                                                   displayScale: settings.displayScale, into: store)
+        #endif
         if settings.regexHighlightConfiguration.isEnabled {
             await ReaderStyleAssetStore.shared.prewarmRegexHighlightAssets(
                 configuration: settings.regexHighlightConfiguration, appearance: settings.readerStyleAppearance)
         }
+        #if os(iOS)
+        if settings.dialogueBubbleStyle.isEnabled {
+            await ReaderStyleAssetStore.shared.prewarmDialogueBubbleAssets(style: settings.dialogueBubbleStyle)
+        }
+        #endif
         try Task.checkCancellation()
         if settings.writingMode == .horizontal {
             // Session creation (CSS cascade, box tree) and every layout transaction
@@ -2020,6 +2123,7 @@ extension BrowserLayoutPageEngine {
         FootnoteStore.index(notes: prepared.footnotes, spineIndex: spine)
         // Read before the layout moves to the display-list stage; nothing reads it after.
         let paragraphRanges = prepared.paragraphRanges
+        let textUnits = prepared.textUnits
         let pictureOffsets = prepared.pictureOffsets
         let mediaAttachments = prepared.mediaAttachments.mapValues {
             resource.resolveMediaAttachment(forChapter: spine, media: $0)
@@ -2028,7 +2132,7 @@ extension BrowserLayoutPageEngine {
         return BrowserScrollChapter(spineIndex: spine, document: document, writingMode: settings.writingMode,
             backgroundColor: settings.backgroundColor,
             usesReaderBackground: settings.readerBackgroundImageURL != nil,
-            paragraphRanges: paragraphRanges,
+            paragraphRanges: paragraphRanges, textUnits: textUnits,
             mediaAttachments: mediaAttachments, pictureOffsets: pictureOffsets)
     }
 
@@ -2041,28 +2145,33 @@ extension BrowserLayoutPageEngine {
                                    generation: generation, diagnosticSpine: spine)
     }
 
-    // The package's layout results are not Sendable. Each stage below runs on the global
-    // concurrent executor (a nonisolated async function) and takes its input as `sending`,
-    // so the compiler checks that the main actor no longer holds what it hands over.
-    // Image loaders are formed here, not on the main actor: a closure formed in this
-    // class's methods would belong to the main actor and bind the document to it.
+    // The package's layout results are not Sendable. Each stage below runs on a layout
+    // thread (`LayoutStack`: its stack holds a chapter nested as deeply as markup may reach,
+    // a Swift concurrency thread's does not) and takes its input as `sending`, so the
+    // compiler checks that the main actor no longer holds what it hands over. Image loaders
+    // are formed here, not on the main actor: a closure formed in this class's methods
+    // would belong to the main actor and bind the document to it.
 
     /// Creates the chapter's layout owner: session creation (CSS cascade, box tree).
     private nonisolated static func makeViewportLayoutOwner(
         _ evaluation: sending BrowserChapterEvaluation, store: BrowserLayoutImageStore
     ) async throws -> BrowserViewportLayoutOwner {
-        let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: { store.image(for: $0) })
-        return try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
+        try await LayoutStack.run(evaluation) { evaluation in
+            let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: { store.image(for: $0) })
+            return try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
+        }
     }
 
     /// Lays out a vertical chapter in full.
     private nonisolated static func prepareContinuousLayout(
         _ evaluation: sending BrowserChapterEvaluation, store: BrowserLayoutImageStore, spine: Int
     ) async throws -> sending BrowserContinuousLayout {
-        let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: { store.image(for: $0) })
-        return try ReaderPerfTrace.span(.layoutPageRanges, metadata: ReaderPerfMetadata(
-            resourceID: "continuous", spineIndex: spine, executor: "background")) {
-            try document.prepareContinuous(validateCapabilities: false)
+        try await LayoutStack.run(evaluation) { evaluation in
+            let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: { store.image(for: $0) })
+            return try ReaderPerfTrace.span(.layoutPageRanges, metadata: ReaderPerfMetadata(
+                resourceID: "continuous", spineIndex: spine, executor: "background")) {
+                try document.prepareContinuous(validateCapabilities: false)
+            }
         }
     }
 
@@ -2070,9 +2179,11 @@ extension BrowserLayoutPageEngine {
     private nonisolated static func makeScrollDocument(
         _ prepared: sending BrowserContinuousLayout, spine: Int
     ) async -> sending BrowserScrollDocument {
-        ReaderPerfTrace.span(.layoutDisplayList, metadata: ReaderPerfMetadata(
-            resourceID: "continuous", spineIndex: spine, executor: "background")) {
-            prepared.makeDocument()
+        await LayoutStack.perform(prepared) { prepared in
+            ReaderPerfTrace.span(.layoutDisplayList, metadata: ReaderPerfMetadata(
+                resourceID: "continuous", spineIndex: spine, executor: "background")) {
+                prepared.makeDocument()
+            }
         }
     }
 }
@@ -2092,13 +2203,8 @@ extension BrowserLayoutPageEngine {
     /// Whether chapter `spineIndex` is laid out to its end, or stands on its failure page. Its
     /// first page is published (`onChapterReady`) before the rest is laid out.
     func chapterIsLaidOut(_ spineIndex: Int) -> Bool {
-        switch choices[spineIndex] ?? .browser {
-        case .browser:
-            chapterLayoutStates[spineIndex]?.diagnosticPage != nil
-                || (browserChapters[spineIndex] != nil && browserSessions[spineIndex] == nil)
-        case .legacyFallback, .legacyEngineFailure:
-            delegate.lastPageIndex(ofChapter: spineIndex) != nil
-        }
+        chapterLayoutStates[spineIndex]?.diagnosticPage != nil
+            || (browserChapters[spineIndex] != nil && !hasPagesToCome(spineIndex))
     }
 
     /// What VoiceOver reads for global page `index`, as iOS reads its page
@@ -2110,7 +2216,7 @@ extension BrowserLayoutPageEngine {
               layout.pages.indices.contains(local) else { return plainText(forPage: index) }
         let list = cachedArtifacts(globalPage: index, spine: spine, local: local, layout: layout).displayList
         return list.spokenText(pageText: plainText(forPage: index), pageRange: layout.pageSourceRanges[local],
-                               paragraphRanges: layout.paragraphRanges)
+                               paragraphRanges: layout.paragraphRanges, alternatives: list.pictureAlternatives)
     }
 
     /// The content of global page `index`. A page not laid out yet starts its chapter's
@@ -2119,33 +2225,24 @@ extension BrowserLayoutPageEngine {
         let (spine, local) = localPosition(for: index)
         currentPage = index
         let title = resource.chapterTitle(at: spine)
-        switch choices[spine] ?? .browser {
-        case .browser:
-            if let diagnostic = chapterLayoutStates[spine]?.diagnosticPage {
-                return .message(chapterTitle: title, text: diagnostic.message,
-                                position: CoreTextReadingPosition(spineIndex: spine, charOffset: 0))
+        if let diagnostic = chapterLayoutStates[spine]?.diagnosticPage {
+            return .message(chapterTitle: title, text: diagnostic.message,
+                            position: CoreTextReadingPosition(spineIndex: spine, charOffset: 0))
+        }
+        guard let layout = browserChapters[spine], layout.pages.indices.contains(local) else {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.preloadChapter(at: spine)
+                guard self.browserChapters[spine] != nil
+                        || self.chapterLayoutStates[spine]?.isTerminal == true else { return }
+                self.onChapterReady?(spine)
             }
-            guard let layout = browserChapters[spine], layout.pages.indices.contains(local) else {
-                Task { [weak self] in
-                    guard let self else { return }
-                    await self.preloadChapter(at: spine)
-                    guard self.browserChapters[spine] != nil
-                            || self.chapterLayoutStates[spine]?.isTerminal == true else { return }
-                    self.onChapterReady?(spine)
-                }
-                return .loading(chapterTitle: title, position: local == 0 ? .chapterStart(spine) : nil)
-            }
-            let list = cachedArtifacts(globalPage: index, spine: spine, local: local, layout: layout).displayList
-            let added = layout.pageAddedStarts.indices.contains(local) ? layout.pageAddedStarts[local] : nil
-            return .page(list, position: CoreTextReadingPosition(
-                spineIndex: spine, charOffset: layout.pageSourceRanges[local].location, translationOffset: added))
-        case .legacyFallback, .legacyEngineFailure:
-            // Only a device with an engine behind lays a refused chapter out; elsewhere it is
-            // its own page (`RefusedChapterHandling.placeholderPage`) and never lands here.
-            AppLogger.render("[BrowserLayout] page content asked of a chapter the engine behind lays out",
-                             context: ["spine": spine, "page": index])
             return .loading(chapterTitle: title, position: local == 0 ? .chapterStart(spine) : nil)
         }
+        let list = cachedArtifacts(globalPage: index, spine: spine, local: local, layout: layout).displayList
+        let added = layout.pageAddedStarts.indices.contains(local) ? layout.pageAddedStarts[local] : nil
+        return .page(list, position: CoreTextReadingPosition(
+            spineIndex: spine, charOffset: layout.pageSourceRanges[local].location, translationOffset: added))
     }
 }
 

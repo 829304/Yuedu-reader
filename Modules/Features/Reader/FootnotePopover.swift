@@ -3,8 +3,8 @@ import UIKit
 
 /// Presents a duokan footnote as an arrow popover anchored to its tapped marker (多看-style),
 /// keeping the reader in place instead of jumping to the chapter tail. Shared by the paged
-/// reader (`CoreTextPageViewController`) and the scroll reader
-/// (`CoreTextCollectionScrollViewController`) so both modes behave identically.
+/// reader (`BrowserLayoutPageView`) and the scroll reader
+/// (`ReaderScrollViewController`) so both modes behave identically.
 final class FootnotePopoverHost: UIHostingController<FootnotePopoverContent>, UIPopoverPresentationControllerDelegate {
 
     override func viewDidLoad() {

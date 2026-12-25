@@ -231,12 +231,7 @@ actor WebFetcher {
         bodyCharset: String?,
         client: LegadoOutgoingHeaders.Client?
     ) async -> URLRequest {
-        let allCookies: [HTTPCookie]
-        if let host = url.host {
-            allCookies = await WebViewCookieMirror.shared.cookies(for: host)
-        } else {
-            allCookies = []
-        }
+        let allCookies = await WebViewCookieMirror.shared.cookies(for: url)
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
@@ -259,9 +254,6 @@ actor WebFetcher {
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
-        if let wvCookieHeader = cookieHeaderString(from: allCookies) {
-            request.setValue(wvCookieHeader, forHTTPHeaderField: "Cookie")
-        }
         if request.value(forHTTPHeaderField: "Cookie") == nil,
             let cookieHeader = cookieHeader(for: url)
         {
@@ -277,6 +269,23 @@ actor WebFetcher {
             if !persistedCookie.isEmpty {
                 request.setValue(persistedCookie, forHTTPHeaderField: "Cookie")
             }
+        }
+        // Laid over the saved login, the browser's value winning a shared name, as in
+        // `CookieStore.loadingJar`. Never in its place: after a cold launch the browser may hold
+        // only a language cookie of the parent domain, and the session is in the saved one.
+        if !allCookies.isEmpty {
+            let names = Set(allCookies.map(\.name))
+            let saved = (request.value(forHTTPHeaderField: "Cookie") ?? "")
+                .components(separatedBy: ";")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { pair in
+                    let name = pair.prefix { $0 != "=" }.trimmingCharacters(in: .whitespaces)
+                    return !pair.isEmpty && !names.contains(name)
+                }
+            request.setValue(
+                (allCookies.map { "\($0.name)=\($0.value)" } + saved).joined(separator: "; "),
+                forHTTPHeaderField: "Cookie"
+            )
         }
         if let bodyStr = body, method == "POST" {
             let enc = HTMLResponseDecoder.encoding(forIANA: bodyCharset) ?? .utf8
@@ -302,13 +311,9 @@ actor WebFetcher {
         return err
     }
 
-    nonisolated private func cookieHeaderString(from cookies: [HTTPCookie]) -> String? {
-        guard !cookies.isEmpty else { return nil }
-        return cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-    }
-
     nonisolated private func cookieHeader(for url: URL) -> String? {
-        let cookies = session.configuration.httpCookieStorage?.cookies(for: url) ?? HTTPCookieStorage.shared.cookies(for: url) ?? []
+        let cookies = (session.configuration.httpCookieStorage?.cookies(for: url)
+            ?? HTTPCookieStorage.shared.cookies(for: url) ?? []).fittingOneRequest()
         guard !cookies.isEmpty else { return nil }
         return HTTPCookie.requestHeaderFields(with: cookies)["Cookie"]
     }

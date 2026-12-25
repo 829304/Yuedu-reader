@@ -43,13 +43,18 @@ struct TXTScrollJumpDiagnosticTests {
         let new = TXTChapterParser.parseMappedChapterIndexes(file, bookTitle: "Test")
         let target = try #require(new.first { $0.title == "第1005章 美人面" })
         let mapping = try TXTLocationMigration(file: file, oldIndexes: old, newIndexes: new)
-        let oldBuilder = TXTLazyAttributedStringBuilder(mappedTextFile: file, chapterIndexes: old)
-        let newBuilder = TXTLazyAttributedStringBuilder(mappedTextFile: file, chapterIndexes: new)
+        // Each chapter's legacy string, as the re-split reads a place by (`LegacyTXTText.unsizedString`);
+        // the captured v5 ranges showed 青空文庫 markup as text.
+        let oldChapters = TXTBookChapters(mappedTextFile: file, chapterIndexes: old)
+        let newChapters = TXTBookChapters(mappedTextFile: file, chapterIndexes: new)
         let settings = EPUBTestFixtures.renderSettings()
-        let newText = try await newBuilder.buildChapter(at: target.index, settings: settings, themeTextColor: .label, themeBackgroundColor: .systemBackground).attributedString.string
+        let rules = ReplaceRuleStore.rules(for: "")
+        let newText = try #require(try await LegacyTXTText.unsizedString(
+            target.index, of: newChapters, parsesAozoraMarkup: true, settings: settings, rules: rules))
         var offsets: [Int] = []
         for position in [CoreTextReadingPosition(spineIndex: 0, charOffset: 1648), .chapterStart(1), .chapterStart(2)] {
-            let oldText = try await oldBuilder.buildChapter(at: position.spineIndex, settings: settings, themeTextColor: .label, themeBackgroundColor: .systemBackground).attributedString.string
+            let oldText = try #require(try await LegacyTXTText.unsizedString(
+                position.spineIndex, of: oldChapters, parsesAozoraMarkup: false, settings: settings, rules: rules))
             let mapped = try mapping.map(position, oldRendered: oldText, newRendered: newText)
             #expect(mapped.spineIndex == target.index)
             offsets.append(mapped.charOffset)
@@ -68,27 +73,32 @@ struct TXTScrollJumpDiagnosticTests {
         let indexes = TXTChapterParser.parseChapterIndexes(text, bookTitle: "Diagnostic")
         #expect(indexes.count == 3)
         #expect(try #require(indexes.first { $0.index == 1 }).contentRange.length == 0)
-        let builder: TXTLazyAttributedStringBuilder
+        let chapters: TXTBookChapters
         if mapped {
             let file = TXTMappedTextFile(data: Data(text.utf8), encoding: .utf8)
             let mappedIndexes = TXTChapterParser.parseMappedChapterIndexes(file, bookTitle: "Diagnostic")
             #expect(mappedIndexes.count == 3)
             #expect(try #require(mappedIndexes.first { $0.index == 1 }).byteRange.isEmpty)
-            builder = TXTLazyAttributedStringBuilder(mappedTextFile: file, chapterIndexes: mappedIndexes)
+            chapters = TXTBookChapters(mappedTextFile: file, chapterIndexes: mappedIndexes)
         } else {
-            builder = TXTLazyAttributedStringBuilder(text: text, chapterIndexes: indexes)
+            chapters = TXTBookChapters(text: text, chapterIndexes: indexes)
         }
-        let settings = EPUBTestFixtures.renderSettings()
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
+        let adapter = TXTBrowserLayoutResourceAdapter(chapters: chapters)
+        let (engine, browser) = await ScrollTestSupport.engines(adapter, settings: EPUBTestFixtures.renderSettings())
+        defer { browser.cancelPendingWork() }
+        adapter.settings = { [weak browser] in browser?.renderSettings }
         var requested: [Int] = []
         engine.onChapterContentRequired = { requested.append($0) }
         await engine.start(initialChapter: 1, contentWidth: 345)
+        await engine.waitForViewportIdle()
 
         let middle = try #require(engine.chapterRanges[1])
         #expect(middle.count == 1)
-        let middleChunk = engine.chunks[middle.lowerBound]
-        #expect(middleChunk.attributedString.string.contains("第2章 空章"))
-        #expect(middleChunk.height < 480)
+        #expect(engine.placeholder(ofChapter: 1) == nil, "a title-only chapter is laid out, not stood on a placeholder")
+        let middleChapter = try #require(engine.browserChapter(at: 1))
+        #expect(middleChapter.attributedString.string.contains("空章"))
+        let middleHeight = engine.chunks[middle.lowerBound].height
+        #expect(middleHeight < 480)
         #expect(requested.isEmpty)
         #expect(engine.geometryChapterOrder == [0, 1, 2])
         for chapter in 0..<3 {
@@ -103,6 +113,6 @@ struct TXTScrollJumpDiagnosticTests {
         sentry.observeCommit(.chapterStart(2), source: .scrollSettle)
         #expect(reports.contains { $0.detail.contains("guard=G2") })
         #expect(reports.contains { $0.detail.contains("placeholder=false") })
-        print("TXT_SCROLL_DIAGNOSTIC mapped=\(mapped) middleBodyLength=\(indexes[1].contentRange.length) middleHeight=\(middleChunk.height) missingRequests=\(requested.count) order=\(engine.geometryChapterOrder)")
+        print("TXT_SCROLL_DIAGNOSTIC mapped=\(mapped) middleBodyLength=\(indexes[1].contentRange.length) middleHeight=\(middleHeight) missingRequests=\(requested.count) order=\(engine.geometryChapterOrder)")
     }
 }

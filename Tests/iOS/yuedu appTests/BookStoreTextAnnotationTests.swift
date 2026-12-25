@@ -11,6 +11,45 @@ import Testing
 struct BookStoreTextAnnotationTests {
     private let seededDate = Date(timeIntervalSince1970: 1_700_000_000)
 
+    /// Offsets of a highlight the legacy engine saved mark other words than the page's: a highlight
+    /// made or removed over the same numbers is not over it (`ReadingBook.bookmarksOnPages`).
+    @Test("a highlight not moved from the legacy engine's offsets yet neither merges nor goes")
+    @MainActor
+    func unmovedHighlightIsLeftAlone() throws {
+        var unmoved = annotation(chapter: 0, offset: 40, length: 6, excerpt: "舊引擎的一段", note: "舊筆記")
+        unmoved.offsetSpace = nil
+        let (store, bookId, directory) = try makeStore(bookmarks: [unmoved])
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let position = CoreTextReadingPosition(spineIndex: 0, charOffset: 38)
+        store.addTextAnnotation(bookId: bookId, chapterIndex: 0, chapterTitle: "第1章", position: position, length: 10,
+                                excerpt: "新選取", style: .highlight, color: .yellow)
+        var saved = try bookmarks(in: store, bookId: bookId)
+        #expect(saved.count == 2)
+        #expect(saved.contains(unmoved))
+        #expect(saved.first { $0.id != unmoved.id }?.offsetSpace == OffsetSpace.browserText)
+
+        store.removeTextAnnotation(bookId: bookId, position: position, length: 10, style: .highlight, color: .yellow)
+        saved = try bookmarks(in: store, bookId: bookId)
+        #expect(saved == [unmoved])
+
+    }
+
+    @Test("a page bookmark not moved from the legacy engine's offsets yet is not the page's")
+    @MainActor
+    func unmovedPageBookmarkIsLeftAlone() throws {
+        // Seeded: `addBookmark` stamps what it adds.
+        let unmoved = Bookmark(chapterIndex: 0, chapterTitle: "第1章", position: .init(spineIndex: 0, charOffset: 0),
+                               excerpt: "舊引擎的頁首")
+        #expect(unmoved.offsetSpace == nil)
+        let (store, bookId, directory) = try makeStore(bookmarks: [unmoved])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let page = ReaderPageBookmarkRange(spineIndex: 0, startOffset: 0)
+        #expect(!store.isPageBookmarked(bookId: bookId, range: page))
+        #expect(store.pageBookmarks(bookId: bookId, in: page).isEmpty)
+        #expect(try bookmarks(in: store, bookId: bookId) == [unmoved])
+    }
+
     @Test("adding an annotation leaves every other annotation untouched")
     @MainActor
     func addingKeepsOtherAnnotations() throws {
@@ -138,7 +177,9 @@ struct BookStoreTextAnnotationTests {
             excerpt: excerpt,
             date: seededDate,
             annotationStyle: .highlight,
-            annotationColor: color
+            annotationColor: color,
+            // As the reader makes one now in an online book (`ReadingBook.currentOffsetSpace`).
+            offsetSpace: OffsetSpace.browserText
         )
     }
 

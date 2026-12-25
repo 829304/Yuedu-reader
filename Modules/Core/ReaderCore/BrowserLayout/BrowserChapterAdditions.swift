@@ -5,7 +5,7 @@ import YueduCoreText
 
 /// A module's comments in a chapter the browser engine lays out (a reflowable EPUB's): the
 /// chapter's HTML with a badge at the end of each commented paragraph and a card under it or
-/// after the chapter, as `ReaderCommentPieces` draws them into a chapter document.
+/// after the chapter.
 ///
 /// It stands between the engine and the book's own resource: every reader of a chapter's HTML
 /// sees the same additions, and the pictures they name are served beside the book's. The
@@ -14,14 +14,7 @@ import YueduCoreText
 /// the comments have arrived or not.
 @MainActor
 final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
-    /// A picture an added element names.
-    enum Picture: Equatable {
-        case bubble(count: Int, traits: CommentBubbleTraits)
-        case card(ReviewCardContent)
-    }
-
-    /// Sources of added pictures: no publication resource has this scheme.
-    nonisolated static let scheme = "yd-added"
+    typealias Picture = BrowserAddedPicture
     private static let imagePrefetchConcurrency = 4
 
     private let base: any BrowserLayoutResourceProviding
@@ -40,6 +33,15 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
 
     var chapterCount: Int { base.chapterCount }
     var declaredLanguage: String? { base.declaredLanguage }
+    var preparesChapterText: Bool { base.preparesChapterText }
+    var honorsPageBreaks: Bool { base.honorsPageBreaks }
+    /// A comment adds no character to the chapter's source: its size is the book's.
+    var progressBasis: BookReadingProgress.Basis { base.progressBasis }
+    func chapterDataSize(at index: Int) async -> Int { await base.chapterDataSize(at: index) }
+    /// A comment's bubble is drawn in the theme's text colour.
+    func drawsInThemeColors(forChapter index: Int) -> Bool {
+        pictures[index]?.isEmpty == false || base.drawsInThemeColors(forChapter: index)
+    }
     func chapterTitle(at index: Int) -> String { base.chapterTitle(at: index) }
     func chapterSourceHref(at index: Int) -> String? { base.chapterSourceHref(at: index) }
     func resolveMediaAttachment(forChapter index: Int, media: EPUBMediaAttachment) -> EPUBMediaAttachment {
@@ -55,7 +57,12 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
 
     func chapterHTML(at index: Int) async throws -> String {
         let html = try await base.chapterHTML(at: index)
-        guard let source else { return html }
+        // A chapter whose source drew comments of its own is left as it is: a second bubble on
+        // a paragraph helps nobody (`ReaderChapterDecorations.hasSourceComments`).
+        guard let source, !Self.hasSourceComments(html) else {
+            pictures[index] = nil
+            return html
+        }
         let title = base.chapterTitle(at: index)
         guard let added = Self.inject(into: html, spine: index, placements: { paragraphs in
             source.placements(forSpine: index, title: title, paragraphs: paragraphs)
@@ -92,62 +99,28 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
         renderWidth: CGFloat
     ) async {
         guard let picture = pictures[index]?[name] else { return }
-        if let image = await image(of: picture, renderWidth: renderWidth) {
+        if let image = await image(of: picture, forChapter: index, renderWidth: renderWidth) {
             loaded.withLock { $0[name] = image }
         }
     }
 
     func loadImage(forChapter index: Int, source: String, renderWidth: CGFloat) async -> UIImage? {
-        if let picture = pictures[index]?[source] { return await image(of: picture, renderWidth: renderWidth) }
+        if let picture = pictures[index]?[source] { return await image(of: picture, forChapter: index, renderWidth: renderWidth) }
         return await base.loadImage(forChapter: index, source: source, renderWidth: renderWidth)
     }
 
     // MARK: - Pictures
 
-    private func image(of picture: Picture, renderWidth: CGFloat) async -> UIImage? {
+    private func image(of picture: Picture, forChapter index: Int, renderWidth: CGFloat) async -> UIImage? {
         guard let settings = settings() else { return nil }
-        switch picture {
-        case .bubble(let count, let traits):
-            return Self.bubbleImage(count: count, traits: traits, pointSize: settings.fontSize, textColor: settings.textColor,
-                                    pageBackground: settings.backgroundColor)
-        case .card(let content):
-            let font = UIFont(name: UserReaderFontResolver.selectedPostScriptName ?? "", size: settings.fontSize)
-                ?? .systemFont(ofSize: settings.fontSize)
-            return await ReviewCardRaster.image(card: content, columnWidth: max(1, renderWidth),
-                                                reader: .init(font: font, textColor: settings.textColor,
-                                                              pageBackground: settings.backgroundColor))
+        return await picture.image(settings: settings, renderWidth: renderWidth) { [base] source in
+            await base.loadImage(forChapter: index, source: source, renderWidth: renderWidth)
         }
     }
 
-    /// How far above the baseline the middle of a line's text is, in ems: where a 段評 bubble is
-    /// centred in a chapter document (`CoreTextPaginator.textSizedImageBottom`).
-    nonisolated static let textMiddle: CGFloat = 0.38
-
-    /// The app's own bubble with `count` in it, on a canvas that sets it on the line as a
-    /// chapter document does. The package sets an inline picture's bottom on the baseline and
-    /// has no `vertical-align` for one, so the room under the bubble is part of the picture:
-    /// its middle then sits at the text's.
-    static func bubbleImage(count: Int, traits: CommentBubbleTraits = .plain, pointSize: CGFloat, textColor: UIColor,
-                            pageBackground: UIColor) -> UIImage? {
-        guard let bubble = CommentBubbleSVGRecognizer.commentBadgeImage(
-            count: String(count), traits: traits, pointSize: pointSize, themeTextColor: textColor,
-            pageBackground: pageBackground),
-            bubble.size.width > 0, bubble.size.height > 0 else { return nil }
-        // The picture is drawn `bubbleWidthEm` wide, so one em is this many of its points.
-        let em = bubble.size.width / bubbleWidthEm
-        let under = max(0, textMiddle * em - bubble.size.height / 2)
-        let canvas = CGSize(width: bubble.size.width, height: bubble.size.height + under)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = bubble.scale
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: canvas, format: format).image { _ in bubble.draw(at: .zero) }
-    }
-
-    /// A bubble's width in ems: a full-width character's, by the reader's 氣泡大小, as in a
-    /// chapter document (`NodeAttributedStringRenderer.textSizedImageWidth`).
-    static var bubbleWidthEm: CGFloat {
-        let settings = GlobalSettingsSnapshot.current
-        return settings.commentBubbleFollowsSourceSVG ? 1 : min(max(CGFloat(settings.commentBubbleScale), 0.5), 2)
+    /// Whether `html` has a 段評 of its source's (`ReaderHTMLUtilities.reviewURLScheme`).
+    static func hasSourceComments(_ html: String) -> Bool {
+        html.containsMarker("\(ReaderHTMLUtilities.reviewURLScheme)://", ignoringCase: true)
     }
 
     // MARK: - Injection
@@ -176,21 +149,15 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
             var cardCount = 0
             func card(_ card: ReaderCommentPlacements.Card) -> String {
                 cardCount += 1
-                let name = "\(scheme):card/\(spine)/\(cardCount)"
+                let name = "\(Picture.scheme):card/\(spine)/\(cardCount)"
                 pictures[name] = .card(card.content)
-                // A block of its own, as wide as the column; its height follows the picture's shape.
-                return "<a href=\"\(escaped(card.href))\" style=\"display:block;margin:0.5em 0\">"
-                    + "<img src=\"\(name)\" \(BrowserAddedContent.attributeName) style=\"display:block;width:100%\"></a>"
+                return Picture.cardMarkup(name: name, href: card.href)
             }
-            let width = String(format: "%.3f", Double(bubbleWidthEm))
             for (position, bubble) in placements.bubbles where paragraphs.indices.contains(position) {
-                // Named by all a bubble's picture depends on: two paragraphs share one only when
-                // they would draw the same.
-                let name = "\(scheme):bubble/\(bubble.count)/\(bubble.traits.signature)"
-                pictures[name] = .bubble(count: bubble.count, traits: bubble.traits)
-                try paragraphs[position].append(
-                    "<a href=\"\(escaped(bubble.href))\"><img src=\"\(name)\" \(BrowserAddedContent.attributeName)"
-                        + " style=\"width:\(width)em;margin-left:0.15em\"></a>")
+                let count = String(bubble.count)
+                let name = Picture.bubbleName(count: count, traits: bubble.traits)
+                pictures[name] = .bubble(count: count, traits: bubble.traits)
+                try paragraphs[position].append(Picture.bubbleMarkup(name: name, href: bubble.href))
             }
             for (position, cards) in placements.cards where paragraphs.indices.contains(position) {
                 try paragraphs[position].after(cards.map(card).joined())
@@ -218,9 +185,5 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
         }
         walk(element)
         return text
-    }
-
-    private static func escaped(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

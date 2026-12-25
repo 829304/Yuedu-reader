@@ -76,6 +76,9 @@ struct OnlineBookView: View {
     @State private var shelvePrompt: ReadingBook?
     @State private var detailInfo: OnlineBook? = nil
     @State private var tocRuntimeVariables: [String: String]? = nil
+    /// The chapters shown are a whole list, not a first page still loading: only those outlive a
+    /// refresh that finds none.
+    @State private var chaptersAreWhole = false
     @State private var pendingShelfSourceSwitch = false
     @State private var introExpanded = false
     @State private var showSourcePicker = false
@@ -728,6 +731,7 @@ struct OnlineBookView: View {
         detailInfo = nil
         tocRuntimeVariables = nil
         chapters = []
+        chaptersAreWhole = false
         tocError = nil
         addedBookId = nil
         alreadyInShelf = false
@@ -768,6 +772,9 @@ struct OnlineBookView: View {
         tocError = nil
         let requestBook = currentBook
         let shouldPersistShelfSourceSwitch = pendingShelfSourceSwitch
+        // The details of the list on screen, put back when a refresh keeps that list: its address
+        // and the chapters belong together.
+        let shownInfo = chaptersAreWhole ? detailInfo : nil
 
         do {
             var currentRuntimeVariables = requestBook.runtimeVariables
@@ -786,6 +793,7 @@ struct OnlineBookView: View {
                 await MainActor.run {
                     guard isCurrentRequest(requestBook) else { return }
                     chapters = cached.chapters
+                    chaptersAreWhole = !cached.chapters.isEmpty
                     tocRuntimeVariables = cached.runtimeVariables
                     loadingTOC = false
                 }
@@ -799,7 +807,10 @@ struct OnlineBookView: View {
                         self.chapters = firstChapters
                         self.loadingTOC = false
                     }
-                    if !shouldPersistShelfSourceSwitch, let bookId = self.addedBookId {
+                    // A first page never replaces the shelf copy's whole list: the pages after it
+                    // may still fail.
+                    if !shouldPersistShelfSourceSwitch, let bookId = self.addedBookId,
+                       (self.bookStore.shelfRecord(id: bookId)?.totalChapterNum ?? 0) == 0 {
                         self.bookStore.updateOnlineChapters(bookId: bookId, chapters: firstChapters)
                     }
                 }
@@ -834,10 +845,20 @@ struct OnlineBookView: View {
                 }
                 await MainActor.run {
                     guard isCurrentRequest(requestBook) else { return }
-                    chapters = tocPackage.chapters
-                    tocRuntimeVariables = tocPackage.runtimeVariables
                     loadingTOC = false
-                    if !shouldPersistShelfSourceSwitch, let bookId = addedBookId {
+                    // No chapter where there were some is a page that did not parse (a check
+                    // page), not an emptied book: the list stays, here and on the shelf.
+                    guard !tocPackage.chapters.isEmpty || !chaptersAreWhole else {
+                        if let shownInfo { detailInfo = shownInfo }
+                        AppLogger.parse("⟐ detail refresh found no chapters, kept the list", context: [
+                            "book": requestBook.bookUrl,
+                        ])
+                        return
+                    }
+                    chapters = tocPackage.chapters
+                    chaptersAreWhole = !tocPackage.chapters.isEmpty
+                    tocRuntimeVariables = tocPackage.runtimeVariables
+                    if !shouldPersistShelfSourceSwitch, !tocPackage.chapters.isEmpty, let bookId = addedBookId {
                         bookStore.updateOnlineChapters(
                             bookId: bookId,
                             chapters: tocPackage.chapters,
@@ -940,6 +961,8 @@ struct OnlineBookView: View {
                 // replacing it with an error banner.
                 if chapters.isEmpty {
                     tocError = error.localizedDescription
+                } else if let shownInfo {
+                    detailInfo = shownInfo
                 }
                 loadingTOC = false
             }

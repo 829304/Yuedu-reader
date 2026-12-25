@@ -102,7 +102,8 @@ struct FixedPageReaderView: View {
                     store: store,
                     state: state,
                     chapterFetcher: dependencies.chapterFetcher,
-                    dependencies: dependencies
+                    dependencies: dependencies,
+                    showsStatusBar: globalSettings.readerShowsStatusBar
                 )
                     .ignoresSafeArea()
 
@@ -167,7 +168,13 @@ struct FixedPageReaderView: View {
         // bar does not, and iOS 17 draws its bars transparent over the page).
         .toolbarBackground(.visible, for: .navigationBar, .bottomBar)
         .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
-        .statusBarHidden(!state.showControls)
+        .statusBarHidden(
+            ReaderOverlayPresentationPolicy.hidesStatusBar(
+                showsReaderChrome: state.showControls,
+                isEditing: false,
+                showsWhileReading: globalSettings.readerShowsStatusBar
+            )
+        )
         // Same immersive rule as the flowing reader: the home indicator fades with
         // the controls and comes back with them.
         .persistentSystemOverlays(
@@ -262,6 +269,8 @@ private struct FixedPageReaderRepresentable: UIViewControllerRepresentable {
     let state: FixedPageReaderState
     let chapterFetcher: any ChapterFetching
     let dependencies: AppDependencies
+    /// 顯示狀態列.
+    let showsStatusBar: Bool
 
     func makeUIViewController(context: Context) -> FixedPageReaderViewController {
         let store = store
@@ -285,7 +294,9 @@ private struct FixedPageReaderRepresentable: UIViewControllerRepresentable {
         )
     }
 
-    func updateUIViewController(_ uiViewController: FixedPageReaderViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: FixedPageReaderViewController, context: Context) {
+        uiViewController.keepsClearOfStatusBar = showsStatusBar
+    }
 }
 
 // MARK: - Controls overlay
@@ -507,6 +518,9 @@ struct FixedPageReaderSettingsView: View {
                         Text(localized("開啟後，畫面角落會出現播放按鈕，點一下開始或暫停自動捲動。"))
                             .dsSectionFooter()
                     }
+                }
+                Section {
+                    Toggle(localized("顯示狀態列"), isOn: $globalSettings.readerShowsStatusBar)
                 }
                 Section {
                     Toggle(localized("自動接續閱讀"), isOn: $globalSettings.readerAutoResume)

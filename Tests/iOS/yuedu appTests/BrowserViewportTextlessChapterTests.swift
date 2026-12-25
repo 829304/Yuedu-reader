@@ -13,8 +13,8 @@ import UIKit
 @MainActor
 struct BrowserViewportTextlessChapterTests {
     private struct Mounted {
-        let engine: CoreTextScrollEngine
-        let controller: CoreTextCollectionScrollViewController
+        let engine: ReaderScrollEngine
+        let controller: ReaderScrollViewController
         let collection: UICollectionView
         let window: UIWindow
     }
@@ -73,24 +73,19 @@ struct BrowserViewportTextlessChapterTests {
     }
 
     private func mount(_ bodies: [String], initialChapter: Int,
-                       position: (Int, CoreTextScrollEngine) -> Int) async throws -> Mounted {
+                       position: (Int, ReaderScrollEngine) -> Int) async throws -> Mounted {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let settings = EPUBTestFixtures.renderSettings()
         let size = scene.coordinateSpace.bounds.size
         let session = try await PublicationSession.open(sourceURL: try await archive(bodies))
-        let builder = EPUBAttributedStringBuilder(session: session, renderSize: size)
-        let delegate = CoreTextPageEngine(attributedBuilder: builder, renderSettings: settings,
-            offsetStore: CharOffsetStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
-        let browser = BrowserLayoutPageEngine(resource: EPUBBrowserLayoutResourceAdapter(session: session),
-            delegate: delegate, settings: settings, mode: .browserAuto)
+        let browser = BrowserLayoutPageEngine(resource: EPUBBrowserLayoutResourceAdapter(session: session), settings: settings, mode: .browserAuto)
         browser.usesViewportScrolling = true
         await browser.start(renderSize: size, bookId: "textless-\(UUID().uuidString)")
-        let engine = CoreTextScrollEngine(builder: builder, renderSettings: settings)
-        engine.browserAutoEngine = browser
+        let engine = ReaderScrollEngine(pages: browser, renderSettings: settings)
         await engine.start(initialChapter: initialChapter, contentWidth: size.width - 24,
-                           imageContentWidth: size.width - 24, viewportExtent: size.height)
+                           viewportExtent: size.height)
         await engine.waitForViewportIdle()
-        let controller = CoreTextCollectionScrollViewController(engine: engine, axis: .vertical,
+        let controller = ReaderScrollViewController(engine: engine, axis: .vertical,
             sideInsets: .init(left: 12, right: 12), verticalInset: 20, backgroundColor: .white)
         controller.setInitialPosition(chapter: initialChapter, charOffset: position(initialChapter, engine))
         let window = UIWindow(windowScene: scene)

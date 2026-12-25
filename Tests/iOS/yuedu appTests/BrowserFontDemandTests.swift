@@ -73,29 +73,25 @@ struct BrowserFontDemandTests {
             == BrowserLayoutGeometryFingerprint.snapshot(pipeline: baseline, pages: baselinePages))
     }
 
+    /// 整章翻譯 lays the chapter out on the browser engine, which asks for the fonts it names.
     @Test(arguments: [false, true])
-    func rejectedChapterNeverPreparesBrowserFonts(scroll: Bool) async throws {
+    func translatedChapterPreparesBrowserFonts(scroll: Bool) async throws {
         let resource = MockBrowserLayoutResource(chapters: [.init(
             title: "Chapter", href: "chapter.xhtml", html: "<p>Text</p>",
-            css: ["p { display: grid; font-family: Unused }"])])
-        let settings = EPUBTestFixtures.renderSettings()
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = CoreTextPageEngine(attributedBuilder: MockAttributedStringBuilder(texts: ["Text"]),
-            renderSettings: settings, offsetStore: CharOffsetStore(directoryURL: directory))
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate, settings: settings,
+            css: ["p { font-family: Unused }"])])
+        var settings = EPUBTestFixtures.renderSettings()
+        settings.translation = ReaderTranslationPresentation(mode: .bilingual)
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings,
             mode: .browserAuto, showDebugOverlay: false)
         defer { engine.cancelPendingWork() }
         if scroll {
-            let result = try await engine.makeScrollChapter(at: 0, settings: settings,
+            _ = try await engine.makeScrollChapter(at: 0, settings: settings,
                 contentSize: CGSize(width: 320, height: 480))
-            #expect(result == nil)
         } else {
             await engine.start(renderSize: CGSize(width: 320, height: 480), bookId: UUID().uuidString)
-            #expect(delegate.layouts[0] != nil)
+            #expect(engine.choice(for: 0)?.isBrowser == true)
         }
-        #expect(engine.choice(for: 0)?.isBrowser == false)
-        #expect(resource.preparedFontRequests.isEmpty)
+        #expect(!resource.preparedFontRequests.isEmpty)
     }
 
     @Test func acceptedScrollReloadsFontDemandWhenReaderBoldChanges() async throws {
@@ -105,16 +101,13 @@ struct BrowserFontDemandTests {
         var settings = EPUBTestFixtures.renderSettings()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = CoreTextPageEngine(attributedBuilder: MockAttributedStringBuilder(texts: ["Text"]),
-            renderSettings: settings, offsetStore: CharOffsetStore(directoryURL: directory))
-        let engine = BrowserLayoutPageEngine(resource: resource, delegate: delegate, settings: settings,
+        let engine = BrowserLayoutPageEngine(resource: resource, settings: settings,
             mode: .browserAuto, showDebugOverlay: false)
         defer { engine.cancelPendingWork() }
         for bold in [false, true, false] {
             settings.isBold = bold
-            let chapter = try await engine.makeScrollChapter(at: 0, settings: settings,
+            _ = try await engine.makeScrollChapter(at: 0, settings: settings,
                 contentSize: CGSize(width: 320, height: 480))
-            _ = try #require(chapter)
             #expect(resource.preparedFontRequests.last?.contains(BrowserFontRequest(
                 family: "primary", weight: bold ? 700 : 400, italic: false)) == true)
         }

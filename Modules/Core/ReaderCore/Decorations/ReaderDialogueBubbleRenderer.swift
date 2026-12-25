@@ -1,0 +1,335 @@
+import YueduCoreText
+import CoreText
+import UIKit
+
+/// Paints 對話氣泡 in the boxes the browser engine laid the bubbled paragraphs out in
+/// (`ReaderDialogueBubbleSegmenter`). Image lookup is cache-only — drawing never decodes or
+/// reads from disk.
+enum ReaderDialogueBubbleRenderer {
+    /// The 5px lip the WeChat-style templates put below the tail's base, in
+    /// multiples of the 66px dialogue font they lay out with.
+    private static let tailLipEm: CGFloat = 5.0 / 66
+
+    struct Bubble {
+        let side: ReaderDialogueBubbleSide
+        let style: ReaderDialogueBubbleSideStyle
+        let metrics: ReaderDialogueBubbleMetrics
+        let rect: CGRect
+        /// One line's height, which is what a skin's artwork is drawn against.
+        let lineHeight: CGFloat
+    }
+
+    /// The bubble of a piece the browser engine laid out (`ReaderDialogueBubbleSegmenter`),
+    /// in `borderBox`, the piece's box on this page in the page's y-down coordinates. A
+    /// bubble a page break cuts is drawn a slice per page: the name and the avatar head its
+    /// first slice, the tail ends its last.
+    static func draw(
+        _ paint: ReaderDialogueBubblePaint,
+        borderBox: CGRect,
+        position: BlockDecorationFragmentPosition,
+        context: CGContext
+    ) {
+        let opens = position == .single || position == .first
+        let closes = position == .single || position == .last
+        // The box holds the name above the bubble and, on the bubble's side, the room the
+        // avatar, the tail and an outside sticker take.
+        var rect = borderBox
+        if opens {
+            rect.size.height -= paint.metrics.nameHeight
+            rect.origin.y += paint.metrics.nameHeight
+        }
+        rect.size.width -= paint.nearRoom
+        if paint.side == .left { rect.origin.x += paint.nearRoom }
+        guard rect.width > 0.5, rect.height > 0.5 else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        // The painting below is CoreText's, y-up: flip about the box so it keeps its place.
+        context.translateBy(x: 0, y: rect.minY + rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        let bubble = Bubble(
+            side: paint.side,
+            style: paint.sideStyle,
+            metrics: paint.metrics,
+            rect: rect,
+            lineHeight: paint.lineHeight
+        )
+        draw(bubble, context: context, drawsHead: opens, drawsTail: closes)
+    }
+
+    // MARK: - Painting
+
+    private static func draw(_ bubble: Bubble, context: CGContext, drawsHead: Bool = true, drawsTail: Bool = true) {
+        let style = bubble.style
+        let metrics = bubble.metrics
+        if drawsHead {
+            drawAvatar(bubble, context: context)
+            drawName(bubble, context: context)
+        }
+        defer { drawDecoration(bubble, context: context) }
+
+        if let skin = style.skin,
+           let image = ReaderStyleAssetImageCache.shared.image(for: skin.assetID)?.cgImage {
+            context.saveGState()
+            context.setAlpha(CGFloat(skin.opacity))
+            context.interpolationQuality = .high
+            drawNineSlice(
+                image,
+                skin: skin,
+                lineHeight: max(bubble.lineHeight, metrics.bodyFontSize),
+                in: bubble.rect,
+                context: context
+            )
+            context.restoreGState()
+            // A skinned bubble is exactly its artwork: the templates that ship
+            // one keep border and tail off by default, and drawing ours on top
+            // of a decorated PNG is how a bubble ends up with two outlines.
+            return
+        }
+
+        let radius = min(
+            metrics.cornerRadius,
+            min(bubble.rect.width, bubble.rect.height) / 2
+        )
+        let path = UIBezierPath(roundedRect: bubble.rect, cornerRadius: radius).cgPath
+        let fill = PlatformColor(rgbHex: style.fillHex)
+
+        context.saveGState()
+        if drawsTail, let tail = tailPath(for: bubble) {
+            context.setFillColor(fill.cgColor)
+            context.addPath(tail)
+            context.fillPath()
+        }
+        context.setFillColor(fill.cgColor)
+        context.addPath(path)
+        context.fillPath()
+
+        if let borderHex = style.borderHex, metrics.borderWidth > 0 {
+            let inset = bubble.rect.insetBy(
+                dx: metrics.borderWidth / 2,
+                dy: metrics.borderWidth / 2
+            )
+            context.setStrokeColor(PlatformColor(rgbHex: borderHex).cgColor)
+            context.setLineWidth(metrics.borderWidth)
+            context.addPath(
+                UIBezierPath(roundedRect: inset, cornerRadius: radius).cgPath
+            )
+            context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    /// The sticker. Placed on the bubble's box exactly where the script places
+    /// it — anchor fractions, jitter along that edge, rotation, then the 100×100
+    /// unit box scaled to size. An outside sticker is stroked in the bubble's
+    /// own colour first, so it reads as stuck on top rather than drawn into the
+    /// artwork.
+    private static func drawDecoration(_ bubble: Bubble, context: CGContext) {
+        guard let decoration = bubble.metrics.decoration, decoration.size > 0.5 else {
+            return
+        }
+        let rect = bubble.rect
+        let place = decoration.anchor.place(outside: decoration.isOutside)
+        var x = rect.minX + rect.width * place.x + decoration.offsetX
+        // SVG measures down from the bubble's top; this context measures up.
+        var y = rect.maxY - rect.height * place.y - decoration.offsetY
+        if decoration.anchor.jittersHorizontally {
+            x += decoration.jitter
+        } else {
+            y += decoration.jitter
+        }
+
+        context.saveGState()
+        context.setAlpha(decoration.opacity)
+        context.translateBy(x: x, y: y)
+        // SVG rotates clockwise; this context rotates counter-clockwise.
+        context.rotate(by: -decoration.rotationDegrees * .pi / 180)
+        let unit = decoration.size / 100
+        context.scaleBy(x: unit, y: unit)
+        context.translateBy(x: -50, y: -50)
+
+        let parts = ReaderDialogueBubbleDecorationShape.parts(for: decoration.kind)
+        if decoration.isOutside {
+            context.setStrokeColor(
+                PlatformColor(rgbHex: bubble.style.fillHex).cgColor
+            )
+            context.setLineWidth(12)
+            context.setLineJoin(.round)
+            for part in parts {
+                context.addPath(part.path)
+                context.strokePath()
+            }
+        }
+        for part in parts {
+            context.setFillColor(
+                PlatformColor(
+                    rgbHex: part.fixedColorHex ?? decoration.colorHex
+                ).cgColor
+            )
+            context.addPath(part.path)
+            context.fillPath()
+        }
+        context.restoreGState()
+    }
+
+    /// The speaker label above the bubble, pinned to the bubble's near edge —
+    /// drawn rather than inserted, so it never lands in selection, search or TTS.
+    private static func drawName(_ bubble: Bubble, context: CGContext) {
+        let metrics = bubble.metrics
+        guard let name = metrics.name, !name.isEmpty else { return }
+        // Deliberately *not* the bubble's text colour: that one is chosen to sit
+        // on the bubble's fill, and this label sits on the page behind it — a
+        // white-on-dark bubble colour turns the name invisible on light paper.
+        let color = UIColor.secondaryLabel
+        let attributed = NSAttributedString(
+            string: name,
+            attributes: [
+                .font: UserReaderFontResolver.bodyFont(
+                    size: metrics.nameFontSize,
+                    isBold: false
+                ),
+                .foregroundColor: color.withAlphaComponent(0.75),
+            ]
+        )
+        let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let originX: CGFloat
+        switch bubble.side {
+        case .left: originX = bubble.rect.minX
+        case .right: originX = bubble.rect.maxX - width
+        }
+
+        context.saveGState()
+        context.textMatrix = .identity
+        let origin = CGPoint(
+            x: originX,
+            y: bubble.rect.maxY + descent + metrics.nameFontSize * 0.25
+        )
+        context.textPosition = origin
+        CTLineDraw(line, context)
+        SyntheticBoldPass.draw(line, at: origin, in: context)
+        context.restoreGState()
+    }
+
+    /// The portrait beside the bubble. Sits outside the bubble on its own side,
+    /// top-aligned the way every chat client does it, in the gap the paragraph
+    /// indents already reserved for it.
+    private static func drawAvatar(_ bubble: Bubble, context: CGContext) {
+        guard let avatar = bubble.metrics.avatar,
+              avatar.size > 0.5,
+              let image = ReaderStyleAssetImageCache.shared.image(for: avatar.assetID)?.cgImage
+        else {
+            return
+        }
+        let rect = bubble.rect
+        let originX: CGFloat
+        switch bubble.side {
+        case .left:
+            originX = rect.minX - avatar.gap - avatar.size + avatar.offsetX
+        case .right:
+            originX = rect.maxX + avatar.gap + avatar.offsetX
+        }
+        let frame = CGRect(
+            x: originX,
+            y: rect.maxY - avatar.size - avatar.offsetY,
+            width: avatar.size,
+            height: avatar.size
+        )
+        let radius = min(avatar.cornerRadius, avatar.size / 2)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: radius).cgPath
+
+        context.saveGState()
+        context.interpolationQuality = .high
+        if let backgroundHex = avatar.backgroundHex {
+            context.setFillColor(PlatformColor(rgbHex: backgroundHex).cgColor)
+            context.addPath(path)
+            context.fillPath()
+        }
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        drawUpright(image, in: frame, context: context)
+        context.restoreGState()
+        if let borderHex = avatar.borderHex, avatar.borderWidth > 0 {
+            context.setStrokeColor(PlatformColor(rgbHex: borderHex).cgColor)
+            context.setLineWidth(avatar.borderWidth)
+            context.addPath(
+                UIBezierPath(
+                    roundedRect: frame.insetBy(
+                        dx: avatar.borderWidth / 2,
+                        dy: avatar.borderWidth / 2
+                    ),
+                    cornerRadius: max(0, radius - avatar.borderWidth / 2)
+                ).cgPath
+            )
+            context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    /// The tail as the WeChat-style templates draw it: a wedge whose tip sits
+    /// `outside` past the bubble's near edge, `bottomOffset` up from the bottom.
+    private static func tailPath(for bubble: Bubble) -> CGPath? {
+        guard let tail = bubble.metrics.tail, tail.width > 0, tail.height > 0 else {
+            return nil
+        }
+        let rect = bubble.rect
+        let baseY = rect.minY + tail.bottomOffset
+        let lip = bubble.metrics.bodyFontSize * tailLipEm
+        let path = CGMutablePath()
+
+        switch bubble.side {
+        case .left:
+            path.move(to: CGPoint(x: rect.minX + tail.width, y: baseY + tail.height))
+            path.addLine(to: CGPoint(x: rect.minX - tail.outside, y: baseY))
+            path.addLine(to: CGPoint(x: rect.minX + tail.width, y: baseY - lip))
+        case .right:
+            path.move(to: CGPoint(x: rect.maxX - tail.width, y: baseY + tail.height))
+            path.addLine(to: CGPoint(x: rect.maxX + tail.outside, y: baseY))
+            path.addLine(to: CGPoint(x: rect.maxX - tail.width, y: baseY - lip))
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// Nine-patch drawing lives in `NineSliceImageDrawing`, shared with regex highlights.
+    /// The scale is the bubble's own: the artwork's full height stands for one line
+    /// of text, so the corners land where the artist drew them at any type size.
+    private static func drawNineSlice(
+        _ image: CGImage,
+        skin: ReaderDialogueBubbleSkin,
+        lineHeight: CGFloat,
+        in rect: CGRect,
+        context: CGContext
+    ) {
+        guard image.height > 0 else { return }
+        NineSliceImageDrawing.draw(
+            image,
+            slices: NineSliceImageDrawing.Insets(
+                top: CGFloat(skin.sliceTop),
+                right: CGFloat(skin.sliceRight),
+                bottom: CGFloat(skin.sliceBottom),
+                left: CGFloat(skin.sliceLeft)
+            ),
+            scale: lineHeight
+                * CGFloat(skin.targetHeightScale)
+                * CGFloat(skin.cornerScale)
+                / CGFloat(image.height),
+            in: rect,
+            context: context
+        )
+    }
+
+    /// Draws a CGImage the right way up.
+    ///
+    /// The line drawer hands us a context that has already been flipped to
+    /// CoreText's y-up convention, and CoreGraphics draws images upright in a
+    /// y-up context on its own. Flipping again — which is what this used to do,
+    /// copied from a painter that runs elsewhere — turns every skin band and
+    /// every avatar upside down.
+    private static func drawUpright(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        context.draw(image, in: rect)
+    }
+}

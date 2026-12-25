@@ -33,13 +33,23 @@ enum InlineLiveContent {
     }
 
     /// The live content a rendered attachment stands for, if any.
-    init?(_ attachment: CoreTextPaginator.RenderedAttachment) {
+    init?(_ attachment: RenderedAttachment) {
         if let media = attachment.mediaAttachment, media.kind == .video {
             self = .video(media)
         } else if let embed = attachment.webEmbed {
             self = .web(embed)
         } else {
             return nil
+        }
+    }
+
+    /// The live content a browser-engine card stands for: a video, or a frame's page. An
+    /// audio card has none: it opens the player sheet (`EPUBMediaPlayerView.sheet`).
+    init?(media: EPUBMediaAttachment) {
+        switch media.kind {
+        case .video: self = .video(media)
+        case .webPage: self = .web(ReaderWebEmbed(src: media.sourceHref, title: media.title, referer: nil))
+        case .audio: return nil
         }
     }
 

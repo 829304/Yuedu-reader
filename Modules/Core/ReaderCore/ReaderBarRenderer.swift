@@ -11,9 +11,9 @@ import AppKit
 /// already rasterized.
 ///
 /// Deliberately holds no SwiftUI, no reader state and no asset store, because the
-/// same value has to be drawable from two very different places — the live page on
-/// the main thread, and `CoreTextPageEngine.renderImage` on a detached snapshot
-/// thread. Resolving (which needs the presentation resolver and the battery
+/// same value has to be drawable from two very different places — the live page
+/// (`BrowserLayoutPageView.draw`) and the page snapshot a turn animates
+/// (`BrowserLayoutPageEngine.renderSnapshot`). Resolving (which needs the presentation resolver and the battery
 /// rasterizer) happens once, up front, in `ReaderBarRenderModelBuilder`.
 struct ReaderBarRenderModel: Equatable {
     /// Leading / centre / trailing. Always three, even when empty — the renderer
@@ -23,8 +23,10 @@ struct ReaderBarRenderModel: Equatable {
     enum Field: Equatable {
         case text(String, color: PlatformColor? = nil)
         case progress(Double, color: PlatformColor? = nil)
-        /// Battery, either the system symbol or an imported template, already
-        /// rendered to an image and tinted.
+        /// The system battery, drawn by `ReaderBatteryGlyph` at the real level.
+        /// `level` is nil when the device reports no reading.
+        case battery(level: Double?, isCharging: Bool, percentage: String?, color: PlatformColor? = nil)
+        /// An imported battery template, already rendered to an image and tinted.
         case image(PlatformImage, percentage: String?, color: PlatformColor? = nil)
     }
 
@@ -56,12 +58,11 @@ struct ReaderBarRenderModel: Equatable {
 
 /// Draws a bar into a `CGContext`.
 ///
-/// This is the only place a bar is turned into pixels. Paged mode draws it inside
-/// `CoreTextPageView.renderPage`, so the bar automatically appears on the live
-/// page, on curl back-pages, on cover-transition snapshots and on the auto-read
-/// reveal image — all four of those are `PlatformImage`s produced by that one function,
-/// which is why a UIKit subview on the page controller would have been invisible
-/// on three of them.
+/// This is the only place a bar is turned into pixels. Paged mode draws it with the
+/// page itself (`BrowserLayoutPageView.draw`, and `DisplayListRenderer` for the
+/// snapshots), so the bar appears on the live page, on curl back-pages, on
+/// cover-transition snapshots and on the auto-read reveal image; a UIKit subview on
+/// the page controller would be invisible on the snapshots.
 enum ReaderBarRenderer {
 
     /// 0.5pt, matching the SwiftUI bar and legado's `view_book_page.xml`.
@@ -101,8 +102,7 @@ enum ReaderBarRenderer {
     /// - Parameters:
     ///   - rect: the whole band, in UIKit coordinates (origin top-left).
     ///   - canvasHeight: height of the surface `ctx` is drawing into, used to flip
-    ///     into CoreText's y-up space for text. Same contract as
-    ///     `CoreTextPageView.drawBlockRenderableText`.
+    ///     into CoreText's y-up space for text.
     nonisolated static func draw(
         _ model: ReaderBarRenderModel,
         in rect: CGRect,
@@ -165,6 +165,7 @@ enum ReaderBarRenderer {
             case line(CTLine)
             case progress(Double)
             case image(PlatformImage)
+            case battery(level: Double?, isCharging: Bool)
         }
         var content: Content
         var width: CGFloat
@@ -195,6 +196,13 @@ enum ReaderBarRenderer {
                 elements.append(line)
             case .progress(let value, let color):
                 elements.append(Element(content: .progress(value), width: progressWidth(font: model.font), color: color))
+            case .battery(let level, let isCharging, let percentage, let color):
+                elements.append(Element(content: .battery(level: level, isCharging: isCharging),
+                                        width: batteryWidth(font: model.font), color: color))
+                if let percentage, !percentage.isEmpty,
+                   let line = makeLine(percentage, font: model.font, color: color, syntheticBoldOffset: bold) {
+                    elements.append(line)
+                }
             case .image(let image, let percentage, let color):
                 let size = imageSize(font: model.font)
                 elements.append(Element(content: .image(image), width: size.width))
@@ -279,12 +287,16 @@ enum ReaderBarRenderer {
                              color: elementColor, font: font, context: ctx)
             case .image(let image):
                 // Aspect-fit inside the slot the way `.resizable().scaledToFit()`
-                // did in the SwiftUI bar — the SF battery symbol and an imported
-                // template do not share an aspect ratio, and stretching either to
-                // the box distorts it.
+                // did in the SwiftUI bar: an imported template has its own aspect
+                // ratio, and stretching it to the box distorts it.
                 let box = CGRect(x: x, y: midY - imageSize(font: font).height / 2,
                                  width: element.width, height: imageSize(font: font).height)
                 image.draw(in: aspectFit(image.size, in: box), blendMode: .normal, alpha: imageAlpha)
+            case .battery(let level, let isCharging):
+                let box = CGRect(x: x, y: midY - imageSize(font: font).height / 2,
+                                 width: element.width, height: imageSize(font: font).height)
+                ReaderBatteryGlyph.draw(level: level, isCharging: isCharging, in: box,
+                                        color: elementColor, context: ctx)
             }
             x += element.width + DSSpacing.readerBarComponentGap
         }
@@ -356,6 +368,13 @@ enum ReaderBarRenderer {
 
     // MARK: Shared sizing (kept identical to the SwiftUI field view it replaces)
 
+    /// The system battery's slot: as wide as the glyph drawn in it, so it keeps the
+    /// same gap to its neighbours as text does. An imported template keeps `imageSize`.
+    nonisolated static func batteryWidth(font: PlatformFont) -> CGFloat {
+        let box = CGRect(origin: .zero, size: imageSize(font: font))
+        return ceil(ReaderBatteryGlyph.geometry(in: box, level: nil, isCharging: false).glyph.width)
+    }
+
     nonisolated static func imageSize(font: PlatformFont) -> CGSize {
         let height = metricLineHeight(font)
         return CGSize(width: height * DSLayout.readerOverlayBatteryAspectRatio, height: height)
@@ -394,13 +413,165 @@ enum ReaderBarRenderer {
     }
 }
 
+// MARK: - System battery
+
+/// The system battery as the iOS status bar draws it: a translucent outline and cap,
+/// a fill whose width follows the real level, and a bolt inside the body while
+/// charging.
+///
+/// Drawn rather than taken from SF Symbols. The symbols come in quarter steps only
+/// (`battery.100` covered every level from 76% to 99%, FB-344), and `battery.100.bolt`
+/// puts the bolt outside the body with a different aspect ratio, so the same box
+/// fitted a charging battery to a different size from an idle one (FB-340, FB-341).
+/// Here the outline depends on the box alone, at the size SF Symbols gives the battery
+/// at the bar's point size rather than stretched to the full row height (FB-341).
+enum ReaderBatteryGlyph {
+
+    struct Geometry: Equatable {
+        /// The whole battery, cap included, centred in the box.
+        var glyph: CGRect
+        var body: CGRect
+        var cap: CGRect
+        /// The space the fill can occupy, inside the outline.
+        var interior: CGRect
+        /// The filled part of `interior`; zero width when the level is unknown or 0.
+        var fill: CGRect
+        /// Present while charging.
+        var bolt: CGRect?
+        var outlineWidth: CGFloat
+        var cornerRadius: CGFloat
+    }
+
+    nonisolated static func geometry(in box: CGRect, level: Double?, isCharging: Bool) -> Geometry {
+        let height = min(box.height * DSLayout.readerBatteryGlyphHeightRatio,
+                         box.width / DSLayout.readerBatteryGlyphAspectRatio)
+        let width = height * DSLayout.readerBatteryGlyphAspectRatio
+        let glyph = CGRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height)
+
+        let capWidth = height * DSLayout.readerBatteryCapWidthRatio
+        let capGap = height * DSLayout.readerBatteryCapGapRatio
+        let capHeight = height * DSLayout.readerBatteryCapHeightRatio
+        let body = CGRect(x: glyph.minX, y: glyph.minY,
+                          width: max(0, width - capWidth - capGap), height: height)
+        let cap = CGRect(x: body.maxX + capGap, y: glyph.midY - capHeight / 2,
+                         width: capWidth, height: capHeight)
+
+        let outline = max(1, height * DSLayout.readerBatteryOutlineWidthRatio)
+        let inset = outline + height * DSLayout.readerBatteryFillInsetRatio
+        let interior = body.insetBy(dx: min(inset, body.width / 2), dy: min(inset, body.height / 2))
+        let fraction = CGFloat(min(max(level ?? 0, 0), 1))
+        let fill = CGRect(x: interior.minX, y: interior.minY,
+                          width: interior.width * fraction, height: interior.height)
+
+        var bolt: CGRect?
+        if isCharging {
+            let boltHeight = interior.height * DSLayout.readerBatteryBoltHeightRatio
+            let boltWidth = boltHeight * DSLayout.readerBatteryBoltAspectRatio
+            bolt = CGRect(x: interior.midX - boltWidth / 2, y: interior.midY - boltHeight / 2,
+                          width: boltWidth, height: boltHeight)
+        }
+
+        return Geometry(
+            glyph: glyph, body: body, cap: cap, interior: interior, fill: fill, bolt: bolt,
+            outlineWidth: outline,
+            cornerRadius: height * DSLayout.readerBatteryCornerRadiusRatio
+        )
+    }
+
+    /// Draws into `ctx` in UIKit orientation (y down). `color` already carries the
+    /// bar's opacity, as it does for the progress track.
+    nonisolated static func draw(
+        level: Double?,
+        isCharging: Bool,
+        in box: CGRect,
+        color: PlatformColor,
+        context ctx: CGContext
+    ) {
+        let g = geometry(in: box, level: level, isCharging: isCharging)
+        guard g.body.width > 0, g.body.height > 0 else { return }
+        let alpha = color.cgColor.alpha
+        let opaque = color.withAlphaComponent(1).cgColor
+
+        // One transparency layer at the colour's alpha, so the bolt's knockout clears
+        // only the battery's own pixels — never the page drawn underneath it.
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+
+        let outlineColor = color.withAlphaComponent(DSLayout.readerBatteryOutlineOpacity).cgColor
+        let half = g.outlineWidth / 2
+        let outlineRect = g.body.insetBy(dx: half, dy: half)
+        let outlineRadius = max(0, min(g.cornerRadius - half, outlineRect.height / 2, outlineRect.width / 2))
+        ctx.setStrokeColor(outlineColor)
+        ctx.setLineWidth(g.outlineWidth)
+        ctx.addPath(CGPath(roundedRect: outlineRect, cornerWidth: outlineRadius,
+                           cornerHeight: outlineRadius, transform: nil))
+        ctx.strokePath()
+
+        ctx.setFillColor(outlineColor)
+        ctx.addPath(capPath(g.cap))
+        ctx.fillPath()
+
+        if g.fill.width > 0 {
+            let inset = g.interior.minX - g.body.minX
+            let radius = max(0, min(g.cornerRadius - inset, g.fill.height / 2, g.fill.width / 2))
+            ctx.setFillColor(opaque)
+            ctx.addPath(CGPath(roundedRect: g.fill, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        }
+
+        if let boltRect = g.bolt {
+            let bolt = boltPath(in: boltRect)
+            ctx.setBlendMode(.clear)
+            ctx.setLineWidth(g.outlineWidth * 1.5)
+            ctx.setLineJoin(.round)
+            ctx.addPath(bolt)
+            ctx.strokePath()
+            ctx.setBlendMode(.normal)
+            ctx.setFillColor(opaque)
+            ctx.addPath(bolt)
+            ctx.fillPath()
+        }
+
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    private nonisolated static func capPath(_ cap: CGRect) -> CGPath {
+        // Rounded on the far side only, the way the status bar's terminal is.
+        let radius = min(cap.width, cap.height / 2)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: cap.minX, y: cap.minY))
+        path.addLine(to: CGPoint(x: cap.maxX - radius, y: cap.minY))
+        path.addArc(tangent1End: CGPoint(x: cap.maxX, y: cap.minY),
+                    tangent2End: CGPoint(x: cap.maxX, y: cap.midY), radius: radius)
+        path.addArc(tangent1End: CGPoint(x: cap.maxX, y: cap.maxY),
+                    tangent2End: CGPoint(x: cap.maxX - radius, y: cap.maxY), radius: radius)
+        path.addLine(to: CGPoint(x: cap.minX, y: cap.maxY))
+        path.closeSubpath()
+        return path
+    }
+
+    private nonisolated static func boltPath(in rect: CGRect) -> CGPath {
+        let points: [(CGFloat, CGFloat)] = [
+            (0.62, 0), (0.04, 0.58), (0.46, 0.58), (0.38, 1), (0.96, 0.42), (0.54, 0.42)
+        ]
+        let path = CGMutablePath()
+        path.addLines(between: points.map {
+            CGPoint(x: rect.minX + rect.width * $0.0, y: rect.minY + rect.height * $0.1)
+        })
+        path.closeSubpath()
+        return path
+    }
+}
+
 // MARK: - One page's bars
 
 /// The two bars as they belong to a single page, positioned in that page's own
 /// coordinate space.
 ///
-/// Paged mode hands this to `CoreTextPageView.renderPage`, which is what makes the
-/// bars part of the page: they turn, curl and slide with it, and the incoming page
+/// Paged mode draws this with the page (`BrowserLayoutPageView.draw`,
+/// `DisplayListRenderer.render`), which is what makes the bars part of the page: they turn, curl and slide with it, and the incoming page
 /// brings its own — the same thing legado gets for free by putting `ll_header` /
 /// `ll_footer` inside `PageView` and snapshotting the whole view.
 struct ReaderPageBars: Equatable {
