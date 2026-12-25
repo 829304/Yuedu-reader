@@ -1,6 +1,18 @@
 import SwiftUI
 import SafariServices
 
+/// One formatter shared by every RSS article row; rebuilding a `DateFormatter` per view
+/// construction was paid for each list render.
+@MainActor
+private enum RSSArticleDateFormatting {
+    static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
 // MARK: - SafariView
 
 /// Takes `InAppWebURL`, not `URL`: `SFSafariViewController` raises on any scheme but
@@ -31,13 +43,6 @@ struct RSSSmartFeedView: View {
         _store = StateObject(wrappedValue: store)
     }
 
-    private let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .none
-        f.timeStyle = .short
-        return f
-    }()
-
     private var articles: [RSSArticleRecord] {
         filter.apply(to: store.articles(for: kind), query: searchText)
     }
@@ -47,6 +52,8 @@ struct RSSSmartFeedView: View {
     }
 
     var body: some View {
+        let articles = self.articles
+        let unreadCount = self.unreadCount
         Group {
             if articles.isEmpty {
                 VStack(spacing: 12) {
@@ -66,11 +73,7 @@ struct RSSSmartFeedView: View {
                                 store.markRead(articleId: article.id, isRead: true)
                                 selectedArticleID = article.id
                             } label: {
-                                RSSArticleRow(
-                                    source: source,
-                                    article: article,
-                                    timeFormatter: timeFormatter
-                                )
+                                RSSArticleRow(source: source, article: article)
                             }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
@@ -200,13 +203,6 @@ struct RSSFeedView: View {
         _store = StateObject(wrappedValue: store)
     }
 
-    private let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .none
-        f.timeStyle = .short
-        return f
-    }()
-
     private var currentSource: RSSSource {
         store.sources.first { $0.id == source.id } ?? source
     }
@@ -227,6 +223,9 @@ struct RSSFeedView: View {
         fetcher.sortEntries.count > 1
     }
     var body: some View {
+        let articles = self.articles
+        let liveSource = currentSource
+        let unreadCount = self.unreadCount
         List {
             if let webPageURL = fetcher.webPageURL {
                 webPageSourceContent(url: webPageURL)
@@ -287,9 +286,8 @@ struct RSSFeedView: View {
                         selectedArticleID = article.id
                     } label: {
                         RSSArticleRow(
-                            source: currentSource,
-                            article: article,
-                            timeFormatter: timeFormatter
+                            source: liveSource,
+                            article: article
                         )
                     }
                     .listRowInsets(EdgeInsets())
@@ -343,7 +341,7 @@ struct RSSFeedView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
-                    Text(currentSource.name)
+                    Text(liveSource.name)
                         .font(DSFont.headline.weight(.semibold))
                         .foregroundColor(DSColor.textPrimary)
                         .lineLimit(1)
@@ -564,7 +562,6 @@ enum RSSArticleTimelineFilter: String, CaseIterable, Identifiable {
 private struct RSSArticleRow: View {
     let source: RSSSource
     let article: RSSArticleRecord
-    let timeFormatter: DateFormatter
 
     var body: some View {
         VStack(spacing: 0) {
@@ -602,7 +599,7 @@ private struct RSSArticleRow: View {
                             Text("•")
                                 .font(DSFont.caption)
                                 .foregroundColor(DSColor.textSecondary)
-                            Text(timeFormatter.string(from: pubDate))
+                            Text(RSSArticleDateFormatting.time.string(from: pubDate))
                                 .font(DSFont.caption)
                                 .foregroundColor(DSColor.textSecondary)
                                 .lineLimit(1)
@@ -757,12 +754,6 @@ extension URL: @retroactive Identifiable {
         url: "https://daringfireball.net/feeds/main",
         sortOrder: 0
     )
-    let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .none
-        f.timeStyle = .short
-        return f
-    }()
     let now = Date()
     return List {
         RSSArticleRow(
@@ -775,8 +766,7 @@ extension URL: @retroactive Identifiable {
                 description: "Daring Fireball",
                 author: nil,
                 sourceId: source.id
-            )),
-            timeFormatter: formatter
+            ))
         )
         .listRowInsets(EdgeInsets())
 
@@ -793,8 +783,7 @@ extension URL: @retroactive Identifiable {
                     sourceId: source.id
                 ),
                 status: RSSArticleStatus(articleId: "2", isRead: true)
-            ),
-            timeFormatter: formatter
+            )
         )
         .listRowInsets(EdgeInsets())
 
@@ -811,8 +800,7 @@ extension URL: @retroactive Identifiable {
                     sourceId: source.id
                 ),
                 status: RSSArticleStatus(articleId: "3", isFavorite: true)
-            ),
-            timeFormatter: formatter
+            )
         )
         .listRowInsets(EdgeInsets())
     }

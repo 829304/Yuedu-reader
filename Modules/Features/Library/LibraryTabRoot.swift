@@ -17,7 +17,8 @@ struct LibraryTabRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var availability = PublicLibraryAvailability.shared
     @ObservedObject private var connections = RemoteLibraryConnectionStore.shared
-    @ObservedObject private var sourceStore = BookSourceStore.shared
+    /// Only its publisher is received; the source list is cached in `exploreSources`.
+    private let sourceStore = BookSourceStore.shared
     @ObservedObject private var aozora = AozoraCatalogStore.shared
     @ObservedObject private var rss = RSSStore.shared
     @ObservedObject private var modules = RuleModuleLibrary.shared

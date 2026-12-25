@@ -39,6 +39,40 @@ struct RSSExportTests {
         #expect(try LegadoSourceJSONParser.parse(data: data).map(\.url) == ["https://one.example/feed"])
     }
 
+    @Test("a JSON export document defers building until requested and keeps sort order")
+    func jsonExportIsLazyAndOrdered() throws {
+        let builds = Locked<Int>(0)
+        let sources = [
+            RSSSource(id: "b", name: "Second", url: "https://b.example/feed", sortOrder: 2),
+            RSSSource(id: "a", name: "First", url: "https://a.example/feed", sortOrder: 1),
+        ]
+        let document = RSSJSONDocument(sources: sources) { sources in
+            builds.withLock { $0 += 1 }
+            return try LegadoSourceJSONParser.export(sources: sources)
+        }
+
+        #expect(builds.withLock { $0 } == 0)
+        let data = try document.exportedData()
+        #expect(builds.withLock { $0 } == 1)
+        #expect(try LegadoSourceJSONParser.parse(data: data).map(\.url) == [
+            "https://a.example/feed",
+            "https://b.example/feed",
+        ])
+    }
+
+    @Test("an OPML document exports sources in the same sort order")
+    func opmlExportSortsSources() throws {
+        let sources = [
+            RSSSource(id: "b", name: "Second", url: "https://b.example/feed", sortOrder: 2),
+            RSSSource(id: "a", name: "First", url: "https://a.example/feed", sortOrder: 1),
+        ]
+
+        let text = RSSOPMLDocument(sources: sources).text
+        let first = try #require(text.range(of: "https://a.example/feed"))
+        let second = try #require(text.range(of: "https://b.example/feed"))
+        #expect(first.lowerBound < second.lowerBound)
+    }
+
     // MARK: - OPML document
 
     @Test("OPML is exported as org.opml.opml, the type the importer reads")

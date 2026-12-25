@@ -210,7 +210,8 @@ struct LibrarySourceEntry: View {
 struct LibrarySourcesView: View {
     let group: String?
 
-    @ObservedObject private var sourceStore = BookSourceStore.shared
+    /// Only its publisher is received; the filtered list lives in `sources`.
+    private let sourceStore = BookSourceStore.shared
     @Environment(\.explorePush) private var push
     @State private var sources: [BookSource] = []
     @State private var sheet: BookSourceActionSheet?

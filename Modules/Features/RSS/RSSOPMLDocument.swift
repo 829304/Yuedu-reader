@@ -9,10 +9,27 @@ struct RSSOPMLDocument: FileDocument {
     static let exportContentType = UTType(importedAs: "org.opml.opml")
     static var writableContentTypes: [UTType] { [exportContentType] }
 
-    var text: String
+    private enum Storage {
+        case sources([RSSSource])
+        case text(String)
+    }
+
+    private let storage: Storage
+
+    /// Builds the OPML only when the exporter actually asks for the document; constructing
+    /// the document in `RSSListView.body` must not serialize thousands of subscriptions
+    /// while the export sheet is closed.
+    var text: String {
+        switch storage {
+        case .sources(let sources):
+            return RSSOPMLExporter.export(sources: sources)
+        case .text(let text):
+            return text
+        }
+    }
 
     init(sources: [RSSSource]) {
-        text = RSSOPMLExporter.export(sources: sources)
+        storage = .sources(sources)
     }
 
     // Required by `FileDocument`, but never called: this document is only handed to
@@ -22,9 +39,9 @@ struct RSSOPMLDocument: FileDocument {
     init(configuration: ReadConfiguration) throws {
         if let data = configuration.file.regularFileContents,
            let decoded = String(data: data, encoding: .utf8) {
-            text = decoded
+            storage = .text(decoded)
         } else {
-            text = ""
+            storage = .text("")
         }
     }
 

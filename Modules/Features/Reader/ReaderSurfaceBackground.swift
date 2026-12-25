@@ -8,6 +8,9 @@ struct ReaderSurfaceBackground: View {
     /// `GlobalSettings.readerBackgroundImageURL(wearing:)`.
     let imageURL: URL?
 
+    @State private var loadedURL: URL?
+    @State private var loadedImage: UIImage?
+
     var body: some View {
         // Keep decorative pixels out of layout measurement. A tall image used
         // as a ZStack child reports its aspect-sized height and pushes reader
@@ -15,8 +18,8 @@ struct ReaderSurfaceBackground: View {
         // already-constrained reader surface instead.
         theme.backgroundColor
             .overlay {
-                if let imageURL, let image = UIImage(contentsOfFile: imageURL.path) {
-                    Image(uiImage: image)
+                if let imageURL, loadedURL == imageURL, let loadedImage {
+                    Image(uiImage: loadedImage)
                         .resizable()
                         .scaledToFill()
                 }
@@ -24,6 +27,31 @@ struct ReaderSurfaceBackground: View {
             .clipped()
             .ignoresSafeArea()
             .accessibilityHidden(true)
+            .task(id: imageURL) {
+                loadedURL = nil
+                loadedImage = nil
+                guard let imageURL else { return }
+                guard let image = await Self.loadImage(at: imageURL), !Task.isCancelled else { return }
+                loadedURL = imageURL
+                loadedImage = image
+            }
+    }
+
+    /// Reads and decodes off the main actor; the theme colour stays underneath until it lands.
+    nonisolated static func loadImage(at url: URL) async -> UIImage? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            AppLogger.cache(
+                "reader.background.readFailed",
+                error: error,
+                context: ["file": url.lastPathComponent],
+                level: .notice
+            )
+            return nil
+        }
+        return await OnlineImageLoader.decodedImageOffMain(from: data)
     }
 }
 

@@ -63,11 +63,9 @@ enum OnlineImageLoader {
         }
 
         let seq = nextSeq()
-        let kind = cleaned.hasPrefix("data:")
-            ? (cleaned.lowercased().contains("svg") ? "svg" : "data")
-            : (cleaned.hasPrefix("http") ? "http" : "other")
+        let kind = sourceKind(forSource: cleaned)
         let started = Date()
-        AppLogger.render("⟐ imgLoad start", context: ["#": seq, "kind": kind])
+        AppLogger.render("⟐ imgLoad start", context: ["#": seq, "kind": kind], level: .trace)
         // ⟐ bubble: route the load-path signal through the bubble diag so a single "bubble"
         // Console filter shows whether 段評 imgs even reach this loader and as what kind.
         CommentBubbleSVGRecognizer.diag("load:kind=\(kind)", context: ["srcPrefix": String(cleaned.prefix(64))])
@@ -157,6 +155,16 @@ enum OnlineImageLoader {
     static func canLoad(_ src: String) -> Bool {
         let s = cleanImageSource(src)
         return s.hasPrefix("data:") || s.hasPrefix("http://") || s.hasPrefix("https://")
+    }
+
+    /// Classifies a cleaned source for diagnostics. A `data:` URI's media type is in the
+    /// metadata header before the first comma — never inspect or lowercase the Base64 payload.
+    static func sourceKind(forSource source: String) -> String {
+        if source.hasPrefix("data:") {
+            let header = source.prefix(while: { $0 != "," }).prefix(128).lowercased()
+            return header.contains("svg") ? "svg" : "data"
+        }
+        return source.hasPrefix("http") ? "http" : "other"
     }
 
     /// Strips a trailing Legado `,{json}` click-config suffix that may survive into an image
@@ -275,7 +283,7 @@ enum OnlineImageLoader {
         AppLogger.render("⟐ imgLoad http start", context: [
             "url": String(urlString.prefix(90)),
             "srcHeaders": headers.count
-        ])
+        ], level: .trace)
         guard let (data, response) = try? await session.sourceData(for: request), !data.isEmpty else {
             AppLogger.render("⟐ imgLoad http FAIL", context: [
                 "url": String(urlString.prefix(90)),

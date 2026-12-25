@@ -36,7 +36,9 @@ private struct ExploreHomeRoot: View {
 
     @StateObject private var model: HomeModel
     @ObservedObject private var pageStore = HomePageStore.shared
-    @ObservedObject private var sourceStore = BookSourceStore.shared
+    /// Only its publisher and load flag are read; observing the store would rebuild the
+    /// whole home on every source edit, which the rows do not depend on.
+    private let sourceStore = BookSourceStore.shared
     @ObservedObject private var connections = RemoteLibraryConnectionStore.shared
     @ObservedObject private var availability = PublicLibraryAvailability.shared
     @ObservedObject private var tabModel = ExploreTabModel.shared

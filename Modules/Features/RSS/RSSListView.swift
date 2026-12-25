@@ -263,7 +263,7 @@ struct RSSListView: View {
             }
             .fileExporter(
                 isPresented: $showOPMLExporter,
-                document: RSSOPMLDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder })),
+                document: RSSOPMLDocument(sources: store.sources),
                 contentType: RSSOPMLDocument.exportContentType,
                 defaultFilename: "yuedu-rss.opml"
             ) { reportExportResult($0, format: .opml) }
@@ -275,7 +275,7 @@ struct RSSListView: View {
             )
             .fileExporter(
                 isPresented: $showJSONExporter,
-                document: RSSJSONDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder })),
+                document: RSSJSONDocument(sources: store.sources),
                 contentType: .json,
                 defaultFilename: "yuedu-rss-legado.json"
             ) { reportExportResult($0, format: .legadoJSON) }
@@ -1403,24 +1403,37 @@ struct RSSJSONDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json, .data] }
     static var writableContentTypes: [UTType] { [.json] }
 
-    /// The export, kept as built. A failure stays a failure until the system asks for the file:
-    /// `fileWrapper` throws it, `.fileExporter` completes with `.failure`, and the screen reports
-    /// it. Turning it into empty `Data` would save a blank file and say nothing.
-    private let exported: Result<Data, Error>
-
-    init(
-        sources: [RSSSource],
-        export: ([RSSSource]) throws -> Data = LegadoSourceJSONParser.export(sources:)
-    ) {
-        exported = Result { try export(sources) }
+    private enum Storage {
+        case deferred([RSSSource], ([RSSSource]) throws -> Data)
+        case data(Data)
     }
 
-    func exportedData() throws -> Data { try exported.get() }
+    private let storage: Storage
+
+    /// The export is deferred until the system asks for the file: `fileWrapper` throws a
+    /// build failure, `.fileExporter` completes with `.failure`, and the screen reports it.
+    /// Turning it into empty `Data` would save a blank file and say nothing. Building in
+    /// `RSSListView.body` would pretty-print every subscription on every redraw instead.
+    init(
+        sources: [RSSSource],
+        export: @escaping ([RSSSource]) throws -> Data = LegadoSourceJSONParser.export(sources:)
+    ) {
+        storage = .deferred(sources, export)
+    }
+
+    func exportedData() throws -> Data {
+        switch storage {
+        case .deferred(let sources, let export):
+            return try export(sources.sorted(by: { $0.sortOrder < $1.sortOrder }))
+        case .data(let data):
+            return data
+        }
+    }
 
     // Required by `FileDocument`, but never called: this document is only handed to
     // `.fileExporter`. JSON is imported through `fileImporter` and `LegadoSourceJSONParser`.
     init(configuration: ReadConfiguration) throws {
-        exported = .success(configuration.file.regularFileContents ?? Data())
+        storage = .data(configuration.file.regularFileContents ?? Data())
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {

@@ -172,7 +172,7 @@
     "Modules/Services/Online/BookSourceSearchFanOut.swift": 2,
     "Modules/Services/Online/SearchAggregator.swift": 1,
     "Modules/Services/Works/LibrarySearch.swift": 1,
-    "Targets/Yuedu/SharedApp/LaunchImageSplashOverlay.swift": 3
+    "Targets/Yuedu/SharedApp/LaunchImageSplashOverlay.swift": 2
   },
   "title-display-mode": {}
 }

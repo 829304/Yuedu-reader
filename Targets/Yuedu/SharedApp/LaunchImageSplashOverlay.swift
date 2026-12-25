@@ -20,16 +20,6 @@ struct LaunchImageSplashOverlay: View {
     private let holdDuration: UInt64 = 1_300_000_000  // 1.3s before fading
     private let minimalHoldDuration: UInt64 = 400_000_000  // 0.4s for non-Pro orphaned image
 
-    /// Max time we wait at cold launch for StoreKit / Firestore entitlements to
-    /// resolve before giving up on the splash. Defends against the race where
-    /// `SubscriptionStore.refreshEntitlements()` (async, kicked off in
-    /// `SubscriptionStore.init`) hasn't finished by the time ContentView's
-    /// overlay first appears — without this wait, `isProActive` is still false,
-    /// `currentImage` returns nil, the splash dismisses, and `hasPlayed` latches
-    /// so the user's enabled splash never shows even though they are Pro.
-    /// Can be deleted once entitlements load synchronously at app start.
-    private let entitlementWaitNanoseconds: UInt64 = 1_500_000_000  // 1.5s
-
     var body: some View {
         ZStack {
             if visible, let image = currentImage {
@@ -47,24 +37,8 @@ struct LaunchImageSplashOverlay: View {
             Self.hasPlayed = true
 
             let hasImage = currentImage != nil
-            // No image means no splash, however the entitlement wait below turns out.
+            // No image means no splash, however the dismissal timing below turns out.
             if !hasImage { onFinished() }
-
-            // Wait for the entitlement gate to settle so we know whether to
-            // hold the splash or dismiss fast. The image (if any) is already
-            // visible from frame 1 because `currentImage` no longer gates on
-            // entitlements — this wait only controls dismissal timing.
-            if !subscriptionStore.isProActive {
-                let deadline = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
-                    + entitlementWaitNanoseconds
-                while !subscriptionStore.isProActive {
-                    if Task.isCancelled { return }
-                    if UInt64(Date().timeIntervalSince1970 * 1_000_000_000) >= deadline {
-                        break
-                    }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
-            }
 
             guard hasImage else {
                 visible = false
