@@ -53,19 +53,34 @@ actor FullBackupEngine {
     private let retentionCount: Int
     private let garbageCollectionGrace: TimeInterval
     private let secretsIterations: Int
+    private let uploadConcurrency: Int
+
+    private enum UploadSource: Sendable {
+        case data(Data)
+        case file(URL)
+        case chunk(URL, offset: Int64, size: Int64, sha256: String)
+    }
+
+    private struct UploadItem: Sendable {
+        let sha256: String
+        let path: String
+        let source: UploadSource
+    }
 
     init(
         roots: FullBackupLocationRoots = .live,
         chunking: FullBackupChunking = .standard,
         retentionCount: Int = 3,
         garbageCollectionGrace: TimeInterval = 24 * 60 * 60,
-        secretsIterations: Int = FullBackupSecretCipher.defaultIterations
+        secretsIterations: Int = FullBackupSecretCipher.defaultIterations,
+        uploadConcurrency: Int = 3
     ) {
         self.roots = roots
         self.chunking = chunking
         self.retentionCount = max(1, retentionCount)
         self.garbageCollectionGrace = max(0, garbageCollectionGrace)
         self.secretsIterations = max(1, secretsIterations)
+        self.uploadConcurrency = max(1, uploadConcurrency)
     }
 
     // MARK: - Backup
@@ -154,19 +169,8 @@ actor FullBackupEngine {
             previousByPath = [:]
         }
 
-        enum UploadSource {
-            case data(Data)
-            case file(URL)
-            case chunk(URL, offset: Int64, size: Int64, sha256: String)
-        }
-
-        struct Upload {
-            var path: String
-            var source: UploadSource
-        }
-
         var entries: [FullBackupManifest.FileEntry] = []
-        var uploads: [String: Upload] = [:]
+        var uploads: [String: UploadItem] = [:]
         var totalBytes: Int64 = 0
 
         for item in items {
@@ -209,7 +213,8 @@ actor FullBackupEngine {
                 for chunk in chunks {
                     if !remoteObjects.contains(chunk.sha256), uploads[chunk.sha256] == nil,
                        let fileURL = item.fileURL {
-                        uploads[chunk.sha256] = Upload(
+                        uploads[chunk.sha256] = UploadItem(
+                            sha256: chunk.sha256,
                             path: item.path,
                             source: .chunk(fileURL, offset: offset, size: chunk.size, sha256: chunk.sha256)
                         )
@@ -218,9 +223,9 @@ actor FullBackupEngine {
                 }
             } else if !remoteObjects.contains(sha), uploads[sha] == nil {
                 if let data = item.data {
-                    uploads[sha] = Upload(path: item.path, source: .data(data))
+                    uploads[sha] = UploadItem(sha256: sha, path: item.path, source: .data(data))
                 } else if let fileURL = item.fileURL {
-                    uploads[sha] = Upload(path: item.path, source: .file(fileURL))
+                    uploads[sha] = UploadItem(sha256: sha, path: item.path, source: .file(fileURL))
                 }
             }
         }
@@ -249,37 +254,8 @@ actor FullBackupEngine {
         }
 
         let uploadStarted = SourcePerfTrace.now
-        let orderedUploads = uploads.sorted { $0.key < $1.key }
-        for (index, upload) in orderedUploads.enumerated() {
-            try Task.checkCancellation()
-            progress?(FullBackupProgress(phase: .uploading(
-                completed: index, total: orderedUploads.count, name: upload.value.path
-            )))
-            let remotePath = Self.objectPath(upload.key)
-            do {
-                switch upload.value.source {
-                case .data(let data):
-                    try await client.putData(data, path: remotePath)
-                case .file(let fileURL):
-                    try await client.putFile(at: fileURL, path: remotePath)
-                case .chunk(let fileURL, let offset, let size, let sha256):
-                    let data = try FullBackupDigest.readChunk(from: fileURL, offset: offset, size: size)
-                    guard FullBackupDigest.sha256Hex(data) == sha256 else {
-                        throw FullBackupError.checksumMismatch
-                    }
-                    try await client.putData(data, path: remotePath)
-                }
-            } catch {
-                AppLogger.error("Full backup: upload failed", error: error,
-                                context: ["path": upload.value.path])
-                throw error
-            }
-        }
-        if !orderedUploads.isEmpty {
-            progress?(FullBackupProgress(phase: .uploading(
-                completed: orderedUploads.count, total: orderedUploads.count, name: ""
-            )))
-        }
+        let orderedUploads = uploads.values.sorted { $0.sha256 < $1.sha256 }
+        try await uploadObjects(orderedUploads, client: client, progress: progress)
         if !orderedUploads.isEmpty {
             SourcePerfTrace.record(
                 "fullBackup.upload", "objects=\(orderedUploads.count)",
@@ -320,20 +296,30 @@ actor FullBackupEngine {
             snapshotId: snapshotId,
             snapshotFile: snapshotFile
         )
+        let pointerData: Data
         do {
-            try await client.putData(
-                FullBackupCoding.encoder.encode(pointer), path: devicePath + "/current.json"
+            pointerData = try FullBackupCoding.encoder.encode(pointer)
+        } catch {
+            AppLogger.error("Full backup: pointer encoding failed", error: error)
+            throw error
+        }
+        let publishedManifest: FullBackupManifest
+        do {
+            publishedManifest = try await publishPointer(
+                client: client, deviceId: device.deviceId, devicePath: devicePath,
+                manifest: manifest, pointerData: pointerData,
+                baseSnapshotId: previous?.snapshotId
             )
         } catch {
             AppLogger.error("Full backup: current pointer could not be published", error: error)
             throw error
         }
         AppLogger.sync(
-            "full backup complete files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count)",
+            "full backup complete files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count) current=\(publishedManifest.snapshotId.uuidString)",
             level: .notice
         )
         do {
-            try await pruneSnapshots(client: client, deviceId: device.deviceId, currentFile: snapshotFile)
+            try await pruneSnapshots(client: client, deviceId: device.deviceId)
             try await garbageCollectObjects(client: client)
         } catch {
             // The snapshot is already current; a failed cleanup must not turn it into a
@@ -345,7 +331,141 @@ actor FullBackupEngine {
             "files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count)",
             since: backupStarted, thresholdMs: 50
         )
-        return Self.summary(of: manifest)
+        return Self.summary(of: publishedManifest)
+    }
+
+    // MARK: - Uploads
+
+    /// Uploads unique content-addressed objects through a bounded task group. The caller
+    /// has already collapsed equal hashes, so no object is written twice by this backup.
+    /// A failure cancels the remaining uploads, and no manifest or pointer is published.
+    private func uploadObjects(
+        _ uploads: [UploadItem],
+        client: FullBackupWebDAVClient,
+        progress: (@Sendable (FullBackupProgress) -> Void)?
+    ) async throws {
+        let total = uploads.count
+        guard total > 0 else { return }
+        progress?(FullBackupProgress(phase: .uploading(
+            completed: 0, total: total, name: uploads[0].path
+        )))
+
+        var nextIndex = 0
+        var completedCount = 0
+        try await withThrowingTaskGroup(of: String.self) { group in
+            let initial = min(uploadConcurrency, total)
+            while nextIndex < initial {
+                let item = uploads[nextIndex]
+                nextIndex += 1
+                group.addTask { [client] in
+                    try await Self.upload(item, client: client)
+                    return item.path
+                }
+            }
+            while let path = try await group.next() {
+                completedCount += 1
+                progress?(FullBackupProgress(phase: .uploading(
+                    completed: max(0, completedCount - 1), total: total, name: path
+                )))
+                if nextIndex < total {
+                    let item = uploads[nextIndex]
+                    nextIndex += 1
+                    group.addTask { [client] in
+                        try await Self.upload(item, client: client)
+                        return item.path
+                    }
+                }
+            }
+        }
+        progress?(FullBackupProgress(phase: .uploading(
+            completed: total, total: total, name: ""
+        )))
+    }
+
+    private nonisolated static func upload(
+        _ item: UploadItem,
+        client: FullBackupWebDAVClient
+    ) async throws {
+        try Task.checkCancellation()
+        let remotePath = objectPath(item.sha256)
+        do {
+            switch item.source {
+            case .data(let data):
+                try await client.putData(data, path: remotePath)
+            case .file(let fileURL):
+                try await client.putFile(at: fileURL, path: remotePath)
+            case .chunk(let fileURL, let offset, let size, let sha256):
+                try Task.checkCancellation()
+                let data = try FullBackupDigest.readChunk(from: fileURL, offset: offset, size: size)
+                guard FullBackupDigest.sha256Hex(data) == sha256 else {
+                    throw FullBackupError.checksumMismatch
+                }
+                try Task.checkCancellation()
+                try await client.putData(data, path: remotePath)
+            }
+        } catch {
+            if error is CancellationError || Task.isCancelled
+                || (error as? URLError)?.code == .cancelled {
+                throw error
+            }
+            AppLogger.error("Full backup: upload failed", error: error,
+                            context: ["path": item.path, "object": item.sha256])
+            throw error
+        }
+    }
+
+    /// Publishes `current.json`, resolving a concurrent backup by keeping the snapshot with
+    /// the newer `createdAt` (ties keep the remote snapshot). A write is followed by a read
+    /// back, so a racing writer is noticed; up to three attempts are made.
+    private func publishPointer(
+        client: FullBackupWebDAVClient,
+        deviceId: String,
+        devicePath: String,
+        manifest: FullBackupManifest,
+        pointerData: Data,
+        baseSnapshotId: UUID?
+    ) async throws -> FullBackupManifest {
+        let pointerPath = devicePath + "/current.json"
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            if let current = try await fetchCurrentPointer(client: client, deviceId: deviceId),
+               current.snapshotId != manifest.snapshotId,
+               current.snapshotId != baseSnapshotId {
+                let remote = try await fetchManifest(
+                    client: client, deviceId: deviceId, pointer: current
+                )
+                if remote.createdAt >= manifest.createdAt {
+                    AppLogger.sync(
+                        "full backup: concurrent backup conflict; kept newer snapshot \(remote.snapshotId.uuidString)",
+                        level: .notice
+                    )
+                    return remote
+                }
+                AppLogger.sync(
+                    "full backup: concurrent backup conflict; publishing newer snapshot \(manifest.snapshotId.uuidString)",
+                    level: .notice
+                )
+            }
+
+            try await client.putData(pointerData, path: pointerPath)
+            guard let after = try await fetchCurrentPointer(client: client, deviceId: deviceId) else {
+                continue
+            }
+            if after.snapshotId == manifest.snapshotId { return manifest }
+            let remote = try await fetchManifest(client: client, deviceId: deviceId, pointer: after)
+            if remote.createdAt >= manifest.createdAt {
+                AppLogger.sync(
+                    "full backup: concurrent backup won the pointer; kept snapshot \(remote.snapshotId.uuidString)",
+                    level: .notice
+                )
+                return remote
+            }
+            AppLogger.sync(
+                "full backup: pointer overwritten by older snapshot; retrying publish",
+                level: .notice
+            )
+        }
+        throw FullBackupError.manifestChanged
     }
 
     // MARK: - Listing
@@ -622,11 +742,11 @@ actor FullBackupEngine {
     // MARK: - Retention and cleanup
 
     /// Keeps the newest `retentionCount` snapshot manifests for this device plus the
-    /// just-published one. A manifest that cannot be read stops pruning for this run.
+    /// snapshot the server's live pointer currently selects. A manifest that cannot be
+    /// read stops pruning for this run.
     private func pruneSnapshots(
         client: FullBackupWebDAVClient,
-        deviceId: String,
-        currentFile: String
+        deviceId: String
     ) async throws {
         let snapshotsPath = try Self.deviceDirectory(deviceId) + "/snapshots"
         let entries = try await client.list(path: snapshotsPath)
@@ -644,6 +764,8 @@ actor FullBackupEngine {
             manifests.append((file, manifest.createdAt))
         }
         guard manifests.count > retentionCount else { return }
+        let liveCurrent = try await fetchCurrentPointer(client: client, deviceId: deviceId)?.snapshotFile
+        let currentFile = liveCurrent ?? ""
         let sorted = manifests.sorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             if $0.file == currentFile { return true }
@@ -651,23 +773,38 @@ actor FullBackupEngine {
             return $0.file > $1.file
         }
         var keep = Set(sorted.prefix(retentionCount).map(\.file))
-        keep.insert(currentFile)
+        if !currentFile.isEmpty { keep.insert(currentFile) }
         for item in sorted where !keep.contains(item.file) {
+            // A concurrent backup may publish this manifest while pruning scans the
+            // others; never delete the live pointer's snapshot.
+            if let live = try await fetchCurrentPointer(client: client, deviceId: deviceId)?.snapshotFile,
+               live == item.file {
+                continue
+            }
             try await client.delete(path: snapshotsPath + "/" + item.file)
         }
     }
 
     /// Deletes object files no retained snapshot on any device references. Aborts
-    /// without deleting when a manifest cannot be read or an object lacks a usable
-    /// timestamp; objects younger than the grace period are left for an in-flight backup.
+    /// without deleting when a manifest cannot be read, a live pointer's manifest was not
+    /// scanned, a pointer moved during the scan (a concurrent backup), or an object lacks
+    /// a usable timestamp; objects younger than the grace period are left for an in-flight
+    /// backup.
     private func garbageCollectObjects(client: FullBackupWebDAVClient) async throws {
         let deviceEntries = try await client.list(path: FullBackupConstants.devicesDirectory)
         var referenced = Set<String>()
         var sawManifest = false
+        var pointersBefore: [String: String] = [:]
+        var pointerManifests = Set<String>()
+        var scannedManifests = Set<String>()
         for device in deviceEntries where device.isDirectory {
             let deviceId = device.url.lastPathComponent
             guard Self.isSafeDeviceId(deviceId) else { continue }
             let snapshotsPath = FullBackupConstants.devicesDirectory + "/" + deviceId + "/snapshots"
+            if let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) {
+                pointersBefore[deviceId] = pointer.snapshotFile
+                pointerManifests.insert(snapshotsPath + "/" + pointer.snapshotFile)
+            }
             let entries = try await client.list(path: snapshotsPath)
             for entry in entries
             where !entry.isDirectory && Self.isSnapshotManifestName(entry.url.lastPathComponent) {
@@ -685,6 +822,7 @@ actor FullBackupEngine {
                                     context: ["file": file])
                     return
                 }
+                scannedManifests.insert(snapshotsPath + "/" + file)
                 for fileEntry in manifest.files {
                     if let chunks = fileEntry.chunks {
                         for chunk in chunks { referenced.insert(chunk.sha256) }
@@ -695,7 +833,12 @@ actor FullBackupEngine {
                 sawManifest = true
             }
         }
-        guard sawManifest else { return }
+        guard sawManifest, pointerManifests.isSubset(of: scannedManifests) else { return }
+        let pointersAfter = try await pointerFilesByDevice(client: client)
+        guard pointersAfter == pointersBefore else {
+            AppLogger.sync("full backup: cleanup skipped; a device pointer changed during scan", level: .notice)
+            return
+        }
         let objectEntries = try await client.list(path: FullBackupConstants.objectsDirectory)
         let now = Date()
         for entry in objectEntries where !entry.isDirectory {
@@ -705,6 +848,19 @@ actor FullBackupEngine {
                   now.timeIntervalSince(lastModified) >= garbageCollectionGrace else { continue }
             try await client.delete(path: Self.objectPath(name))
         }
+    }
+
+    private func pointerFilesByDevice(client: FullBackupWebDAVClient) async throws -> [String: String] {
+        let deviceEntries = try await client.list(path: FullBackupConstants.devicesDirectory)
+        var pointers: [String: String] = [:]
+        for device in deviceEntries where device.isDirectory {
+            let deviceId = device.url.lastPathComponent
+            guard Self.isSafeDeviceId(deviceId) else { continue }
+            if let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) {
+                pointers[deviceId] = pointer.snapshotFile
+            }
+        }
+        return pointers
     }
 
     private static func parseHTTPDate(_ value: String) -> Date? {
@@ -723,10 +879,10 @@ actor FullBackupEngine {
 
     // MARK: - Remote manifests
 
-    private func fetchCurrentManifest(
+    private func fetchCurrentPointer(
         client: FullBackupWebDAVClient,
         deviceId: String
-    ) async throws -> FullBackupManifest? {
+    ) async throws -> FullBackupDevicePointer? {
         let devicePath = try Self.deviceDirectory(deviceId)
         guard let pointerData = try await client.getData(path: devicePath + "/current.json") else {
             return nil
@@ -744,6 +900,15 @@ actor FullBackupEngine {
         guard Self.isSafeFileName(pointer.snapshotFile) else {
             throw FullBackupError.unsafePath
         }
+        return pointer
+    }
+
+    private func fetchManifest(
+        client: FullBackupWebDAVClient,
+        deviceId: String,
+        pointer: FullBackupDevicePointer
+    ) async throws -> FullBackupManifest {
+        let devicePath = try Self.deviceDirectory(deviceId)
         let snapshotPath = devicePath + "/snapshots/" + pointer.snapshotFile
         guard let manifestData = try await client.getData(path: snapshotPath) else {
             throw FullBackupError.manifestNotFound
@@ -763,6 +928,16 @@ actor FullBackupEngine {
             throw FullBackupError.invalidManifest
         }
         return manifest
+    }
+
+    private func fetchCurrentManifest(
+        client: FullBackupWebDAVClient,
+        deviceId: String
+    ) async throws -> FullBackupManifest? {
+        guard let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) else {
+            return nil
+        }
+        return try await fetchManifest(client: client, deviceId: deviceId, pointer: pointer)
     }
 
     private func remoteObjectHashes(client: FullBackupWebDAVClient) async throws -> Set<String> {

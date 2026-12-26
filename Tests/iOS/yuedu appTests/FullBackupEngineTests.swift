@@ -365,6 +365,152 @@ struct FullBackupEngineTests {
         #expect(server.file(atPath: "/yuedu/full/v2/objects/\(newHash)") != nil)
     }
 
+    @Test("concurrent uploads dedupe objects and stay within the upload limit")
+    func concurrentUploadsDedupeAndRespectLimit() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-concurrent-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(defaults: defaults, domainName: suite)
+        try write("same-content", to: roots.roots.documents.appendingPathComponent("a.txt"))
+        try write("same-content", to: roots.roots.documents.appendingPathComponent("b.txt"))
+        for index in 0..<4 {
+            try write("content-\(index)", to: roots.roots.documents.appendingPathComponent("file-\(index).txt"))
+        }
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-concurrent", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        server.setPutDelay(0.2)
+        let engine = FullBackupEngine(roots: roots.roots, uploadConcurrency: 3)
+        _ = try await engine.backup(connection: connection, device: device, defaultsData: defaultsData)
+
+        #expect(server.maxConcurrentPuts() >= 2)
+        #expect(server.maxConcurrentPuts() <= 3)
+        let objectPuts = server.requestPaths(method: "PUT").filter { $0.contains("/objects/") }
+        #expect(Set(objectPuts).count == objectPuts.count, "each content-addressed object is uploaded once")
+        let sharedHash = FullBackupDigest.sha256Hex(Data("same-content".utf8))
+        #expect(objectPuts.filter { $0.hasSuffix(sharedHash) }.count == 1)
+    }
+
+    @Test("a failed upload cancels siblings and publishes no snapshot or pointer")
+    func failedUploadPublishesNothing() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-failed-upload-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(defaults: defaults, domainName: suite)
+        var hashes: [String] = []
+        for index in 0..<4 {
+            let content = "upload-\(index)"
+            try write(content, to: roots.roots.documents.appendingPathComponent("file-\(index).txt"))
+            hashes.append(FullBackupDigest.sha256Hex(Data(content.utf8)))
+        }
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-failed-upload", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        server.setPutDelay(0.15)
+        for hash in hashes {
+            server.setPutFailure(path: FullBackupEngine.objectPath(hash), status: 500)
+        }
+        let engine = FullBackupEngine(roots: roots.roots, uploadConcurrency: 3)
+        do {
+            _ = try await engine.backup(connection: connection, device: device, defaultsData: defaultsData)
+            Issue.record("backup should fail when an object upload fails")
+        } catch let error as FullBackupError {
+            #expect(error == .server(500))
+        }
+        #expect(server.file(atPath:
+            "/yuedu/full/v2/devices/\(device.deviceId)/current.json") == nil)
+        #expect(!server.filePaths().contains { $0.contains("/snapshots/snapshot-") })
+    }
+
+    @Test("a newer concurrent snapshot wins the pointer conflict and survives retention")
+    func concurrentBackupKeepsNewerSnapshot() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-conflict-newer-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(defaults: defaults, domainName: suite)
+        try write("local", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-conflict", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let fixture = try remoteSnapshotFixture(
+            deviceId: device.deviceId, createdAt: Date(timeIntervalSinceNow: 3600)
+        )
+        server.setPutHook { path in
+            guard path.contains("/objects/") else { return }
+            server.setFile(path: fixture.snapshotPath, data: fixture.snapshotData)
+            server.setFile(path: fixture.pointerPath, data: fixture.pointerData)
+        }
+        let engine = FullBackupEngine(roots: roots.roots, retentionCount: 1, garbageCollectionGrace: 0)
+        let summary = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(summary.snapshotId == fixture.snapshotId)
+        let pointerData = try #require(server.file(atPath: fixture.pointerPath))
+        let pointer = try FullBackupCoding.decoder.decode(FullBackupDevicePointer.self, from: pointerData)
+        #expect(pointer.snapshotId == fixture.snapshotId)
+        #expect(server.file(atPath: fixture.snapshotPath) != nil)
+    }
+
+    @Test("a newer local snapshot replaces an older concurrent snapshot")
+    func concurrentBackupPublishesNewerSnapshot() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-conflict-older-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(defaults: defaults, domainName: suite)
+        try write("local", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-conflict-old", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let fixture = try remoteSnapshotFixture(
+            deviceId: device.deviceId, createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        server.setPutHook { path in
+            guard path.contains("/objects/") else { return }
+            server.setFile(path: fixture.snapshotPath, data: fixture.snapshotData)
+            server.setFile(path: fixture.pointerPath, data: fixture.pointerData)
+        }
+        let engine = FullBackupEngine(roots: roots.roots)
+        let summary = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(summary.snapshotId != fixture.snapshotId)
+        let pointerData = try #require(server.file(atPath: fixture.pointerPath))
+        let pointer = try FullBackupCoding.decoder.decode(FullBackupDevicePointer.self, from: pointerData)
+        #expect(pointer.snapshotId == summary.snapshotId)
+    }
+
     @Test("backup secrets cipher encrypts with a passphrase and rejects the wrong one")
     func secretCipherRoundTrip() throws {
         let material = try FullBackupSecretCipher.makeKeyMaterial(
@@ -502,6 +648,39 @@ struct FullBackupEngineTests {
 
     // MARK: - Fixtures
 
+    private func remoteSnapshotFixture(
+        deviceId: String,
+        createdAt: Date
+    ) throws -> (snapshotId: UUID, snapshotPath: String, snapshotData: Data,
+                 pointerPath: String, pointerData: Data) {
+        let snapshotId = UUID()
+        let snapshotFile = FullBackupEngine.snapshotFileName(snapshotId)
+        let manifest = FullBackupManifest(
+            schemaVersion: FullBackupConstants.schemaVersion,
+            snapshotId: snapshotId,
+            deviceId: deviceId,
+            deviceName: "Concurrent iPhone",
+            appVersion: "3.1.0",
+            appBuild: "24",
+            createdAt: createdAt,
+            files: [],
+            totalBytes: 0
+        )
+        let pointer = FullBackupDevicePointer(
+            schemaVersion: FullBackupConstants.schemaVersion,
+            snapshotId: snapshotId,
+            snapshotFile: snapshotFile
+        )
+        let devicePath = try FullBackupEngine.deviceDirectory(deviceId)
+        return (
+            snapshotId,
+            devicePath + "/snapshots/" + snapshotFile,
+            try FullBackupCoding.encoder.encode(manifest),
+            devicePath + "/current.json",
+            try FullBackupCoding.encoder.encode(pointer)
+        )
+    }
+
     private func makeRoots() throws -> (root: URL, roots: FullBackupLocationRoots) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("full-backup-test-\(UUID().uuidString)", isDirectory: true)
@@ -574,6 +753,26 @@ private final class FullBackupLoopbackServer: @unchecked Sendable {
         state.setFile(path: path, data: data, modified: modified)
     }
 
+    func setPutDelay(_ delay: TimeInterval) {
+        state.setPutDelay(delay)
+    }
+
+    func setPutFailure(path: String, status: Int) {
+        state.setPutFailure(path: path, status: status)
+    }
+
+    func setPutHook(_ hook: (@Sendable (String) -> Void)?) {
+        state.setPutHook(hook)
+    }
+
+    func maxConcurrentPuts() -> Int {
+        state.maxConcurrentPuts()
+    }
+
+    func requestPaths(method: String) -> [String] {
+        state.requestPaths(method: method)
+    }
+
     func file(atPath path: String) -> Data? {
         state.get(path)
     }
@@ -598,6 +797,11 @@ private final class FullBackupServerState: @unchecked Sendable {
     private var directories: Set<String> = ["/"]
     private var files: [String: StoredFile] = [:]
     private var requests: [RequestRecord] = []
+    private var activePuts = 0
+    private var peakActivePuts = 0
+    private var putDelay: TimeInterval = 0
+    private var putFailures: [String: Int] = [:]
+    private var putHook: (@Sendable (String) -> Void)?
 
     static func normalized(_ path: String) -> String {
         var value = path
@@ -623,6 +827,54 @@ private final class FullBackupServerState: @unchecked Sendable {
         return requests.filter { $0.method == method }.count
     }
 
+    func requestPaths(method: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return requests.filter { $0.method == method }.map(\.path)
+    }
+
+    func setPutDelay(_ delay: TimeInterval) {
+        lock.lock(); putDelay = max(0, delay); lock.unlock()
+    }
+
+    var currentPutDelay: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return putDelay
+    }
+
+    func setPutFailure(path: String, status: Int) {
+        lock.lock(); putFailures[Self.normalized(path)] = status; lock.unlock()
+    }
+
+    func setPutHook(_ hook: (@Sendable (String) -> Void)?) {
+        lock.lock(); putHook = hook; lock.unlock()
+    }
+
+    func firePutHook(_ path: String) {
+        lock.lock()
+        let hook = putHook
+        putHook = nil
+        lock.unlock()
+        hook?(path)
+    }
+
+    func beginPut() {
+        lock.lock()
+        activePuts += 1
+        peakActivePuts = max(peakActivePuts, activePuts)
+        lock.unlock()
+    }
+
+    func endPut() {
+        lock.lock()
+        activePuts = max(0, activePuts - 1)
+        lock.unlock()
+    }
+
+    func maxConcurrentPuts() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return peakActivePuts
+    }
+
     func mkcol(_ path: String) -> Int {
         let normalized = Self.normalized(path)
         lock.lock(); defer { lock.unlock() }
@@ -635,6 +887,7 @@ private final class FullBackupServerState: @unchecked Sendable {
     func put(_ path: String, data: Data) -> Int {
         let normalized = Self.normalized(path)
         lock.lock(); defer { lock.unlock() }
+        if let failure = putFailures[normalized] { return failure }
         guard directories.contains(Self.parent(of: normalized)) else { return 409 }
         files[normalized] = StoredFile(data: data, modified: Date())
         return 201
@@ -815,8 +1068,19 @@ private final class FullBackupServerConnection: @unchecked Sendable {
             let status = state.mkcol(path)
             send(status: status, body: Data())
         case "PUT":
-            let status = state.put(path, data: body)
-            send(status: status, body: Data())
+            state.firePutHook(path)
+            state.beginPut()
+            let finish = { [self] in
+                let status = state.put(path, data: body)
+                state.endPut()
+                send(status: status, body: Data())
+            }
+            let delay = state.currentPutDelay
+            if delay > 0 {
+                queue.asyncAfter(deadline: .now() + delay, execute: finish)
+            } else {
+                finish()
+            }
         case "PROPFIND":
             if let xml = state.propfind(path) {
                 send(status: 207, headers: ["Content-Type": "application/xml; charset=utf-8"],
