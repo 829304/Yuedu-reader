@@ -95,6 +95,8 @@ struct ReaderView: View {
     @State var pageTurnVersion: UInt = 0
     @State var showBars = false
     @State var showSettings = false
+    /// What 閱讀設定's preview shows, picked as it opens (`openReaderSettings`).
+    @State private var settingsPreviewPassage: ReaderSettingsPassage?
     @State private var readerSettingsDeferredPresentation =
         DismissalSequencedPresentation<ReaderSettingsDeferredPresentationRoute>()
     @State private var readerStyleImportRoute: ReaderStyleImportRoute?
@@ -1807,7 +1809,9 @@ struct ReaderView: View {
         let pageBars = pageBarsController
         let renderer = epubRenderer
         let readerBookID = bookId
+        let viewModel = readerViewModel
         return ReaderTeardownProbe {
+            viewModel.readerClosed()
             volumeHandler.onPageTurn = nil
             autoReader.usesContinuousScroll = { false }
             autoReader.onAdvancePage = nil
@@ -1942,12 +1946,7 @@ struct ReaderView: View {
                 .animation(DSAnimation.standard, value: readerTheme)
 
             if showsLoadingChrome {
-                VStack {
-                    Spacer()
-                    ProgressView(localized("載入中…"))
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
+                ReaderLoadingIndicator()
                 .readerLoadingChromeTap { toggleReaderChrome() }
                 .transition(accessibilityReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             } else if usesFixedLayoutRenderer, let flEngine = epubRenderer.engine {
@@ -2019,7 +2018,7 @@ struct ReaderView: View {
                     scrollBody
                     if epubRenderer.scrollEngine != nil, !epubRenderer.scrollEngineReady {
                         readerSurfaceBackground
-                            .overlay { ProgressView(localized("載入中…")) }
+                            .overlay { ReaderLoadingIndicator() }
                             .readerLoadingChromeTap { toggleReaderChrome() }
                             .transition(.opacity)
                     }
@@ -2071,12 +2070,7 @@ struct ReaderView: View {
                 .ignoresSafeArea()
                 .transition(.opacity.animation(DSAnimation.standard))
             } else {
-                VStack {
-                    Spacer()
-                    ProgressView(localized("載入中…"))
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
+                ReaderLoadingIndicator()
                 .readerLoadingChromeTap { toggleReaderChrome() }
                 .transition(accessibilityReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
@@ -2162,7 +2156,7 @@ struct ReaderView: View {
                         },
                         onOpenSettings: {
                             withAnimation(DSAnimation.standard) { showAutoReadPanel = false }
-                            showSettings = true
+                            openReaderSettings()
                         },
                         onCollapse: { consumeTapForAutoReadPanel() },
                         onClose: {
@@ -2834,6 +2828,10 @@ struct ReaderView: View {
                         get: { readerTheme },
                         set: { readerTheme = $0 }
                     ),
+                    pageSettings: readerRenderSettings(for: activeReaderDisplayMode),
+                    previewPassage: settingsPreviewPassage.flatMap { passage in
+                        epubRenderer.engine?.chapterText(forSpine: passage.spineIndex).flatMap(passage.words)
+                    },
                     readerSafeTop: effectiveReaderSafeTop,
                     readerSafeBottom: effectiveReaderSafeBottom,
                     pageMarginHUpperBound: pageMarginHUpperBound,
@@ -3268,13 +3266,24 @@ struct ReaderView: View {
         showSettings = false
     }
 
+    private func openReaderSettings() {
+        settingsPreviewPassage = epubRenderer.engine.flatMap { engine in
+            guard usesCoreTextEPUB, let page = currentPageBookmarkRange,
+                  let text = engine.chapterText(forSpine: page.spineIndex) else { return nil }
+            return ReaderSettingsPassage.starting(
+                on: page, of: text, paragraphs: engine.chapterParagraphRanges(forSpine: page.spineIndex),
+                title: chapterTitle(forSpineIndex: page.spineIndex).converted(to: settings.textConversion))
+        }
+        showSettings = true
+    }
+
     /// Runs whatever the quick panel asked for, once its sheet is actually gone.
     private func presentDeferredQuickPanelRoute() {
         guard let route = quickPanelDeferredRoute else { return }
         quickPanelDeferredRoute = nil
         switch route {
         case .settings:
-            showSettings = true
+            openReaderSettings()
         }
     }
 

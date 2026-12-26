@@ -71,13 +71,13 @@ final class BrowserLayoutPageEngine {
     /// The pages' colours are baked at layout and a theme change does not lay out again
     /// (`applyThemeChange`); what it cannot recolour — regex-highlight decorations and a
     /// formula or svg drawn in the theme's text colour — asks for a layout instead.
-    private var appearanceNeedsRelayout = false
+    private(set) var appearanceNeedsRelayout = false
     /// Chapters laid out with a picture drawn in the theme's text colour
     /// (`BrowserExternalRenderRequest.usesThemeTextColor`, `drawsInThemeColors`).
     private var themedEmbedSpines: Set<Int> = []
     private var themeTextColor: PlatformColor
     private var themeBackgroundColor: PlatformColor
-    private var cachedReaderBackgroundImageURL: URL?
+    private var cachedReaderBackgroundKey: ReaderBackgroundKey?
     private var cachedReaderBackgroundImage: PlatformImage?
 
     // MARK: - Per-chapter state
@@ -513,9 +513,13 @@ final class BrowserLayoutPageEngine {
             // sees them; its cascade inputs are the admission configuration's.
             let writingMode = await chapterWritingMode(spineIndex)
             guard isCurrentWork(generation) else { return }
+            // The colours the chapter's text is laid out in, for a theme change to replace: one
+            // that comes before its first page is published has not touched them.
+            var laidOutTextColor = themeTextColor, laidOutBackgroundColor = themeBackgroundColor
             let evaluation = try await chapterEvaluation(for: spineIndex, input: input, writingMode: writingMode,
                                                          admitted: admitted) { bodyInlineStyle in
-                browserConfigInputs(html: html, bodyInlineStyle: bodyInlineStyle, writingMode: writingMode)
+                (laidOutTextColor, laidOutBackgroundColor) = (themeTextColor, themeBackgroundColor)
+                return browserConfigInputs(html: html, bodyInlineStyle: bodyInlineStyle, writingMode: writingMode)
             }
             guard isCurrentWork(generation) else { return }
             await loadBackgroundImages(evaluation.backgroundImageSources, forChapter: spineIndex,
@@ -609,8 +613,8 @@ final class BrowserLayoutPageEngine {
                 textUnits: facts.textUnits,
                 pictureOffsets: facts.pictureOffsets,
                 fontSize: settings.fontSize,
-                themeTextColor: self.themeTextColor,
-                themeBackgroundColor: themeBackgroundColor
+                themeTextColor: laidOutTextColor,
+                themeBackgroundColor: laidOutBackgroundColor
             )
             layout.diagnosticGeneration = generation
             layout.recordLifecycleBytes(nodeCount: facts.nodeCount, boxCount: facts.boxCount)
@@ -1310,11 +1314,25 @@ final class BrowserLayoutPageEngine {
     /// artwork a laid-out page draws for itself, and decoding it per page turn is not
     /// something a loading screen should pay for.
     private func currentReaderBackgroundImage() -> PlatformImage? {
-        let url = settings.readerBackgroundImageURL
-        guard cachedReaderBackgroundImageURL != url else { return cachedReaderBackgroundImage }
-        cachedReaderBackgroundImageURL = url
-        cachedReaderBackgroundImage = url.flatMap { PlatformImage(contentsOfFile: $0.path) }
+        let key = ReaderBackgroundKey(url: settings.readerBackgroundImageURL, pageSize: renderSize,
+                                      scale: settings.displayScale)
+        guard cachedReaderBackgroundKey != key else { return cachedReaderBackgroundImage }
+        cachedReaderBackgroundKey = key
+        cachedReaderBackgroundImage = key.url.flatMap { PlatformImage(contentsOfFile: $0.path) }
+        #if canImport(UIKit)
+        // A photo is kept as imported, and scaling twelve megapixels down took longer than
+        // the rest of the page, for every page and every snapshot of a turn.
+        cachedReaderBackgroundImage = cachedReaderBackgroundImage.map {
+            ReaderPageBackground.fitted($0, toPage: key.pageSize, scale: key.scale)
+        }
+        #endif
         return cachedReaderBackgroundImage
+    }
+
+    private struct ReaderBackgroundKey: Equatable {
+        let url: URL?
+        let pageSize: CGSize
+        let scale: CGFloat
     }
 
     func applyThemeChange(textColor: PlatformColor, backgroundColor: PlatformColor) {
@@ -1386,13 +1404,18 @@ final class BrowserLayoutPageEngine {
         let (spine, local) = localPosition(for: globalPage)
         guard let layout = browserChapters[spine] else { return nil }
         let list = layout.displayList(forPage: local, themeTextColor: themeTextColor, oldThemeColor: layout.themeTextColor)
-        return DisplayListRenderer.render(
-            list,
-            size: renderSize,
-            backgroundColor: themeBackgroundColor,
-            readerBackgroundImage: currentReaderBackgroundImage(),
-            bars: pageBarsProvider?(globalPage)
-        )
+        return SourcePerfTrace.span(
+            "reader.pageSnapshot", "page=\(globalPage) scale=\(settings.displayScale)", thresholdMs: 16
+        ) {
+            DisplayListRenderer.render(
+                list,
+                size: renderSize,
+                scale: settings.displayScale,
+                backgroundColor: themeBackgroundColor,
+                readerBackgroundImage: currentReaderBackgroundImage(),
+                bars: pageBarsProvider?(globalPage)
+            )
+        }
     }
     #endif
 
@@ -2248,4 +2271,6 @@ extension BrowserLayoutPageEngine {
 
 #if canImport(UIKit)
 extension BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProviding, PageBarsProviding {}
+#else
+extension BrowserLayoutPageEngine: StablePositionResolving, PagePositionWalking {}
 #endif

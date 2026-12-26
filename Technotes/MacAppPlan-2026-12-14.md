@@ -54,7 +54,7 @@
   - 樣式是 fnmatch，`*` 不跨 `/`（`Core/AI/*` 只抓那一層），所以每一層巢狀要一個樣式；`**` 和不帶 `*` 的資料夾路徑都不生效。
 - **閱讀頁**：一個 `NSView` 畫共用 CoreText 引擎算好的頁面（與 iOS 同一份 `CoreTextPaginator`／BrowserLayout 結果），閱讀位置仍是 `(spineIndex, charOffset)`。先做單頁／雙頁並排與捲動；翻頁效果之後再加。
 - **Mac 介面**：`NavigationSplitView` 側欄（書架、資源庫、探索、搜尋、RSS、書源），設定用 `Settings` scene，選單列 `.commands`（翻頁、目錄、字級），閱讀開在獨立視窗（`WindowGroup(for:)`），鍵盤與觸控板翻頁。
-- **上架**：同 bundle id 可做 Universal Purchase，讓 Pro 訂閱共用；上架前再決定。
+- **上架**：同 bundle id 可做 Universal Purchase，讓 Pro 訂閱共用；上架前再決定。不經 App Store 的 DMG 版從 iCloud 讀 Pro（2026-12-25 那則）。
 
 ## 階段
 
@@ -168,6 +168,55 @@
   - `-mac-import-book` 改走同一個匯入函式。
   - 審查（1 輪）：沒有擋上線的。5 條建議修了 4 條：書卡只留一個點擊手勢，修飾鍵和第二下點擊都從這次點擊的事件讀（單擊和雙擊兩個手勢並存時，單擊要等雙擊時間過去，那時按著的鍵不一定是點的時候按的）；選取的書每次只算一次，所有書的選單共用；匯入前確認是一般檔案（叫做 .epub 的資料夾會被整個複製進來才發現不是書）；VoiceOver 每本書多一個「選取／取消選取」動作（等於 ⌘-點選）。沒修的：一次刪很多本時每本各寫一次書架檔（`BookStore.delete` 一次一本，iOS 的批次刪除也一樣），要在共用的書架加批次刪除，之後一起做。
   - 實測（Mac，App 在背景開）：選著分組「中文」時匯入一本 EPUB，匯入成功、視窗回到全部類型、新書的視窗打開；匯入一個 .txt，提示列出「notes.txt：此格式暫不支援匯入」；匯入一個叫 Box.epub 的資料夾，提示列出「Box.epub：此格式暫不支援匯入」、書架沒有多書；每本書底下都有 •••，「檔案」選單有「新增分組… ⌘N」（沒選書時停用）。**還沒實際點過**（要螢幕操作權限）：點選、⌘-點選、⇧-點選、雙擊開書、⌘A、Esc、Delete、Return 開多本、VoiceOver 的選取動作、••• 和右鍵選單的每一項、新增分組的輸入框、拖書到分組、分組改名和解散、從 Finder 拖檔案進來、拖曳時的框線。
+- 2026-12-25：外殼第 2 批，閱讀視窗（`Technotes/MacLayout-2026-12-16.md` §8）：
+  - 頁面畫到視窗最上緣，工具列疊在頁面的上邊距裡，所以藏起來和出現都不會重新排版。剛打開書時工具列在，翻第一頁後和視窗按鈕一起淡出；指標移到頂端、打開目錄或外觀面板、開著 VoiceOver 時會在。全螢幕交給系統（`windowToolbarFullScreenVisibility(.onHover)`，macOS 15 起）。macOS 14 沒有這兩個 API：書名留在視窗標題的位置，全螢幕時工具列一直都在。
+  - 標題列沒有公開的取得方式，`MacReaderToolbar` 從關閉按鈕往上找；找到的 view 如果也包著頁面就不動它，並記一筆錯誤。
+  - 雙頁：iPad 的同一條規則（`ReaderSpreadPolicy`、`ReaderSpreadPairing`），一次翻一對；一章的第一頁一定是一對的開頭。Mac 預設開（iOS 預設單頁），新的書視窗預設 1100×760，放得下兩頁。
+  - 外觀面板：字體大小、閱讀背景（iOS 的四種，黑色就是深色模式，跟著 Mac 的深淺色走的規則也一樣）、雙頁。每個開著的書視窗一起變。⌘+、⌘=、⌘-、⌘0。
+  - 書自己指定整頁底色時（例如 Gutenberg 的 EPUB 寫死白底黑字），照 iOS 保留書的底色；頁面四周、頁碼和工具列跟著書的底色，不跟閱讀背景，不然黑色背景下頁碼會看不見。
+  - Mac 的內文字級從 19 改成和 iOS 一樣的 18，⌘0 才有唯一的「實際大小」。
+  - 搬到兩邊共用（iOS 行為不變）：`ReaderTheme` 和 `ReaderMode`、`ReaderFontSizeSetting`、`ReaderSpreadPolicy`、翻一對頁的規則、`ReaderBarModelResolver`、`ReaderBarStyleResolver`、`ReaderOverlayContent`、`ReaderOverlayPresentation`、`ReaderCustomBackground`。Mac 沒有測試 target，共用規則的測試在 iOS 的 `ReaderSharedRulesTests`。
+  - Debug 參數 `-mac-check-steps "<步驟>,…"`：開著的書照步驟翻頁、換背景、改字級、改視窗大小、開面板、記錄和截圖（步驟列在 `MacReaderChecks.swift`）。
+  - 審查（1 輪）：沒有擋上線的，5 條建議都修了。頁面還沒排完時往後翻，先把還沒看到的那一頁顯示出來，不跳過（單頁和雙頁都是；剛跳到的章節、剛打開的書也算還沒看到）；排版途中換閱讀背景，文字會跟著換色（在共用的引擎修，iOS 同樣受惠，測試是 `themeChangeDuringLayoutRecoloursTheChapter`）；選閱讀背景時一併存下深淺色和跟隨裝置的設定；指標移到另一本書的視窗時，原本那個視窗的工具列會收起來；頁尾測試不再受地區設定影響。
+  - 實測（Mac，App 在背景開，橫排和直排的書）：雙頁和單頁來回切、跨章往前往後翻、四種閱讀背景、改字級後再縮放視窗、窄視窗回到單頁、工具列藏起來和出現、兩個彈出框、⌘=、VoiceOver 的下一頁動作。
+  - 補測（同一天，螢幕解鎖後，用真的滑鼠）：⌘+、⌘=、⌘-、⌘0、⌘T；點頁面翻頁（直排書左右相反）；工具列按鈕、外觀面板（放大、護眼綠和黑色、雙頁開關）、目錄選章節；拖動視窗；兩本書並排時工具列各自收起；全螢幕進出、翻頁、工具列和面板，離開後位置不變。找到並修好 4 個：
+    - 在標題列的範圍按下時，AppKit 把按下拿去移動視窗，只把放開交給頁面，所以拖一下視窗就翻一頁。現在按下和放開都在頁面上才翻，頂端工具列那一條不翻頁。
+    - 點頁面關掉面板時，同一下點擊也翻了頁。用事件的時間認出是同一下。
+    - 綠色按鈕的選單是系統另一個程式畫的，指標移上去時工具列先收了起來。改成看蓋在上面的視窗的層級。
+    - 目錄面板的清單是白底，在白色頁面上看不出邊界。拿掉清單的底，露出面板自己的材質。
+  - 方向鍵也按過：→ 往後翻、← 往前翻（橫排書）。
+  - 沒處理：
+    - 綠色按鈕的選單開著時點頁面，選單會關，也會翻一頁。
+    - 從綠色按鈕的選單直接移到別的視窗，選單關了以後工具列還留著，指標再回到頁面才會重新判斷（審查指出，沒有實測）。
+    - 別的程式的置頂視窗（例如子母畫面）蓋在工具列上時，指標移進去，工具列也會留著（同上）。
+- 2026-12-25：外殼第 3 批，書籤、筆記、書內搜尋（`Technotes/MacLayout-2026-12-16.md` §8）。在雲端做，建置和實測都在 GitHub 的雲端 Mac 上：
+  - 工具列左邊三個彈出框：目錄、書籤、筆記（畫線和筆記在同一份清單），右邊外觀、書內搜尋，和這一頁的書籤開關。同一時間只開一個（`MacReaderSession.openPanel`）。
+  - 書籤：⌘D 或工具列。雙頁時整個畫面算一頁，兩頁任何一邊有書籤都算有，再按一次兩邊的都移除。頁面右上角掛 iOS 的緞帶，工具列收起來才出現：工具列在的時候會壓到書名或按鈕，那時看工具列上填滿的書籤按鈕。
+  - 選字：在字上拖曳，⇧-點選延伸，點一下取消。點一下在 Mac 是翻頁（字上也是），所以沒有點兩下選詞；按右鍵選指標下的詞。選取可以跨雙頁的兩頁，不能跨章。
+  - 右鍵選單：重點 ▸（五色、底線）、筆記、複製、查字典（系統字典，20 字以內）、搜尋書籍、刪除標註。點一下畫過線的字也會選起來並打開選單。複製時每段一行，圖片的佔位字元拿掉。
+  - 筆記：在字旁邊的彈出框裡寫，關掉就存，沒有「完成」。還沒畫線的字先畫黃色（和 iOS 一樣）。刪除有筆記的標註先問 iOS 那句。
+  - 書內搜尋：iOS 的 `ReaderBookSearchSession`，直接從書檔讀每一章。⌘F、⌘G、⇧⌘G；選了結果後右下角有 ‹ n／m › ✕，Esc 結束。最近搜尋每本書各記各的，和 iOS 同一個鍵。
+  - 返回：從目錄、書籤、筆記、搜尋跳走後，左下角出現「返回」，翻三次頁後收起，⌘[ 仍然能用。連續按會一路往回走。同一次搜尋裡換結果只記一次。
+  - 選單列：書視窗把能用的項目算成一個值（`MacReaderMenuState`）用 `focusedSceneValue` 交出去。SwiftUI 只在選單打開、或收到真的鍵盤按鍵時才更新選單項目，程式自己造的按鍵事件不算；一開始用假按鍵測，誤以為 ⌘D 壞了。之後測快捷鍵一律用 `type:` 步驟（由 `scripts/mac_check.sh` 按真的鍵盤）。
+  - 搬到兩邊共用（iOS 行為不變）：畫線、底線、筆記圓圈的規則和畫法收進 `AnnotationRenderer`，iOS 的兩個 overlay 和 Mac 的 `MacReaderMarksView` 都用它；`NoteMarkerGeometry`、`ReaderMarkColor.searchHit`、書內搜尋的錯誤文字；`ChapterTextSource`、`AISourceSnapshot`、`ReaderAISourceIdentity` 拆檔，Mac 不用的部分留在 iOS。
+  - 寫筆記要 Pro，見下一則（這批剛完成時是開放給所有人）。
+  - 雲端 Mac：`.github/workflows/mac.yml` 在推到 `claude/**` 時建置 Mac 版，再用 `scripts/mac_check.sh` 開真的 App 照步驟操作、截圖（`MacReaderChecks.swift` 多了滑鼠、選單、快捷鍵、搜尋、筆記的步驟）。`.github/workflows/ios-tests.yml` 在 `Modules/` 或 iOS 測試有改時跑 14 組相關的 iOS 測試。
+  - 實測（雲端 Mac，macOS 27，真的 App，橫排 Gutenberg 和直排書各一本；快捷鍵用真的鍵盤，滑鼠事件是 App 自己送的，沒有用真的指標）：拖曳選字、右鍵選詞、⌘C、五色中的黃和綠、底線、寫筆記、改完重開還在、刪除筆記的兩個答案、點畫過線的字開選單、書籤（⌘D、工具列、清單點選、⇧⌘D）、目錄（⌘T）、⌘F 開關、⌘G／⇧⌘G（搜尋框開著時也行）、‹ › ✕、Esc、「返回」按鈕和 ⌘[、沒有結果、切到別的 App 再回來。
+  - 沒有實測：查字典、⇧-點選延伸、跨兩頁拖曳、正則搜尋、VoiceOver、全螢幕、macOS 14–26、大本的書。
+  - iOS：共用的部分跑了 14 組共 151 個測試，全部通過；沒有跑整套，也沒有開 iPhone 畫面看。
+- 2026-12-25：Mac 筆記和 iPhone 用同一套 Pro 規則（維護者：「全端統一」）。
+  - 規則是 iOS 的 `ReaderPremiumVisibilityPolicy.allowsParagraphNoteEditing`：沒有 Pro 時，寫過的筆記照樣能打開來讀，不能新增或修改；畫線、書籤、搜尋不鎖，刪除標註和筆記也不鎖。右鍵選單的「筆記」加鎖頭，按了出現 `MacProSheet`（到哪裡買、怎麼解鎖、最近一次檢查的結果）。
+  - DMG（Developer ID）發行沒有 App 內購買，也沒有「使用 Apple 登入」（[Apple 的對照表](https://developer.apple.com/help/account/reference/supported-capabilities-macos/)），所以 Mac 不賣 Pro，改讀 iOS 版寫在使用者 iCloud 裡的 Pro 紀錄（`SubscriptionICloudMirror`，只讀不寫）。`MacProStatus` 在打開 App、切回 App、換 iCloud 帳號、按「重新檢查」時讀；讀不到就沿用上次的結果到到期為止，沒登入 iCloud 或那個 iCloud 沒有紀錄就算沒有 Pro。
+  - 認不出來的人：Mac 和 iPhone 用不同 iCloud 的人，和只有閱讀帳號有 Pro 的人。月訂閱續訂後，要先開一次 iOS 版，iCloud 裡的到期日才會更新。要補就做閱讀帳號登入（Gateway 的 email 登入不需要 Firebase SDK）。
+  - 簽章：發行用 `Targets/YueduMac/YueduMac-DeveloperID.entitlements`（`YUEDU_MAC_ENTITLEMENTS`），要有含 iCloud 容器的 Developer ID 描述檔。平常的 ad-hoc 建置不能帶 iCloud 權限（帶了打不開），所以**那種版本裡沒有人有 Pro**；Debug 用 `-mac-check-pro YES` 代替。
+  - macOS 27 的選單預設不顯示符號圖示，鎖頭和「重點」裡的顏色圓點要設 `preferredImageVisibility`。
+  - 實測（雲端 Mac，macOS 27）：沒有 Pro 時新增筆記會出現說明、不會先畫線；有 Pro 後說明自己關掉、可以寫；再變成沒有 Pro 時筆記只能讀、改不了。
+  - **沒有實測**：真的從 iCloud 讀到 Pro。要用發行的簽章，在登入 iCloud、有 Pro 的 Mac 上試過才能發行。
+- 2026-12-25：App 圖示。`Targets/YueduMac/AppIcon.icon`，Icon Composer 的分層檔，用 Icon Composer 打得開、改得動；`xcconfig/YueduMac.xcconfig` 指定它。
+  - 照 iPhone 圖示描成向量，分三層：書封、書頁、書籤。原圖畫死的厚度、陰影和亮邊交給系統的 Liquid Glass 畫；書頁和書封下緣的深色邊、書脊的線留在圖裡，因為 macOS 26 和更早的系統畫出來的邊比較淡，沒有這些線，淺色的書會糊進白底。
+  - 淺色是白底、深色是黑底，和 iPhone 一樣。透明和染色樣式由系統從同一個檔產生。
+  - macOS 14、15 不認得分層檔，Xcode 建置時自動產生 `AppIcon.icns`。`ASSETCATALOG_COMPILER_STANDALONE_ICON_BEHAVIOR = all` 讓它帶到 1024 px，不然最大只有 256 px。
+  - 雲端 Mac 上看過 macOS 15、26、27 的系統實際畫出來的圖示。macOS 14 沒看過（GitHub 已經沒有那個系統的機器）。
 
 ## 新引擎頁面層怎麼進 Mac（2026-12-14 定案）
 

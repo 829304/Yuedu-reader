@@ -3015,6 +3015,7 @@ struct BookshelfAddToGroupSheet: View {
                                     .foregroundStyle(DSColor.textSecondary)
                             }
                         }
+                        .labeledContentStyle(.trailingValue)
                     }
                 }
             } header: {

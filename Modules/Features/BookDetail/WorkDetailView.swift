@@ -98,6 +98,13 @@ struct WorkDetailView: View {
     /// Set when a list's series page opened the page (`ListedSeriesPage`): the series the book
     /// belongs to, named on the hero as a shelf copy's is, and the way back to its page.
     let listedSeries: WorkDetailListedSeries?
+    /// The tab's path, when this page was itself pushed onto it by value: its reader joins it.
+    /// Handed over by that destination and never inherited: a page pushed by item under a path
+    /// loses its place when the path grows (guardrail 11 of
+    /// Technotes/iOS17SearchWatchdogPostmortem.md).
+    let readerStack: DetailReaderStack?
+    /// This opening of the page (`DetailReaderStack.push`).
+    @State private var readerPage: DetailReaderPage?
     @EnvironmentObject private var store: BookStore
     @Environment(\.appDependencies) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
@@ -154,8 +161,9 @@ struct WorkDetailView: View {
 
     init(route: WorkDetailRoute, onRemoveFromShelf: (() -> Void)? = nil, readerContext: WorkDetailReaderContext? = nil,
          searchResults: [SourceItemKey: SearchBook] = [:], searchVersions: [WorkDetailRoute] = [],
-         listedSeries: WorkDetailListedSeries? = nil) {
+         listedSeries: WorkDetailListedSeries? = nil, readerStack: DetailReaderStack? = nil) {
         self.route = route
+        self.readerStack = readerStack
         self.listedSeries = listedSeries
         self.onRemoveFromShelf = onRemoveFromShelf
         self.readerContext = readerContext
@@ -210,6 +218,9 @@ struct WorkDetailView: View {
             .task(id: selected?.nodeKey) { await prepare(selected) }
             .task(id: openSearch) {
                 guard let openSearch else { return }
+                // The page searches by itself once: not with a library still unread.
+                await BookSourceStore.shared.waitUntilLoaded()
+                guard !Task.isCancelled else { return }
                 findSources(onOpen: true, keepsVersions: openSearch == .versions)
             }
             .task(id: tocLoad) {
@@ -277,7 +288,8 @@ struct WorkDetailView: View {
                 onlineEntry(of: version, book: book),
                 shelfCopyId: version.shelfCopyID,
                 onRemoveFromShelf: { leftShelf(version) },
-                workVersions: versionChoice(version)
+                workVersions: versionChoice(version),
+                readerStack: readerStack
             )
             .environmentObject(store)
             // Never the shelf's card coordinator: closing a reader onto a pushed page through
@@ -337,10 +349,10 @@ struct WorkDetailView: View {
                 BookDetailInfoSection(items: infoItems)
             }
         }
+        .onAppear { readerStack?.pageAppeared($readerPage) }
         .onChange(of: pushed) { previous, current in
-            // Back from a reader, by its close button or a swipe: offer what was read to the shelf.
-            guard current == nil, let previous, let id = readCopyID(previous) else { return }
-            shelvePrompt = ReaderShelvePrompt.copy(id, in: store)
+            guard current == nil, let previous else { return }
+            offerToShelve(readCopyID(previous))
         }
         // A source copy whose work is already on the shelf joins that book (one book per work,
         // `ShelfWorkService.shelveReadCopy`); every other copy just goes on the shelf.
@@ -502,7 +514,7 @@ struct WorkDetailView: View {
             await ReadingChapterPlace(store: store, positionStore: dependencies.readingPositionStore)
                 .open(atChapter: chapter.index, bookId: bookID)
             if opensAudiobookPlayer(bookID) { return }
-            pushed = .reader(bookID, target.fragment == nil ? nil : target)
+            pushReader(bookID, at: target.fragment == nil ? nil : target)
         }
     }
 
@@ -928,7 +940,7 @@ struct WorkDetailView: View {
 
     /// How the automatic search stands: 「搜尋來源配置中…」, 「找到 2 個來源」, nothing yet.
     private var searchStatus: String {
-        finder.state.findSourcesValue(added: versions.count - listed.count, versionsLoaded: versionsLoaded,
+        libraryIsUnread ? localized("無法讀取來源配置資料") : finder.state.findSourcesValue(added: versions.count - listed.count, versionsLoaded: versionsLoaded,
                                       hasReadable: WorkVersions.primary(in: versions) != nil)
     }
 
@@ -971,6 +983,9 @@ struct WorkDetailView: View {
             work: other)
     }
 
+    /// The search asked for did not start: the source library cannot be read.
+    @State private var libraryIsUnread = false
+
     private func findSources() { findSources(onOpen: false, keepsVersions: finder.keepsVersions) }
 
     private func findSources(onOpen: Bool, keepsVersions: Bool = true) {
@@ -981,6 +996,16 @@ struct WorkDetailView: View {
         if onOpen {
             finder.findOnOpen(route, sources: BookSourceStore.shared.sources, keepsVersions: keepsVersions)
         } else {
+            guard BookSourceStore.shared.ensureLoaded() else {
+                libraryIsUnread = true
+                BookSourceStore.shared.whenLoaded { _ in
+                    guard libraryIsUnread else { return }
+                    findSources(onOpen: false, keepsVersions: keepsVersions)
+                }
+                BookSourceStore.shared.whenRead { _ in }
+                return
+            }
+            libraryIsUnread = false
             finder.find(route, sources: BookSourceStore.shared.sources, keepsVersions: keepsVersions)
         }
     }
@@ -1244,7 +1269,11 @@ struct WorkDetailView: View {
                 openCopy(book.id)
                 return
             }
-            pushed = .aozoraReader(work)
+            if let readerStack {
+                readerStack.push(.aozora(work), from: readerPage) { offerToShelve(readCopyID(.aozoraReader(work))) }
+            } else {
+                pushed = .aozoraReader(work)
+            }
         case .gutenberg:
             if let book = shelfCopy(of: version) {
                 openCopy(book.id)
@@ -1291,7 +1320,21 @@ struct WorkDetailView: View {
             return
         }
         if opensAudiobookPlayer(id) { return }
-        pushed = .reader(id)
+        pushReader(id)
+    }
+
+    private func pushReader(_ id: UUID, at target: ReaderTOCTarget? = nil) {
+        if let readerStack {
+            readerStack.push(.book(id, target), from: readerPage) { offerToShelve(id) }
+        } else {
+            pushed = .reader(id, target)
+        }
+    }
+
+    /// Back from a reader, by its close button or a swipe: offer what was read to the shelf.
+    private func offerToShelve(_ id: UUID?) {
+        guard let id else { return }
+        shelvePrompt = ReaderShelvePrompt.copy(id, in: store)
     }
 
     /// An audiobook's player grows out of the now-playing bar, as Apple Books opens one, rather

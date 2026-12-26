@@ -348,7 +348,7 @@ final class ReaderViewModel: ObservableObject {
     func loadOtherOrigins(
         book: ReadingBook,
         currentSourceId: UUID?,
-        enabledSources: [BookSource],
+        enabledSources: [BookSource]? = nil,
         store: BookStore,
         forceRefresh: Bool = false,
         readingChapter: ChangeSourceTarget.ReadingChapter? = nil
@@ -417,6 +417,32 @@ final class ReaderViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.finishSourceSwitch()
         }
+    }
+
+    /// What to do once the source library is read, for a reader still open then. Held here, not by
+    /// the wait, so that closing the reader (`readerClosed`) lets go of it: the wait can last as
+    /// long as the library's file cannot be read.
+    private var afterSourcesRead: (() -> Void)?
+
+    func whenSourcesRead(_ work: @escaping () -> Void) {
+        afterSourcesRead = work
+        Task { @MainActor [weak self] in
+            await BookSourceStore.shared.waitUntilLoaded()
+            let work = self?.afterSourcesRead
+            self?.afterSourcesRead = nil
+            work?()
+        }
+    }
+
+    /// The reader has left for good: no source is switched for it any more.
+    ///
+    /// Publishes nothing: `ReaderTeardownProbe` calls this while SwiftUI takes the reader's views
+    /// down, and a `@Published` written then crashed iOS 17 on every close (overlapping access).
+    func readerClosed() {
+        afterSourcesRead = nil
+        changeSourceSwitchTask?.cancel()
+        changeSourceSwitchTask = nil
+        changeSource.cancelWork()
     }
 
     /// 自動換源 (Legado `autoChangeSource`): which origin it switches to is only known once one

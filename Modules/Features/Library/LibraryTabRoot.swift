@@ -84,7 +84,9 @@ struct LibraryTabRoot: View {
                 .rootTabTitleScrollAnchor()
             }
             .overlay {
-                if !trimmedQuery.isEmpty && matchingSources.isEmpty {
+                if !trimmedQuery.isEmpty && sourceStore.isUnread {
+                    unreadSources
+                } else if !trimmedQuery.isEmpty && matchingSources.isEmpty {
                     UnavailableSearchView(text: trimmedQuery)
                 }
             }
@@ -114,6 +116,7 @@ struct LibraryTabRoot: View {
             .exploreRouteDestinations(openBrowser: { browserEntry = BrowserEntryPresentation(entry: $0) })
             .remoteLibraryDestinations()
             .publicLibraryDestinations()
+            .detailReaderDestinations()
             .navigationDestination(isPresented: $showsRemoteLibrarySettings) {
                 RemoteLibrarySettingsView()
             }
@@ -141,6 +144,7 @@ struct LibraryTabRoot: View {
             .environmentObject(store)
         }
         .environment(\.openPublicLibraryBooks, .onto($path))
+        .detailReaders(on: $path)
         .environment(\.explorePush, .onto($path, store: store))
         // A source's discover page and a module's page searched from their own corner (2026-11-26).
         .environment(\.offersPageSearch, true)
@@ -242,9 +246,15 @@ struct LibraryTabRoot: View {
         return false
     }
 
+    private var unreadSources: some View {
+        BookSourceLibraryUnreadView { sourceStore.whenRead { _ in } }
+    }
+
     @ViewBuilder
     private var sourcesSection: some View {
-        if !exploreSources.isEmpty {
+        if sourceStore.isUnread {
+            unreadSources
+        } else if !exploreSources.isEmpty {
             LibrarySection(localized("來源配置"), isLazy: !Self.groupsLaidOutAtOnce) {
                 NavigationLink(value: ExploreNavigationRoute.sourceManager) {
                     LibrarySectionAccessoryLabel()

@@ -1,6 +1,8 @@
 import Combine
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import yuedu_app
 
 /// 書源管理's derived state: pages, the page-scoped selection, header counts and rows.
@@ -33,11 +35,92 @@ struct BookSourceManagementModelTests {
         model.toggleSelection(harness.okA.id)
         model.filter = .contentError
         #expect(model.selectedIDs.isEmpty)
-        model.invertSelection()
+        model.toggleSelectAll()
         #expect(model.selectedIDs == [harness.contentA.id])
 
         model.toggleSelectAll()
         #expect(model.selectedIDs.isEmpty)
+    }
+
+    @Test("selecting anything enters 選取 mode, and leaving it clears the selection")
+    func selectionLivesInSelectingMode() async throws {
+        let harness = try await Harness()
+        defer { harness.remove() }
+        let model = harness.model
+        #expect(!model.isSelecting)
+
+        // A row's 選取此來源配置 and a group's 選擇該分組, outside the mode.
+        model.toggleSelection(harness.okA.id)
+        #expect(model.isSelecting)
+        model.endSelecting()
+        #expect(!model.isSelecting)
+        #expect(model.selectedIDs.isEmpty)
+        #expect(model.pageSelectedCount == 0)
+        model.select([harness.okA.id, harness.fetchA.id])
+        #expect(model.isSelecting)
+
+        // Deselecting the last one stays in the mode, as 書架 does.
+        model.deselect([harness.okA.id, harness.fetchA.id])
+        #expect(model.isSelecting)
+
+        // The empty page has no 選取 to leave.
+        model.toggleSelectAll()
+        harness.store.delete(ids: model.selectedIDs)
+        let deadline = Date().addingTimeInterval(5)
+        while model.isSelecting, Date() < deadline { await Task.yield() }
+        #expect(!model.isSelecting)
+        #expect(model.counts.total == 0)
+    }
+
+    @Test("the list's own selection follows the model's, for sources only")
+    func hostedListFollowsTheSelection() throws {
+        var selected: Set<Int> = [1]
+        let list = HostedCollectionListController<Int, Text>(
+            row: { Text("\($0)") }, showsSeparator: { _ in true })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = list
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func update(_ version: Int, selecting: Bool) {
+            list.setSelection(selecting ? HostedCollectionListSelection(
+                canSelect: { $0 != 0 }, isSelected: { selected.contains($0) },
+                setSelected: { item, on in if on { selected.insert(item) } else { selected.remove(item) } }) : nil)
+            list.update(
+                items: [0, 1, 2], contentVersion: version, animated: false, row: { Text("\($0)") },
+                showsSeparator: { _ in true }, usesSystemMargins: { _ in false }, drawsCellSurface: { _ in false })
+            window.layoutIfNeeded()
+        }
+        func chosen() -> Set<Int> { Set((list.collectionView.indexPathsForSelectedItems ?? []).map(\.item)) }
+        let view = try #require(list.collectionView)
+
+        update(1, selecting: true)
+        #expect(chosen() == [1])
+        #expect(!list.collectionView(view, shouldSelectItemAt: IndexPath(item: 0, section: 0)))
+        #expect(list.collectionView(view, shouldBeginMultipleSelectionInteractionAt: IndexPath(item: 1, section: 0)))
+        list.collectionView(view, didSelectItemAt: IndexPath(item: 2, section: 0))
+        #expect(selected == [1, 2])
+        update(2, selecting: true)
+        #expect(chosen() == [1, 2])
+
+        selected = []
+        update(3, selecting: false)
+        #expect(chosen().isEmpty)
+        #expect(!list.collectionView(view, shouldSelectItemAt: IndexPath(item: 1, section: 0)))
+    }
+
+    @Test("each card is a section named by the row that starts it, and one run is one section")
+    func hostedListCards() {
+        func sections(_ items: [Int], startsCard: ((Int) -> Bool)?) -> [Int] {
+            let list = HostedCollectionListController<Int, Text>(
+                row: { Text("\($0)") }, showsSeparator: { _ in true }, startsCard: startsCard)
+            list.update(
+                items: items, contentVersion: 0, animated: false, row: { Text("\($0)") },
+                showsSeparator: { _ in true }, usesSystemMargins: { _ in false }, drawsCellSurface: { _ in false })
+            return (0..<list.collectionView.numberOfSections).map(list.collectionView.numberOfItems(inSection:))
+        }
+        #expect(sections([0, 10, 11, 12, 20, 21], startsCard: { $0 % 10 == 0 }) == [1, 3, 2])
+        #expect(sections([1, 2, 3], startsCard: { $0 % 10 == 0 }) == [3])
+        #expect(sections([0, 10, 11], startsCard: nil) == [3])
     }
 
     @Test("searching narrows the count without dropping the selection")
@@ -52,6 +135,13 @@ struct BookSourceManagementModelTests {
         #expect(model.pageCount == 1)
         #expect(model.pageSelectedCount == 1)
         #expect(model.selectedIDs.count == 2)
+
+        // 全不選 and 全選 act on what the search shows, never on what it hides.
+        #expect(model.isPageFullySelected)
+        model.toggleSelectAll()
+        #expect(model.selectedIDs == [harness.fetchA.id])
+        model.toggleSelectAll()
+        #expect(model.selectedIDs == [harness.okA.id, harness.fetchA.id])
 
         model.searchText = ""
         #expect(model.pageCount == 6)
@@ -91,8 +181,8 @@ struct BookSourceManagementModelTests {
         let f = Self.source("己", group: "漫畫")
         let harness = try await Harness(sources: [a, b, c, d, e, f], validates: false)
         defer { harness.remove() }
-        harness.store.pinToTop(id: e.id)
-        harness.store.pinToBottom(id: f.id)
+        try harness.store.pinToTop(id: e.id)
+        try harness.store.pinToBottom(id: f.id)
         await Self.mainQueueTurn()
         let model = harness.model
 
@@ -174,7 +264,7 @@ struct BookSourceManagementModelTests {
         #expect(model.group("都市")?.sourceIDs == [a.id, b.id, e.id])
 
         // 置頂 lists a source once, in 置頂組, under its bare id.
-        harness.store.pinToTop(id: a.id)
+        try harness.store.pinToTop(id: a.id)
         await Self.mainQueueTurn()
         #expect(Array(model.items.prefix(3))
             == [.header, .group(BookSourceRowGroup.topPinnedID), .source(a.id)])
@@ -265,7 +355,7 @@ struct BookSourceManagementModelTests {
                 .appendingPathComponent("BookSourceManagementModel-\(UUID().uuidString)")
             defaultsSuite = "BookSourceManagementModelTests.\(UUID().uuidString)"
             store = BookSourceStore(directory: directory)
-            store.replaceSourcesFromSync(sources ?? [okA, okB, fetchA, fetchB, contentA, okC])
+            store.replaceSourcesAndSave(sources ?? [okA, okB, fetchA, fetchB, contentA, okC])
             fetcher = ScriptedHealthFetcher(
                 fetchFailures: [fetchA.bookSourceUrl, fetchB.bookSourceUrl],
                 contentFailures: [contentA.bookSourceUrl]
