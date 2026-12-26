@@ -1825,13 +1825,6 @@ class GlobalSettings {
         didSet { UserDefaults.standard.set(autoChangeSource, forKey: "yd_auto_change_source") }
     }
 
-    /// WebDAV 自動同步 (feedback #217): restore a newer backup from another device on the way
-    /// to the foreground, back up on the way to the background (`WebDAVAutoSync`). Off until
-    /// turned on: a WebDAV restore replaces this device's data.
-    var webDAVAutoSync: Bool {
-        didSet { UserDefaults.standard.set(webDAVAutoSync, forKey: "yd_webdav_auto_sync") }
-    }
-
     // MARK: - TTS Settings
 
     static let ttsPreSynthesisConcurrencyRange = 1...8
@@ -2517,7 +2510,6 @@ class GlobalSettings {
             (UserDefaults.standard.object(forKey: "yd_change_source_load_word_count") as? Bool) ?? false
         autoChangeSource =
             (UserDefaults.standard.object(forKey: "yd_auto_change_source") as? Bool) ?? true
-        webDAVAutoSync = UserDefaults.standard.bool(forKey: "yd_webdav_auto_sync")
         edgeTtsVoiceID = UserDefaults.standard.string(forKey: "yd_edge_tts_voice_id") ?? EdgeTTSVoice.defaultVoice.id
         httpTtsUrlTemplate = UserDefaults.standard.string(forKey: "yd_http_tts_url_template") ?? ""
         httpTtsHeaders = Self.loadTTSHeaders()

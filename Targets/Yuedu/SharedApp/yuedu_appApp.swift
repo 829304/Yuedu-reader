@@ -286,7 +286,6 @@ struct yuedu_appApp: App {
                         try? FileManager.default.removeItem(at: dir)
                     }
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
-                    WebDAVManager.shared.bind(bookStore: bookStore)
                     LocalBackupManager.shared.bind(bookStore: bookStore)
                     DiagnosticScale.publish(bookStore: bookStore, reason: "launch")
                     // What an earlier 清除封面快取 deleted, or a cover download that failed then
@@ -381,14 +380,12 @@ struct yuedu_appApp: App {
                     // RSS refresh were only ever set at launch.
                     RSSNotificationManager.shared.updateBadge(unreadCount: RSSStore.shared.totalUnreadCount())
                     RSSBackgroundRefresh.shared.schedule()
-                    // Its backup starts in a task, after this handler has queued the shelf
+                    // Full backup starts in a task, after this handler has queued the shelf
                     // save below, and waits for queued writes to land
                     // (`BookStore.queuedWritesLanded`).
-                    WebDAVAutoSync.shared.sceneEnteredBackground()
                     FullBackupAutoSync.shared.sceneEnteredBackground()
                 case .active:
                     DiagnosticLog.shared.noteBecameActive()
-                    WebDAVAutoSync.shared.sceneBecameActive()
                     FullBackupAutoSync.shared.sceneBecameActive()
                 default: break
                 }

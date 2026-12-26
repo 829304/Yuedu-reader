@@ -4,9 +4,9 @@ import Combine
 /// 本地備份 (feedback #158): the whole of this device's data in one zip the reader keeps
 /// wherever they like (檔案, AirDrop, a computer), and the restore that reads it back.
 ///
-/// Holds no format of its own: the files are `BackupPayload`'s, the same a WebDAV backup
-/// writes, plus the reading setup and the customised look with their fonts and pictures.
-/// The views call these two use cases and nothing below them.
+/// Holds no format of its own: the files are `BackupPayload`'s, plus the reading setup and
+/// the customised look with their fonts and pictures. The views call these two use cases
+/// and nothing below them.
 @MainActor
 final class LocalBackupManager: @MainActor ObservableObject {
     static let shared = LocalBackupManager()
@@ -19,7 +19,7 @@ final class LocalBackupManager: @MainActor ObservableObject {
 
     private static let lastBackupKey = "local_backup_last_date"
 
-    /// Bound at launch so a restore merges into the live shelf (mirrors `WebDAVManager.bind`).
+    /// Bound at launch so a restore merges into the live shelf.
     private weak var boundBookStore: BookStore?
 
     private init() {

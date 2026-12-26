@@ -80,7 +80,7 @@ struct RemoteLibraryConnectionTests {
             try WebDAVBrowseClient.parseListing(data: Data("<html/>".utf8), collectionURL: URL(string: "https://example.com/dav/")!)
         }
     }
-    @Test("WebDAV backup excludes unshelved records and automatic cache pointers")
+    @Test("local backup excludes unshelved records and automatic cache pointers")
     func webDAVBackupScope() throws {
         var shelf = ReadingBook(title: "Shelf", source: "local_epub", contentFilename: "__remote_cache__/device/book.epub")
         let format = RemoteLibraryFormat(url: URL(string: "https://example.com/book.epub")!, fileExtension: "epub", mimeType: "application/epub+zip")
@@ -88,19 +88,19 @@ struct RemoteLibraryConnectionTests {
         shelf.remoteSource?.cachedFilename = shelf.contentFilename
         var readingOnly = ReadingBook(title: "Not on shelf", source: "local", contentFilename: "reading.txt")
         readingOnly.isInBookshelf = false
-        let payload = try WebDAVManager.bookshelfBackupData(from: JSONEncoder().encode([shelf, readingOnly]))
+        let payload = try BackupPayload.bookshelfBackupData(from: JSONEncoder().encode([shelf, readingOnly]))
         let books = try JSONDecoder().decode([ReadingBook].self, from: payload)
         #expect(books.count == 1)
         #expect(books.first?.id == shelf.id)
         #expect(books.first?.remoteSource?.format.url == format.url)
         #expect(books.first?.remoteSource?.cachedFilename == nil)
         #expect(books.first?.contentFilename == "")
-        #expect(throws: DecodingError.self) { try WebDAVManager.bookshelfBackupData(from: Data("invalid".utf8)) }
+        #expect(throws: DecodingError.self) { try BackupPayload.bookshelfBackupData(from: Data("invalid".utf8)) }
 
         var version = ReadingBook(title: "Shelf", source: "https://b.example", contentFilename: "")
         version.isInBookshelf = false
         version.versionOf = shelf.id
-        let withVersions = try WebDAVManager.bookshelfBackupData(from: JSONEncoder().encode([shelf]),
+        let withVersions = try BackupPayload.bookshelfBackupData(from: JSONEncoder().encode([shelf]),
                                                                  readingData: JSONEncoder().encode([readingOnly, version]))
         #expect(try JSONDecoder().decode([ReadingBook].self, from: withVersions).map(\.id) == [shelf.id, version.id])
     }

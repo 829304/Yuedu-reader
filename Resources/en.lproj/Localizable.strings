@@ -1663,8 +1663,8 @@
 "換源搜索時順便抓取每個來源配置的目錄，點選來源配置可立即切換；代價是搜索期間的網路請求加倍" = "When you switch sources, each source's contents are fetched during the search so tapping a source switches to it instantly. This doubles the network requests made while searching.";
 "找不到來源配置" = "Couldn't find the source.";
 "此來源配置取不到目錄" = "Couldn't get the contents from this source.";
-"備份與同步" = "Backup & Sync";
-"備份與同步方式" = "Backup and Sync Methods";
+"備份與同步" = "Backup & Restore";
+"備份與同步方式" = "Backup Options";
 "快取管理" = "Cache";
 "章節快取" = "Chapter Cache";
 "清除章節快取" = "Clear Chapter Cache";
@@ -2371,7 +2371,7 @@
 "伺服器名稱（選填）" = "Server Name (Optional)";
 "伺服器網址" = "Server URL";
 "輸入 Calibre 或 Calibre-Web 伺服器網址；完整 OPDS 網址也可使用。" = "Enter a Calibre or Calibre-Web server URL. A full OPDS URL also works.";
-"書庫連線獨立儲存，修改此處不會變更 WebDAV 同步設定。" = "Library connections are saved separately. Changes here don't affect WebDAV sync settings.";
+"書庫連線獨立儲存，修改此處不會變更 WebDAV 同步設定。" = "Library connections are saved separately. Changes here don't affect full backup settings.";
 "正在載入書庫" = "Loading library…";
 "此格式暫不支援閱讀" = "This format isn't supported for reading yet";
 "書庫連線已移除，請重新加入伺服器。" = "This library connection was removed. Add the server again.";
@@ -4547,7 +4547,7 @@
 "清除備份密碼" = "Clear Backup Password";
 "設定備份密碼後，書源登入狀態、Cookie、AI 與 TTS 金鑰及遠端書庫憑證會以 AES-GCM 加密後包含在備份中；還原時需輸入相同密碼。未設定時不備份這些資料。" = "When a backup password is set, source-configuration login state, cookies, AI and TTS keys and remote-library credentials are encrypted with AES-GCM and included in the backup; restoring needs the same password. Without a password these are not backed up.";
 "啟用自動備份時會停用舊版 WebDAV 自動同步，避免兩套系統同時寫入。" = "Enabling Auto Backup turns off the legacy WebDAV auto sync so the two systems never write at once.";
-"若備份包含加密憑證，恢復前需先在上方設定該備份的密碼。舊版 WebDAV 同步備份與本地 ZIP 備份仍可在原頁面恢復，之後再執行一次完整備份即可升級至 v2。" = "If the backup contains encrypted credentials, set that backup's password above before restoring. Legacy WebDAV sync backups and local ZIP backups can still be restored on their original pages; run one full backup afterwards to move to v2.";
+"若備份包含加密憑證，恢復前需先在上方設定該備份的密碼。舊版 WebDAV 同步備份與本地 ZIP 備份仍可在原頁面恢復，之後再執行一次完整備份即可升級至 v2。" = "If the backup contains encrypted credentials, set that backup's password above before restoring. Legacy WebDAV sync backups can no longer be imported; local ZIP backups can still be restored under Local Backup.";
 "BookSource.Error.LibraryUnreadable" = "The sources file can't be read right now. Try again later.";
 "BookSource.Error.ImportListOutdated" = "Some of these sources just changed and are no longer selected. Check the list and import again.";
 "已啟用 %1$d / %2$d · 支援發現 %3$d" = "%1$d / %2$d enabled · %3$d support Discover";

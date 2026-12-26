@@ -1,16 +1,14 @@
 import Foundation
 import UIKit
 
-/// One backup, as named files: the single format the WebDAV backup and the local one-tap
-/// backup share (feedback #158, #217). WebDAV puts each file under `/yuedu/<name>`; a local
-/// backup is a zip whose entries are the same names (`LocalBackupArchive`). Only the
-/// transport differs, so a file means the same thing wherever it was made and either
-/// restore reads the other's files.
+/// One local backup, as named files: a zip whose entries are these names
+/// (`LocalBackupArchive`). The full-device WebDAV backup has its own snapshot format under
+/// `/yuedu/full/v2/`.
 ///
 /// Every file is built from, and restored through, the entry its store already offers
-/// (the iCloud merge's, the 匯出閱讀設定 and 導出主題 packages), so there is one way in and
-/// out of each store. What is absent from a backup is left as it is here: a backup made
-/// before a file existed restores none of it.
+/// (the 匯出閱讀設定 and 導出主題 packages), so there is one way in and out of each store.
+/// What is absent from a backup is left as it is here: a backup made before a file existed
+/// restores none of it.
 enum BackupPayload {
     enum FileName {
         static let bookSources = "book_sources.json"
@@ -20,13 +18,13 @@ enum BackupPayload {
         static let home = "explore_home.json"
         static let homePhotos = "explore_home_photos.json"
         static let exploreSettings = "explore_settings.json"
-        /// Every book's `(spineIndex, charOffset)` (`ReadingPositionSyncItem`), added 2026-12-12.
+        /// Every book's `(spineIndex, charOffset)` (`ReadingPositionSyncItem`).
         static let readingPositions = "reading_positions.json"
         /// The 匯出閱讀設定 package (`ReaderSettingsBundle`): the reading setup with the fonts
-        /// and saved reading backgrounds it wears. Added 2026-12-12; local backups only.
+        /// and saved reading backgrounds it wears.
         static let readerSettings = "reader_settings.yuedustyle"
         /// The 導出主題 package (`AppearanceCustomizationBundle`): themes, page backgrounds,
-        /// tab icons, launch images. Added 2026-12-12; local backups only.
+        /// tab icons, launch images.
         static let appearance = "appearance.yuedustyle"
         static let manifest = "manifest.json"
 
@@ -38,8 +36,16 @@ enum BackupPayload {
         static let all = restorable + [manifest]
     }
 
-    /// Unique per-device id, made on first use. The key predates this type (WebDAV's
-    /// conflict check), so a device keeps the id its earlier backups carry.
+    /// The manifest a local backup carries: which device made it and when.
+    struct Manifest: Codable {
+        var deviceId: String
+        var deviceName: String
+        var backupDate: Date
+        var appVersion: String
+    }
+
+    /// Unique per-device id, made on first use. Full backup and local backups share the key,
+    /// so an existing installation keeps the id its earlier backups carry.
     nonisolated static var deviceId: String {
         let key = "sync_device_id"
         if let id = UserDefaults.standard.string(forKey: key) { return id }
@@ -53,8 +59,7 @@ enum BackupPayload {
     /// This device's data as backup files, the manifest included.
     ///
     /// - Parameter includesCustomization: whether the reading setup and the customised look
-    ///   go in, with their pictures and fonts. Tens of megabytes on a customised device, so
-    ///   the WebDAV backup, which an automatic sync repeats, leaves them out.
+    ///   go in, with their pictures and fonts.
     ///
     /// A file not made yet (no sources installed, no home) is not in the result; a file that
     /// exists and cannot be read throws, so a backup never reports success without it.
@@ -70,11 +75,11 @@ enum BackupPayload {
         files[FileName.bookSources] = try contentsIfPresent(StorageLocations.bookSourcesFile)
 
         // After the saves already queued for the shelf have landed. Only shelf records and
-        // their versions leave the device (`WebDAVManager.bookshelfBackupData`).
+        // their versions leave the device.
         await BookStore.queuedWritesLanded()
         if let data = try contentsIfPresent(StorageLocations.booksMetadataFile) {
             let readingFile = BookStore.readingMetadataFileURL(forShelf: StorageLocations.booksMetadataFile)
-            files[FileName.books] = try WebDAVManager.bookshelfBackupData(from: data, readingData: contentsIfPresent(readingFile))
+            files[FileName.books] = try bookshelfBackupData(from: data, readingData: contentsIfPresent(readingFile))
         }
 
         files[FileName.replaceRules] = try contentsIfPresent(replaceRulesFile)
@@ -99,10 +104,22 @@ enum BackupPayload {
         return files
     }
 
-    /// The manifest a backup carries: which device made it and when (WebDAV's conflict check).
-    static func manifest() async -> SyncManifest {
+    /// Only explicit shelf records, the versions kept beside them (`ReadingBook.versionOf`) and
+    /// durable metadata leave this device. The books only read and automatic cache pointers are
+    /// never backup data.
+    ///
+    /// - Parameter readingData: the records off the shelf, where the versions are.
+    nonisolated static func bookshelfBackupData(from data: Data, readingData: Data? = nil) throws -> Data {
+        let decoder = JSONDecoder()
+        let books = try decoder.decode([ReadingBook].self, from: data)
+            + (readingData.map { try decoder.decode([ReadingBook].self, from: $0) } ?? [])
+        return try JSONEncoder().encode(books.filter { $0.isInBookshelf || $0.versionOf != nil }.map { $0.strippedForSync() })
+    }
+
+    /// The manifest a backup carries: which device made it and when.
+    static func manifest() async -> Manifest {
         let deviceName = await MainActor.run { UIDevice.current.name }
-        return SyncManifest(
+        return Manifest(
             deviceId: deviceId,
             deviceName: deviceName,
             backupDate: Date(),
@@ -143,31 +160,24 @@ enum BackupPayload {
     /// Every file is decoded before it replaces anything of its store: a file that does not
     /// decode throws and leaves that store as it was. Stores restored before it stay restored.
     ///
-    /// - Parameter bookStore: the live shelf. The backup's shelf is merged into it the way the
-    ///   iCloud sync merges (`BookStore.snapshotForSync`): the books only read here and what
-    ///   each device keeps for itself (downloads, update badges) stay. Nil before the app has
-    ///   bound one, when the file is written for the next launch to read.
-    /// - Parameter start: for a restore the user did not ask for, what this device held when it
-    ///   began: throws `LocalEdits.WouldBeLost` when the backup would replace what the reader
-    ///   changed since. Every store is checked before the first is written, and again as its
-    ///   turn comes; one already restored by then held no such change.
-    static func apply(_ files: [String: Data], bookStore: BookStore?, unlessEditedSince start: LocalEdits? = nil) async throws {
-        let stores = await MainActor.run { LocalEdits.Stores.shared }
+    /// - Parameter bookStore: the live shelf. The backup's shelf is merged into it through
+    ///   `BookStore.snapshotForSync`: the books only read here and what each device keeps for
+    ///   itself (downloads, update badges) stay. Nil before the app has bound one, when the
+    ///   file is written for the next launch to read.
+    static func apply(_ files: [String: Data], bookStore: BookStore?) async throws {
+        let stores = await MainActor.run { Stores.shared }
         let decoder = JSONDecoder()
         let sources = try files[FileName.bookSources].map { try decoder.decode([BookSource].self, from: $0) }
         let books = try files[FileName.books].map { try decoder.decode([ReadingBook].self, from: $0) }
         let rules = try files[FileName.replaceRules].map { try decoder.decode([ReplaceRule].self, from: $0) }
 
-        if let start {
-            try await check(files, sources: sources, books: books, rules: rules, bookStore: bookStore, stores: stores, since: start)
-        }
         if let sources {
-            try await restoreSources(sources, into: stores.sources, unlessEditedSince: start)
+            try await stores.sources.restoreLibrary(sources)
         }
 
         if let books {
             if let bookStore {
-                try await restoreShelf(books, into: bookStore, unlessEditedSince: start)
+                try await restoreShelf(books, into: bookStore)
             } else if let data = files[FileName.books] {
                 try data.write(to: StorageLocations.booksMetadataFile, options: .atomic)
             }
@@ -176,42 +186,33 @@ enum BackupPayload {
         }
 
         if let rules, let data = files[FileName.replaceRules] {
-            // One turn of the main actor, as an edit is: none falls between the check and the write.
             try await MainActor.run {
-                try start?.checkRules(ReplaceRuleStore.shared.rules, against: rules)
                 try data.write(to: replaceRulesFile, options: .atomic)
                 ReplaceRuleStore.shared.reloadFromDisk()
             }
         }
 
         if let data = files[FileName.modules] {
-            try await WebDAVLibraryExtras.restoreModules(data, library: stores.library, repositories: stores.repositories, unlessEditedSince: start)
+            try await WebDAVLibraryExtras.restoreModules(data, library: stores.library, repositories: stores.repositories)
         }
         // The photos are those of what the restored home holds, so only after it.
         if let data = files[FileName.home] {
-            // Before the home is, which takes the photos of what it no longer holds out of reach.
             let photos = files[FileName.homePhotos]
-            if let start, let photos {
-                try await start.checkPhotos(against: decoder.decode(WebDAVLibraryExtras.Photos.self, from: photos), in: stores.home)
-            }
             let isRestored = try await MainActor.run {
-                if let start, let home = try readableHome(data) { try start.checkHome(stores.home.home, against: home) }
-                return try stores.home.restore(fromBackup: data)
+                try stores.home.restore(fromBackup: data)
             }
             if isRestored, let photos {
                 try await WebDAVLibraryExtras.restoreHomePhotos(photos, home: stores.home)
             }
         }
         if let data = files[FileName.exploreSettings] {
-            try await WebDAVLibraryExtras.restoreSettings(data, fillOrder: stores.fillOrder, aggregation: stores.aggregation) {
-                try start?.checkSettings(against: $0, in: stores)
-            }
+            try await WebDAVLibraryExtras.restoreSettings(data, fillOrder: stores.fillOrder, aggregation: stores.aggregation)
         }
 
         // After the shelf, so the books they belong to are held.
         if let data = files[FileName.readingPositions] {
             let items = try decoder.decode([ReadingPositionSyncItem].self, from: data)
-            let written = JSONFileReadingPositionStore().applySyncItems(start?.withoutPlacesMoved(items) ?? items)
+            let written = JSONFileReadingPositionStore().applySyncItems(items)
             AppLogger.sync("⟐ backup restore: \(written) reading positions written", level: .notice)
         }
 
@@ -225,52 +226,18 @@ enum BackupPayload {
         }
     }
 
-    /// Whether anything the reader changed since `start` would go, before anything is written.
-    private static func check(_ files: [String: Data], sources: [BookSource]?, books: [ReadingBook]?, rules: [ReplaceRule]?,
-                              bookStore: BookStore?, stores: LocalEdits.Stores, since start: LocalEdits) async throws {
-        let decoder = JSONDecoder()
-        if let sources { _ = try await start.checkSources(against: sources, in: stores.sources) }
-        if let books, let bookStore {
-            try start.checkBooks(await MainActor.run { bookStore.syncedBooks }, against: books)
-        }
-        if let rules { try start.checkRules(await MainActor.run { ReplaceRuleStore.shared.rules }, against: rules) }
-        if let data = files[FileName.modules] {
-            try start.checkModules(await WebDAVLibraryExtras.modules(library: stores.library, repositories: stores.repositories),
-                                   against: decoder.decode(WebDAVLibraryExtras.Modules.self, from: data))
-        }
-        if let data = files[FileName.home], let home = try readableHome(data) {
-            try start.checkHome(await stores.home.home, against: home)
-            if let photos = files[FileName.homePhotos] {
-                try await start.checkPhotos(against: decoder.decode(WebDAVLibraryExtras.Photos.self, from: photos), in: stores.home)
-            }
-        }
-        if let data = files[FileName.exploreSettings] {
-            try await start.checkSettings(against: decoder.decode(WebDAVLibraryExtras.Settings.self, from: data), in: stores)
-        }
-    }
+    /// The stores a local backup restores into.
+    private struct Stores: Sendable {
+        let sources: BookSourceStore
+        let library: RuleModuleLibrary
+        var repositories = RuleModuleRepositoryStore()
+        let home: HomePageStore
+        let fillOrder: MetadataFillOrderStore
+        let aggregation: AggregationSettingsStore
 
-    /// Nil for a newer build's home, which `HomePageStore.restore` leaves alone.
-    private static func readableHome(_ data: Data) throws -> HomeConfigurations? {
-        struct Version: Decodable { let schemaVersion: Int }
-        let decoder = JSONDecoder()
-        guard try decoder.decode(Version.self, from: data).schemaVersion <= HomePage.currentSchemaVersion else { return nil }
-        return try decoder.decode(HomeConfigurations.self, from: data)
-    }
-
-    /// Checked again when the sources changed after the check: an iCloud sync's own apply is no
-    /// reason to stop.
-    private static func restoreSources(_ sources: [BookSource], into store: BookSourceStore,
-                                       unlessEditedSince start: LocalEdits?) async throws {
-        guard let start else { return try await store.restoreLibrary(sources) }
-        for _ in 0..<3 {
-            let revision = try await start.checkSources(against: sources, in: store)
-            do {
-                return try await store.restoreLibrary(sources, expectedMutationRevision: revision)
-            } catch is BookSourceStore.ChangedDuringRestore {
-                AppLogger.sync("⟐ backup restore: the sources changed during the write; checking again", level: .notice)
-            }
+        @MainActor static var shared: Stores {
+            Stores(sources: .shared, library: .shared, home: .shared, fillOrder: .shared, aggregation: .shared)
         }
-        throw LocalEdits.WouldBeLost()
     }
 
     /// A backup made before 2026-12-25 left out the versions kept beside a book, and the merge
@@ -299,11 +266,10 @@ enum BackupPayload {
     /// The backup's shelf in place of this one, through the merge the iCloud sync applies.
     /// The merge is refused when the shelf moved while it was encoded (a page turn, a
     /// narrated paragraph); it is then made again from the shelf as it is now.
-    private static func restoreShelf(_ books: [ReadingBook], into store: BookStore, unlessEditedSince start: LocalEdits?) async throws {
+    private static func restoreShelf(_ books: [ReadingBook], into store: BookStore) async throws {
         for _ in 0..<3 {
             let (held, revision) = await MainActor.run { (store.syncedBooks, store.mutationRevision) }
-            try start?.checkBooks(held, against: books)
-            let incoming = keepingVersions(of: held, in: start?.keepingPlaces(of: held, in: books) ?? books)
+            let incoming = keepingVersions(of: held, in: books)
             // Nil when the shelf moved since.
             guard let snapshot = await MainActor.run(body: { store.snapshotForSync(incoming, expectedMutationRevision: revision) }) else { continue }
             let prepared = try await BookStore.encodeSyncSnapshot(snapshot)

@@ -2,10 +2,10 @@ import Foundation
 
 /// Transport for the full-device backup (v2).
 ///
-/// Unlike `WebDAVManager`'s legacy session, this one keeps the system's certificate
-/// validation: a full backup carries the library, notes and settings, so a certificate
-/// the system rejects is not accepted just because a source browser would proceed.
-/// Large files are uploaded and downloaded from file URLs, never held in `Data`.
+/// Keeps the system's certificate validation: a full backup carries the library, notes and
+/// settings, so a certificate the system rejects is not accepted just because a source
+/// browser would proceed. Large files are uploaded and downloaded from file URLs, never held
+/// in `Data`.
 actor FullBackupWebDAVClient {
     private let baseURL: String
     private let authorization: String

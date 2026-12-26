@@ -24,20 +24,10 @@ struct BackupSyncView: View {
                                 : localized("完整裝置備份")
                         )
                     }
-
-                    NavigationLink {
-                        WebDAVSyncView()
-                    } label: {
-                        syncRow(
-                            icon: "icloud.and.arrow.up.fill",
-                            title: localized("WebDAV 同步"),
-                            detail: webDAVDetail
-                        )
-                    }
                 } header: {
                     Text(localized("備份與同步方式"))
                         .foregroundStyle(DSColor.textSecondary)
-                } 
+                }
                 .interfaceSectionSurface()
 
                 localBackupSection
@@ -152,15 +142,6 @@ struct BackupSyncView: View {
                 resultAlert = LocalBackupAlert(titleKey: "還原失敗", message: error.localizedDescription)
             }
         }
-    }
-
-    private var webDAVDetail: String {
-        if webDAVManager.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return localized("尚未設定伺服器")
-        }
-        return webDAVManager.lastSyncDate == nil
-            ? localized("已設定，尚未同步")
-            : localized("已設定")
     }
 
     private func syncRow(icon: String, title: String, detail: String) -> some View {

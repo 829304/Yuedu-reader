@@ -4,10 +4,9 @@ import UIKit
 
 /// 完整備份（WebDAV）: full-device snapshots under `/yuedu/full/v2/`.
 ///
-/// Phase 1 keeps the page deliberately small: configure the same WebDAV server as
-/// 「WebDAV 同步」, run a manual full backup, and stage a restore from any device's
-/// current snapshot. A staged restore is applied on the next cold launch by
-/// `FullBackupRestoreBootstrap` before the stores read their files.
+/// Configure a WebDAV server, run a manual backup or enable automatic backup, and stage a
+/// restore from any device's current snapshot. A staged restore is applied on the next cold
+/// launch by `FullBackupRestoreBootstrap` before the stores read their files.
 struct FullBackupView: View {
     @StateObject private var manager = WebDAVManager.shared
     @StateObject private var controller = FullBackupController()
@@ -72,10 +71,7 @@ struct FullBackupView: View {
         .onAppear {
             hasBackupPassphrase = FullBackupSecretStore.loadPassphrase() != nil
         }
-        .onChange(of: autoBackupEnabled) { _, enabled in
-            if enabled {
-                disableLegacyWebDAVAutoSync()
-            }
+        .onChange(of: autoBackupEnabled) { _, _ in
             autoSync.preferencesChanged()
         }
         .onChange(of: scheduleRaw) { _, _ in autoSync.preferencesChanged() }
@@ -197,12 +193,8 @@ struct FullBackupView: View {
             Text(localized("自動備份"))
                 .foregroundStyle(DSColor.textSecondary)
         } footer: {
-            VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                Text(localized("開啟後會在有變更時延遲備份、進入背景時備份，並依所選頻率安排背景更新；iOS 可能依省電與網路狀況延後背景執行。"))
-                    .dsSectionFooter()
-                Text(localized("啟用自動備份時會停用舊版 WebDAV 自動同步，避免兩套系統同時寫入。"))
-                    .dsSectionFooter()
-            }
+            Text(localized("開啟後會在有變更時延遲備份、進入背景時備份，並依所選頻率安排背景更新；iOS 可能依省電與網路狀況延後背景執行。"))
+                .dsSectionFooter()
         }
         .interfaceSectionSurface()
         .disabled(controller.isWorking)
@@ -371,16 +363,6 @@ struct FullBackupView: View {
         hasBackupPassphrase = false
         passphraseInput = ""
         autoSync.noteDataChanged()
-    }
-
-    private func disableLegacyWebDAVAutoSync() {
-        let settings = GlobalSettings.shared
-        if settings.webDAVAutoSync {
-            settings.webDAVAutoSync = false
-        }
-        manager.pendingConflict = nil
-        UserDefaults.standard.removeObject(forKey: "webdav_auto_unsent_changes")
-        UserDefaults.standard.removeObject(forKey: "webdav_auto_paused_conflict")
     }
 
     private func startBackup() {

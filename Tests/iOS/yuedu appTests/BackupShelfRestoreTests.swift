@@ -64,6 +64,28 @@ struct BackupShelfRestoreTests {
         }
     }
 
+    @Test("versions kept beside a book survive a backup that holds none")
+    func versions() {
+        let book = ReadingBook(title: "書", contentFilename: "")
+        var version = ReadingBook(title: "書", contentFilename: "")
+        version.versionOf = book.id
+        var orphan = ReadingBook(title: "別的", contentFilename: "")
+        orphan.versionOf = UUID()
+        #expect(BackupPayload.keepingVersions(of: [book, version, orphan], in: [book]).map(\.id) == [book.id, version.id])
+        var other = ReadingBook(title: "新", contentFilename: "")
+        other.versionOf = book.id
+        #expect(BackupPayload.keepingVersions(of: [book, version], in: [book, other]).map(\.id) == [book.id, other.id])
+
+        // Since the backup, 換源 moved the shelf from `book` to `taken`.
+        let taken = ReadingBook(title: "書", contentFilename: "")
+        var left = book
+        left.versionOf = taken.id
+        version.versionOf = taken.id
+        let kept = BackupPayload.keepingVersions(of: [taken, left, version, orphan], in: [book])
+        #expect(kept.map(\.id) == [book.id, taken.id, version.id])
+        #expect(kept.map(\.versionOf) == [nil, book.id, book.id])
+    }
+
     // MARK: - Fixture
 
     private func expectKept(_ version: ReadingBook, beside book: ReadingBook, in library: BookStore) throws {
@@ -94,7 +116,7 @@ struct BackupShelfRestoreTests {
     }
 
     private func backup(of shelf: [ReadingBook]) throws -> [String: Data] {
-        [BackupPayload.FileName.books: try WebDAVManager.bookshelfBackupData(from: JSONEncoder().encode(shelf))]
+        [BackupPayload.FileName.books: try BackupPayload.bookshelfBackupData(from: JSONEncoder().encode(shelf))]
     }
 
     private func withStore(_ body: (BookStore, URL) async throws -> Void) async throws {
