@@ -107,8 +107,8 @@ struct ReaderSettingsPreviewPanelTests {
                 view.layoutIfNeeded()
                 await Task.yield()
             }
-            // Four lines to a paragraph of 60: one is short of the panel's 172pt, two are past it.
-            #expect(accessibilityElements(in: view).map(\.accessibilityLabel) == [passage[2]])
+            // With 行距 included, passage[0] is short of the panel's 172pt and passage[1] is past it.
+            #expect(accessibilityElements(in: view).map(\.accessibilityLabel) == [passage[1]])
         }
     }
 

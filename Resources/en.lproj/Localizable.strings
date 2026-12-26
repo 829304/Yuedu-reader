@@ -4440,13 +4440,13 @@
 "書籍、閱讀進度、書籤、來源配置與外觀設定預設僅儲存在你的裝置上，不會自動上傳至開發者伺服器。" = "Your books, reading progress, bookmarks, source configurations, and appearance settings are stored locally on your device by default and are not automatically uploaded to any developer server.";
 "同步與備份" = "Sync & Backup";
 "第三方服務與來源配置" = "Third-Party Services & Sources";
-"當你主動匯入書源、規則模組、RSS 訂閱、OPDS 書庫或設定 AI 與語音服務時，網路請求會直接送往你指定的目標位址；探索頁的公開目錄與閘道僅用於讀取公開榜單與書目資料。" = "When you import book sources, rule modules, RSS feeds, OPDS catalogs, or configure AI and speech services, network requests go directly to the endpoints you specify. Public catalog and gateway endpoints used by Explore only fetch publicly listed catalog metadata.";
+"當你主動匯入書源、規則模組、RSS 訂閱、OPDS 書庫或設定 AI 與語音服務時，網路請求會直接送往你指定的目標位址；探索頁的公開目錄與閘道僅用於讀取公開榜單與書目資料。" = "When you import source configurations, rule modules, RSS feeds, OPDS catalogs, or configure AI and speech services, network requests go directly to the endpoints you specify. Public catalog and gateway endpoints used by Explore only fetch publicly listed catalog metadata.";
 "系統權限" = "System Permissions";
 "區域網路、相簿寫入與語音辨識等系統權限僅會在你實際使用區域網路傳書、儲存圖片或語音功能時請求。" = "Permissions such as Local Network, Photo Library, and Speech Recognition are requested only when you actively use local transfers, image saving, or speech features.";
 "使用規則" = "Terms of Use";
 "本應用為免費、無廣告的本機閱讀工具，所有核心閱讀、書架管理、主題自訂與備份功能均免費開放，不含應用內購買或訂閱限制。" = "This app is a free, ad-free local reader. All core reading, library management, theme customization, and backup features are freely available with no in-app purchases or subscriptions.";
 "第三方內容與免責聲明" = "Third-Party Content & Disclaimer";
-"本應用不提供、託管或分發任何受版權保護的書籍內容。你自行匯入的書源、規則模組、RSS 與線上服務均由第三方提供，請遵守所在地法律法規並尊重內容版權。" = "This app does not provide, host, or distribute any copyrighted book content. Any book sources, rule modules, RSS feeds, or online services you import are provided by third parties; please comply with applicable laws and respect content copyrights.";
+"本應用不提供、託管或分發任何受版權保護的書籍內容。你自行匯入的書源、規則模組、RSS 與線上服務均由第三方提供，請遵守所在地法律法規並尊重內容版權。" = "This app does not provide, host, or distribute any copyrighted book content. Any source configurations, rule modules, RSS feeds, or online services you import are provided by third parties; please comply with applicable laws and respect content copyrights.";
 "本應用依 Mozilla Public License 2.0（MPL-2.0）授權釋出原始碼。你可以透過下方連結檢視對應版本的原始碼與授權條款。" = "Source code for this app is made available under the Mozilla Public License 2.0 (MPL-2.0). You can view the corresponding source repository and license terms via the link below.";
 "檢視 GitHub 原始碼倉庫" = "View GitHub Repository";
 "版本資訊與政策協議" = "Version Info & Policies";
@@ -4502,7 +4502,7 @@
 "尚未備份" = "Not backed up yet";
 "立即備份" = "Back Up Now";
 "完整備份" = "Full Backup";
-"完整備份會把這台裝置的書架、閱讀進度、書源與規則、RSS、統計、AI 資料、設定、外觀與書檔上傳到 WebDAV；可再生快取與登入憑證暫不包含。" = "Full Backup uploads this device's shelf, reading progress, book sources and rules, RSS, stats, AI data, settings, appearance and book files to WebDAV. Regenerable caches and sign-in credentials are not included yet.";
+"完整備份會把這台裝置的書架、閱讀進度、書源與規則、RSS、統計、AI 資料、設定、外觀與書檔上傳到 WebDAV；可再生快取與登入憑證暫不包含。" = "Full Backup uploads this device's shelf, reading progress, source configurations and rules, RSS, stats, AI data, settings, appearance and book files to WebDAV. Optional offline content and encrypted credentials are included according to the settings above.";
 "正在讀取備份清單…" = "Loading backups…";
 "沒有可用的備份" = "No backups available";
 "版本 %1$@（Build %2$@）" = "Version %1$@ (Build %2$@)";
@@ -4545,7 +4545,7 @@
 "儲存備份密碼" = "Save Backup Password";
 "更新備份密碼" = "Update Backup Password";
 "清除備份密碼" = "Clear Backup Password";
-"設定備份密碼後，書源登入狀態、Cookie、AI 與 TTS 金鑰及遠端書庫憑證會以 AES-GCM 加密後包含在備份中；還原時需輸入相同密碼。未設定時不備份這些資料。" = "When a backup password is set, book-source login state, cookies, AI and TTS keys and remote-library credentials are encrypted with AES-GCM and included in the backup; restoring needs the same password. Without a password these are not backed up.";
+"設定備份密碼後，書源登入狀態、Cookie、AI 與 TTS 金鑰及遠端書庫憑證會以 AES-GCM 加密後包含在備份中；還原時需輸入相同密碼。未設定時不備份這些資料。" = "When a backup password is set, source-configuration login state, cookies, AI and TTS keys and remote-library credentials are encrypted with AES-GCM and included in the backup; restoring needs the same password. Without a password these are not backed up.";
 "啟用自動備份時會停用舊版 WebDAV 自動同步，避免兩套系統同時寫入。" = "Enabling Auto Backup turns off the legacy WebDAV auto sync so the two systems never write at once.";
 "若備份包含加密憑證，恢復前需先在上方設定該備份的密碼。舊版 WebDAV 同步備份與本地 ZIP 備份仍可在原頁面恢復，之後再執行一次完整備份即可升級至 v2。" = "If the backup contains encrypted credentials, set that backup's password above before restoring. Legacy WebDAV sync backups and local ZIP backups can still be restored on their original pages; run one full backup afterwards to move to v2.";
 "BookSource.Error.LibraryUnreadable" = "The sources file can't be read right now. Try again later.";
