@@ -147,9 +147,6 @@ enum FullBackupCatalog {
     static let excludedDefaultsKeys: Set<String> = [
         "webdav_password",
         "sync_device_id",
-        "webdav_last_sync",
-        "webdav_auto_unsent_changes",
-        "webdav_auto_paused_conflict",
         "local_backup_last_date",
         "full_backup_last_date",
         "yd_cache_auto_cleanup_limit_mb",

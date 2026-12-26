@@ -1,5 +1,5 @@
-# The iOS tests that cover the code the Mac app shares with the iOS reader, on a GitHub Mac.
-name: iOS shared reader tests
+# The iOS tests for the free edition, on a GitHub Mac. No Firebase configuration is needed.
+name: iOS tests
 
 on:
   workflow_dispatch:
@@ -24,21 +24,6 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      # The app does not build without this file, and the real one is not in the repository. These
-      # values belong to no Firebase project.
-      - name: Placeholder Firebase settings
-        run: |
-          plist=GoogleService-Info.plist
-          plutil -create xml1 "$plist"
-          plutil -insert API_KEY -string "AIzaSy$(printf 'A%.0s' {1..33})" "$plist"
-          plutil -insert GCM_SENDER_ID -string 123456789012 "$plist"
-          plutil -insert PLIST_VERSION -string 1 "$plist"
-          plutil -insert BUNDLE_ID -string com.example.placeholder "$plist"
-          plutil -insert PROJECT_ID -string placeholder "$plist"
-          plutil -insert STORAGE_BUCKET -string placeholder.appspot.com "$plist"
-          plutil -insert GOOGLE_APP_ID -string 1:123456789012:ios:0123456789abcdef012345 "$plist"
-          plutil -insert CLIENT_ID -string 123456789012-placeholder.apps.googleusercontent.com "$plist"
-          plutil -insert REVERSED_CLIENT_ID -string com.googleusercontent.apps.123456789012-placeholder "$plist"
       - uses: actions/cache@v4
         with:
           path: ~/spm
@@ -49,11 +34,12 @@ jobs:
           bash scripts/sim.sh name
           only=()
           for name in AIReadingAssistantRedesignTests AIReadingBoundaryCodableTests AuthAndICloudConfigurationTests \
-            BookmarkStablePositionTests ReaderPremiumVisibilityPolicyTests SubscriptionAccessPolicyTests \
-            SubscriptionEntitlementFilterTests \
+            BookmarkStablePositionTests ReaderPremiumVisibilityPolicyTests \
             BookStoreTextAnnotationTests BrowserLayoutPageEngineTests BrowserScrollTileCellTests \
             BrowserTextInteractionTests CoreTextWritingModeTests ReaderAISourceIdentityTests ReaderBookSearchTests \
-            ReaderPlaybackHighlightStyleTests ReaderPullDownBookmarkMotionTests ReaderSharedRulesTests SearchRecentsTests; do
+            ReaderPlaybackHighlightStyleTests ReaderSharedRulesTests SearchRecentsTests \
+            FullBackupEngineTests BackupShelfRestoreTests LocalBackupArchiveTests WebDAVLibraryExtrasTests \
+            RemoteLibraryConnectionTests ReaderSettingsPreviewPanelTests LocalizationIdiomTests; do
             only+=("-only-testing:yuedu appTests/$name")
           done
           scripts/xctest.sh -l "$PWD/test.log" -t 6000 -- -clonedSourcePackagesDirPath ~/spm \

@@ -1,8 +1,6 @@
-# Packs the Mac app as a disk image, and publishes it on GitHub Releases when asked to.
-# How a release is made, and the secrets it needs: Technotes/MacRelease.md.
-#
-# Started by hand from the Actions page. A push to a work branch that changes the packing itself
-# runs it too, without publishing.
+# Packs the Mac app as a disk image when started by hand from the Actions page.
+# Without signing secrets it makes an ad-hoc image for local testing; publishing a
+# notarized release requires your own Developer ID and notary secrets.
 name: Mac DMG
 
 on:
@@ -12,21 +10,13 @@ on:
         description: "發行到 GitHub Releases（只能從 main）"
         type: boolean
         default: false
-  push:
-    branches:
-      - "claude/**"
-    paths:
-      - "scripts/mac_dmg.sh"
-      - "scripts/mac_dmg/**"
-      - ".github/workflows/mac-dmg.yml"
 
 permissions:
   contents: read
 
 concurrency:
   group: mac-dmg-${{ github.ref }}
-  # A release under way is not cut off by the next push.
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -119,7 +109,7 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           profile="$RUNNER_TEMP/YueduMac.provisionprofile"
-          python3 scripts/mac_dmg/profile.py com.zhangruilin.yuedureader "$MAC_SIGN_IDENTITY" "$profile"
+          python3 scripts/mac_dmg/profile.py com.829304.yuedureader "$MAC_SIGN_IDENTITY" "$profile"
           security cms -D -i "$profile" | plutil -extract Entitlements xml1 -o - -
           echo "MAC_PROFILE=$profile" >> "$GITHUB_ENV"
       - name: Sign, pack and notarize
