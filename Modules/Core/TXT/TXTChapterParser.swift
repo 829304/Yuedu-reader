@@ -50,6 +50,16 @@ enum TXTChapterParser {
         let inode: UInt64
     }
 
+    private static let syntheticPrefaceTitle = "Preface"
+
+    /// The title shown to the reader. The parser keeps the synthetic preface as "Preface" in
+    /// stored indexes and positions; only that first range starting at the file's beginning
+    /// displays localized, so a real heading named "Preface" stays as written.
+    static func displayTitle(_ title: String, at index: Int, startsAtStart: Bool) -> String {
+        guard index == 0, startsAtStart, title == syntheticPrefaceTitle else { return title }
+        return localized("前言")
+    }
+
     private static func sanitizedTitle(_ title: String) -> String {
         let cleaned = ReaderHTMLUtilities.displayText(fromHTMLFragment: title)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,7 +99,7 @@ enum TXTChapterParser {
                     indexes.append(
                         TXTChapterIndex(
                             index: indexes.count,
-                            title: "Preface",
+                            title: syntheticPrefaceTitle,
                             contentRange: prefaceRange
                         )
                     )
@@ -142,7 +152,7 @@ enum TXTChapterParser {
                     indexes.append(
                         TXTMappedChapterIndex(
                             index: indexes.count,
-                            title: "Preface",
+                            title: syntheticPrefaceTitle,
                             byteRange: prefaceRange
                         )
                     )
@@ -380,7 +390,8 @@ enum TXTChapterParser {
         return indexes.map { idx in
             let body = chapterText(text, range: idx.contentRange)
             return ParsedChapter(
-                title: sanitizedTitle(idx.title),
+                title: displayTitle(sanitizedTitle(idx.title), at: idx.index,
+                                    startsAtStart: idx.contentRange.location == 0),
                 paragraphs: splitIntoParagraphs(body)
             )
         }

@@ -45,4 +45,27 @@ struct TXTChapterBoundaryTests {
         #expect(mapped.suffix(2).map(\.title) == ["第1章 開始", "第2章 繼續"])
         #expect(mapped.suffix(2).map(\.title) == memory.suffix(2).map(\.title))
     }
+
+    @Test func syntheticPrefaceTitleIsLocalizedWithoutChangingStoredIndexes() {
+        let body = String(repeating: "這是一段正文，用來確保章節能被正常偵測並切分。\n", count: 60)
+        let text = "書名\n作者：某人\n簡介文字。\n" + body + "第1章 開始\n" + body
+        let file = TXTMappedTextFile(data: Data(text.utf8), encoding: .utf8)
+        let memory = TXTChapterParser.parseChapterIndexes(text, bookTitle: "Test")
+        let mapped = TXTChapterParser.parseMappedChapterIndexes(file, bookTitle: "Test")
+        #expect(memory.first?.title == "Preface")
+        #expect(mapped.first?.title == "Preface")
+
+        let memoryChapters = TXTBookChapters(text: text, chapterIndexes: memory)
+        let mappedChapters = TXTBookChapters(mappedTextFile: file, chapterIndexes: mapped)
+        #expect(memoryChapters.title(at: 0) == localized("前言"))
+        #expect(mappedChapters.title(at: 0) == localized("前言"))
+        #expect(memoryChapters.title(at: 1) == "第1章 開始")
+        #expect(mappedChapters.title(at: 1) == "第1章 開始")
+
+        // A real heading named Preface keeps its written title.
+        let realText = "Preface\n" + body + "第1章 開始\n" + body
+        let realIndexes = TXTChapterParser.parseChapterIndexes(realText, bookTitle: "Test")
+        #expect(realIndexes.first?.title == "Preface")
+        #expect(TXTBookChapters(text: realText, chapterIndexes: realIndexes).title(at: 0) == "Preface")
+    }
 }

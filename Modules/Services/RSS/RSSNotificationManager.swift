@@ -31,8 +31,48 @@ final class RSSNotificationManager: Sendable {
         registerCategories()
         // RSS new-article alerts are local notifications; nothing here needs remote push
         // registration (and a re-signed sideloaded build has no aps-environment entitlement).
-        UNUserNotificationCenter.current().requestAuthorization(options: [.badge, .sound, .alert]) { _, _ in }
+        // Authorization is requested when the reader turns on 新文章通知 for a source, never at launch.
         updateBadge(unreadCount: store.totalUnreadCount())
+    }
+
+    // MARK: - Authorization
+
+    /// Whether the app may deliver RSS alerts right now. Does not prompt.
+    func notificationsAuthorized() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return Self.allowsDelivery(settings.authorizationStatus)
+    }
+
+    /// Requests notification permission the first time the reader opts into new-article alerts.
+    /// Returns whether alerts can be delivered after the request; a denial is reported by the caller.
+    @MainActor
+    func requestAuthorization() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .badge, .sound])
+            } catch {
+                AppLogger.error("RSS notification authorization failed", error: error)
+                return false
+            }
+        }
+        let authorized = await notificationsAuthorized()
+        if authorized {
+            updateBadge(unreadCount: RSSStore.shared.totalUnreadCount())
+        }
+        return authorized
+    }
+
+    private static func allowsDelivery(_ status: UNAuthorizationStatus) -> Bool {
+        switch status {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .notDetermined, .denied:
+            return false
+        @unknown default:
+            return false
+        }
     }
 
     // MARK: - Badge

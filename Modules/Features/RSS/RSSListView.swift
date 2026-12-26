@@ -1543,6 +1543,7 @@ struct AddRSSSourceSheet: View {
     @State private var name = ""
     @State private var url = ""
     @State private var selectedFolderID = Self.rootFolderID
+    @State private var notificationsEnabled = false
     @State private var isLoading = false
 
     var body: some View {
@@ -1568,6 +1569,8 @@ struct AddRSSSourceSheet: View {
                     }
                 }
                 .interfaceSectionSurface()
+
+                RSSNotificationToggleSection(isEnabled: $notificationsEnabled)
             }
             .softScrollEdges()
             .navigationTitle(localized("新增 RSS 訂閱"))
@@ -1630,12 +1633,13 @@ struct AddRSSSourceSheet: View {
         }
 
         let folder = folders.first { $0.id == selectedFolderID }
-        let source = RSSSource(
+        var source = RSSSource(
             name: finalName,
             url: trimmedURL,
             sortOrder: store.nextSourceSortOrder(in: folder),
             sourceGroup: folder?.name
         )
+        source.newArticleNotificationsEnabled = notificationsEnabled
         store.addSource(source)
         await refreshInitialArticles(for: source)
         isPresented = false

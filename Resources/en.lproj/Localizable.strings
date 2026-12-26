@@ -4523,3 +4523,8 @@
 "BookSource.Error.ImportListOutdated" = "Some of these sources just changed and are no longer selected. Check the list and import again.";
 "已啟用 %1$d / %2$d · 支援發現 %3$d" = "%1$d / %2$d enabled · %3$d support Discover";
 "訂閱 Pro 繼續編輯筆記" = "Subscribe to Pro to Keep Editing Notes";
+"前言" = "Preface";
+"新文章通知" = "New Article Notifications";
+"有新文章時發送通知；首次開啟會請求系統通知權限。" = "Sends a notification when new articles arrive; the first time it is turned on, iOS asks for notification permission.";
+"通知權限未開啟" = "Notifications Are Off";
+"可在系統設定的「閱讀」>「通知」中允許通知，再回來開啟新文章提醒。" = "Allow notifications for Yuedu in Settings > Yuedu > Notifications, then come back to turn on new-article alerts.";

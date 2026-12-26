@@ -3,7 +3,7 @@ import UIKit
 
 // MARK: - Edit Source Sheet
 
-/// Edits an existing RSS source: name, feed URL, and folder.
+/// Edits an existing RSS source: name, feed URL, folder and new-article notification opt-in.
 /// Changing the URL re-validates by fetching, then refreshes the cached articles.
 /// If the new URL can't be reached the user is asked whether to keep it anyway
 /// (the original address is preserved on cancel).
@@ -17,6 +17,7 @@ struct EditRSSSourceSheet: View {
     @State private var name: String
     @State private var url: String
     @State private var selectedFolderID: String
+    @State private var notificationsEnabled: Bool
     @State private var isSaving = false
     @State private var showUnreachableConfirm = false
     @State private var errorMessage: String?
@@ -28,6 +29,7 @@ struct EditRSSSourceSheet: View {
         _url = State(initialValue: source.url)
         let folderID = store.orderedFolders().first { $0.name == source.sourceGroup }?.id
         _selectedFolderID = State(initialValue: folderID ?? Self.rootFolderID)
+        _notificationsEnabled = State(initialValue: source.newArticleNotificationsEnabled)
     }
 
     private var folders: [RSSFolder] { store.orderedFolders() }
@@ -61,6 +63,8 @@ struct EditRSSSourceSheet: View {
                     }
                 }
                 .interfaceSectionSurface()
+
+                RSSNotificationToggleSection(isEnabled: $notificationsEnabled)
 
                 if let errorMessage {
                     Section {
@@ -109,6 +113,14 @@ struct EditRSSSourceSheet: View {
                 Button(localized("取消"), role: .cancel) {}
             } message: {
                 Text(localized("此 RSS 網址無法取得內容，是否仍要儲存？"))
+            }
+            .task {
+                // Sources saved before notifications became opt-in may carry the old default
+                // without a notification grant; keep the toggle honest until they opt in.
+                if notificationsEnabled,
+                   !(await RSSNotificationManager.shared.notificationsAuthorized()) {
+                    notificationsEnabled = false
+                }
             }
         }
     }
@@ -163,6 +175,7 @@ struct EditRSSSourceSheet: View {
         var updated = source
         updated.name = trimmedName.isEmpty ? source.name : trimmedName
         updated.url = trimmedURL
+        updated.newArticleNotificationsEnabled = notificationsEnabled
 
         let folder = folders.first { $0.id == selectedFolderID }
         let newGroup = folder?.name

@@ -189,8 +189,15 @@ struct LegadoRSSCompatTests {
         #expect(sources.count == 1)
         #expect(sources[0].name == "旧源")
         #expect(sources[0].importedFromLegado == nil)
+        #expect(sources[0].newArticleNotificationsEnabled)
         // Legacy polluted singleUrl must not flip a plain feed into a web page.
         #expect(!sources[0].opensAsWebPage)
+    }
+
+    @Test("new RSS sources opt into notifications only when enabled")
+    func notificationsDefaultOff() {
+        let source = RSSSource(name: "New", url: "https://new.example/rss")
+        #expect(!source.newArticleNotificationsEnabled)
     }
 
     // MARK: - Rule engine wiring (parsing layer used by the scraper)

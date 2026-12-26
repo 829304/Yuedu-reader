@@ -32,8 +32,15 @@ struct TXTBookChapters: Sendable {
     }
 
     func title(at index: Int) -> String {
-        if mappedChapterIndexes.indices.contains(index) { return mappedChapterIndexes[index].title }
-        return chapterIndexes.indices.contains(index) ? chapterIndexes[index].title : ""
+        if mappedChapterIndexes.indices.contains(index) {
+            let chapter = mappedChapterIndexes[index]
+            return TXTChapterParser.displayTitle(chapter.title, at: chapter.index,
+                                                 startsAtStart: chapter.byteRange.lowerBound == 0)
+        }
+        guard chapterIndexes.indices.contains(index) else { return "" }
+        let chapter = chapterIndexes[index]
+        return TXTChapterParser.displayTitle(chapter.title, at: chapter.index,
+                                             startsAtStart: chapter.contentRange.location == 0)
     }
 
     func sourceHref(at index: Int) -> String? {

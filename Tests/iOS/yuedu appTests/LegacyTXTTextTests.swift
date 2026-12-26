@@ -122,7 +122,7 @@ struct LegacyTXTTextTests {
         .init("quoted", 0, .bubbles, "\n第一章 他說：\n「走。」\n「對話一。」\n旁白。\"直引號\"之後。\n前面有全形空格的\n「對話二。」\n"),
         .init("quoted", 0, .design, "\n第一章 他說：「走。」\n「對話一。」旁白。\"直引號\"之後。\n前面有全形空格的「對話二。」\n"),
         .init("quoted", 0, .designBubbles, "\n第一章 他說：「走。」\n「對話一。」\n旁白。\"直引號\"之後。\n前面有全形空格的\n「對話二。」\n"),
-        .init("preface", 0, .plain, "\nPreface\n這是沒有章名的開頭一段。\n第二行。\n"),
+        .init("preface", 0, .plain, "\n" + localized("前言") + "\n這是沒有章名的開頭一段。\n第二行。\n"),
         .init("preface", 1, .plain, "\n第一章 正文\n正文開始。\n"),
     ]
 

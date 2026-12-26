@@ -106,7 +106,9 @@ struct RSSSource: Codable, Identifiable {
     var customRule: String?
     var sortOrder: Int = 0
     var enabled: Bool = true
-    var newArticleNotificationsEnabled: Bool = true
+    /// Opt-in from the add/edit source sheets so the first system notification prompt
+    /// follows a reader action and an explanation. Existing stored sources keep their value.
+    var newArticleNotificationsEnabled: Bool = false
 
     // Legado-compatible fields
     var sourceGroup: String?
