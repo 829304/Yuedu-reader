@@ -698,6 +698,7 @@ final class RSSStore: ObservableObject {
     private func save(_ files: StoredFiles = .all) {
         let files = files.union(pendingRefreshFiles)
         pendingRefreshFiles = []
+        FullBackupChangeSignal.noteChange()
         if files.contains(.sources) { save(sources, to: sourceStorageURL) }
         if files.contains(.folders) { save(folders, to: folderStorageURL) }
         if files.contains(.articles) { save(cachedArticlesBySource, to: articleStorageURL) }

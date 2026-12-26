@@ -73,6 +73,9 @@ struct yuedu_appApp: App {
         // every store below reads from the new locations. A launch that touched a store
         // before this ran would come up with an empty shelf.
         StorageMigration.runIfNeeded()
+        // A full backup restore staged by the previous launch lands here, after the
+        // legacy storage move and before every store below reads its files.
+        FullBackupRestoreBootstrap.applyPendingRestoreIfNeeded()
         // Immediately after the migration and before anything else can log: every
         // `AppLogger` call from here on is captured for 設定 → 診斷與回報, and the
         // session record is what tells the next launch whether this one survived.
@@ -325,6 +328,7 @@ struct yuedu_appApp: App {
                     #endif
                     // Unified library 2d: WebDAV libraries index in the foreground, on Wi-Fi.
                     NetworkPathMonitor.shared.start()
+                    FullBackupAutoSync.shared.sceneBecameActive()
                     // The phase is set here, now, and by every change below; never after the
                     // attach below, which awaits and would overwrite a newer phase with this one.
                     WebDAVIndexCoordinator.shared.setActive(scenePhase == .active)
@@ -380,9 +384,11 @@ struct yuedu_appApp: App {
                     // save below, and waits for queued writes to land
                     // (`BookStore.queuedWritesLanded`).
                     WebDAVAutoSync.shared.sceneEnteredBackground()
+                    FullBackupAutoSync.shared.sceneEnteredBackground()
                 case .active:
                     DiagnosticLog.shared.noteBecameActive()
                     WebDAVAutoSync.shared.sceneBecameActive()
+                    FullBackupAutoSync.shared.sceneBecameActive()
                 default: break
                 }
                 // Inactive, not only background: the app switcher kills the app

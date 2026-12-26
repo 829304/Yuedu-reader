@@ -74,7 +74,7 @@ final class OPDSCatalogStore: @MainActor ObservableObject {
                let normalized = OPDSCatalog.normalizedURL(url, kind: .webDAV) {
                 var copied = add(name: normalized.host ?? "WebDAV", url: normalized.absoluteString,
                                  username: defaults.string(forKey: "webdav_username"),
-                                 password: defaults.string(forKey: "webdav_password"), kind: .webDAV)
+                                 password: WebDAVCredentials.migrationPassword(defaults: defaults), kind: .webDAV)
                 // A backup server the reader never added as a library: not indexed until they
                 // turn it on (maintainer, 2026-10-10).
                 copied.indexesBooks = false

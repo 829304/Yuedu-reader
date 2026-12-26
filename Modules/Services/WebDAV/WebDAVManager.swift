@@ -19,11 +19,11 @@ enum WebDAVError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL:           return "伺服器網址格式無效"
-        case .authenticationFailed: return "認證失敗，請確認帳號和密碼"
-        case .connectionFailed(let code): return "連線失敗（HTTP \(code)）"
-        case .noData:               return "伺服器未返回資料"
-        case .fileNotFound:         return "雲端找不到備份檔案"
+        case .invalidURL:           return localized("伺服器網址格式無效")
+        case .authenticationFailed: return localized("認證失敗，請確認帳號和密碼")
+        case .connectionFailed(let code): return String(format: localized("連線失敗（HTTP %d）"), code)
+        case .noData:               return localized("伺服器未返回資料")
+        case .fileNotFound:         return localized("雲端找不到備份檔案")
         }
     }
 }
@@ -61,7 +61,7 @@ final class WebDAVManager: @MainActor ObservableObject {
         didSet { UserDefaults.standard.set(username, forKey: "webdav_username") }
     }
     @Published var password: String {
-        didSet { UserDefaults.standard.set(password, forKey: "webdav_password") }
+        didSet { WebDAVCredentials.savePassword(password) }
     }
 
     // MARK: State
@@ -112,7 +112,7 @@ final class WebDAVManager: @MainActor ObservableObject {
     private init() {
         serverUrl    = UserDefaults.standard.string(forKey: "webdav_url") ?? ""
         username     = UserDefaults.standard.string(forKey: "webdav_username") ?? ""
-        password     = UserDefaults.standard.string(forKey: "webdav_password") ?? ""
+        password     = WebDAVCredentials.loadPassword()
         lastSyncDate = UserDefaults.standard.object(forKey: "webdav_last_sync") as? Date
     }
 
@@ -173,7 +173,7 @@ final class WebDAVManager: @MainActor ObservableObject {
     /// The reading setup and the customised look stay out (`includesCustomization: false`):
     /// with their pictures and fonts they run to tens of megabytes, sent on every automatic sync.
     nonisolated func backup() async throws {
-        await setSync(true, message: "備份中…")
+        await setSync(true, message: localized("備份中…"))
         defer { Task { @MainActor in self.isSyncing = false } }
 
         try? await mkcol(path: "/yuedu/")
@@ -190,7 +190,7 @@ final class WebDAVManager: @MainActor ObservableObject {
 
         await MainActor.run {
             self.lastSyncDate = Date()
-            self.statusMessage = "備份成功"
+            self.statusMessage = localized("備份成功")
         }
     }
 
@@ -237,7 +237,7 @@ final class WebDAVManager: @MainActor ObservableObject {
     // MARK: - Private Restore Implementation
 
     nonisolated private func performRestore(skipConflictCheck: Bool) async throws {
-        await setSync(true, message: "還原中…")
+        await setSync(true, message: localized("還原中…"))
         defer { Task { @MainActor in self.isSyncing = false } }
 
         // ── Conflict Detection ──────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ final class WebDAVManager: @MainActor ObservableObject {
                 if isOtherDevice, let localSync = await MainActor.run(body: { self.lastSyncDate }) {
                     await MainActor.run {
                         self.pendingConflict = SyncConflict(remote: remote, localLastSync: localSync)
-                        self.statusMessage = "偵測到衝突，請選擇要使用哪個版本"
+                        self.statusMessage = localized("偵測到衝突，請選擇要使用哪個版本")
                     }
                     return
                 }
@@ -273,7 +273,7 @@ final class WebDAVManager: @MainActor ObservableObject {
 
         await MainActor.run {
             self.lastSyncDate = Date()
-            self.statusMessage = "還原成功"
+            self.statusMessage = localized("還原成功")
         }
     }
 

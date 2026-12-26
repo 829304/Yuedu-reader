@@ -17,6 +17,7 @@ final class RSSAppNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
         RSSNotificationManager.shared.start()
         RSSBackgroundRefresh.shared.register()
         RSSBackgroundRefresh.shared.schedule()
+        FullBackupAutoSync.shared.registerBackgroundTasks()
         return true
     }
 

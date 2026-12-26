@@ -117,6 +117,7 @@ struct OnboardingStartPage: View {
     let starts: [OnboardingStart]
     let focus: AccessibilityFocusState<OnboardingPage?>.Binding
     let choose: (OnboardingStart) -> Void
+    var restoreBackup: (() -> Void)? = nil
 
     var body: some View {
         OnboardingPageScaffold {
@@ -130,6 +131,14 @@ struct OnboardingStartPage: View {
                         .buttonStyle(ExploreTileButtonStyle())
                         .accessibilityIdentifier("onboarding.start.\(start.rawValue)")
                     }
+                }
+                if let restoreBackup {
+                    Button(action: restoreBackup) {
+                        Label(localized("從 WebDAV 備份恢復"), systemImage: "icloud.and.arrow.down")
+                            .font(DSFont.body)
+                            .foregroundColor(DSColor.accent)
+                    }
+                    .accessibilityIdentifier("onboarding.restore")
                 }
             }
         }

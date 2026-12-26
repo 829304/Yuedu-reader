@@ -14,6 +14,18 @@ struct BackupSyncView: View {
             Form {
                 Section {
                     NavigationLink {
+                        FullBackupView()
+                    } label: {
+                        syncRow(
+                            icon: "externaldrive.fill",
+                            title: localized("完整備份（WebDAV）"),
+                            detail: webDAVManager.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? localized("尚未設定伺服器")
+                                : localized("完整裝置備份")
+                        )
+                    }
+
+                    NavigationLink {
                         WebDAVSyncView()
                     } label: {
                         syncRow(

@@ -62,6 +62,7 @@ struct OnboardingView: View {
     /// Whether the welcome page has come in, kept here because the pager drops pages it
     /// has scrolled away from: coming back to it does not play its entrance again.
     @State private var welcomeHasAppeared = false
+    @State private var showingFullBackupRestore = false
     @AccessibilityFocusState private var focusedTitle: OnboardingPage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -93,6 +94,21 @@ struct OnboardingView: View {
         // VoiceOver starts each page at its title, wherever the page was turned from.
         .onChange(of: page) { _, newPage in
             focusedTitle = newPage
+        }
+        .sheet(isPresented: $showingFullBackupRestore) {
+            NavigationStack {
+                FullBackupView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                showingFullBackupRestore = false
+                            } label: {
+                                Image(systemName: "xmark")
+                            }
+                            .accessibilityLabel(localized("關閉"))
+                        }
+                    }
+            }
         }
     }
 
@@ -159,7 +175,12 @@ struct OnboardingView: View {
         case .reading:
             OnboardingReadingPage(rows: content.reading, focus: $focusedTitle)
         case .start:
-            OnboardingStartPage(starts: content.starts, focus: $focusedTitle, choose: { finish($0) })
+            OnboardingStartPage(
+                starts: content.starts,
+                focus: $focusedTitle,
+                choose: { finish($0) },
+                restoreBackup: { showingFullBackupRestore = true }
+            )
         }
     }
 

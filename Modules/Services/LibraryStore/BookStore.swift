@@ -1478,6 +1478,7 @@ class BookStore: @MainActor ObservableObject {
         let elapsed = now.timeIntervalSince(firstPendingSaveRequestedAt ?? now)
         let delay = max(0, min(2.0, Self.metadataSaveMaximumDelay - elapsed))
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+        FullBackupChangeSignal.noteChange()
     }
 
     /// Every book this device holds a record of, on the shelf or only read.
@@ -1508,6 +1509,7 @@ class BookStore: @MainActor ObservableObject {
         // After the write is queued: the hold covers what is queued when it is taken, and
         // taken first it was released before this write ran.
         holdAppUntilQueuedWritesLand()
+        FullBackupChangeSignal.noteChange()
     }
 
     /// Writes a debounced save now. The scene calls this on its way out of the

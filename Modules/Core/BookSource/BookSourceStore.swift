@@ -1300,6 +1300,7 @@ class BookSourceStore: @MainActor ObservableObject {
     /// a write is the whole library, so how often one runs is what decides the disk it costs.
     private func save(reason: String) {
         guard pendingWrite.replace(with: sources, reason: reason) else { return }
+        FullBackupChangeSignal.noteChange()
         let url = fileURL
         let pendingWrite = self.pendingWrite
         Self.persistQueue.async {

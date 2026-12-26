@@ -6,6 +6,8 @@
 	<array>
 		<string>com.yuedu.rss.feedRefresh</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).sourceCheck.*</string>
+		<string>com.829304.yuedureader.fullBackup.refresh</string>
+		<string>com.829304.yuedureader.fullBackup.processing</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
@@ -96,6 +98,7 @@
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>processing</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
