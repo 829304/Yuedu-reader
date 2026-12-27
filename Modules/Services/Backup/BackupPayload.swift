@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// One local backup, as named files: a zip whose entries are these names
 /// (`LocalBackupArchive`). The full-device WebDAV backup has its own snapshot format under
@@ -116,9 +120,9 @@ enum BackupPayload {
         return try JSONEncoder().encode(books.filter { $0.isInBookshelf || $0.versionOf != nil }.map { $0.strippedForSync() })
     }
 
-    /// The manifest a backup carries: which device made it and when.
+    /// The manifest a local backup carries: which device made it and when.
     static func manifest() async -> Manifest {
-        let deviceName = await MainActor.run { UIDevice.current.name }
+        let deviceName = await MainActor.run { PlatformApp.deviceName }
         return Manifest(
             deviceId: deviceId,
             deviceName: deviceName,

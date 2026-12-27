@@ -9,7 +9,7 @@ struct ReaderSurfaceBackground: View {
     let imageURL: URL?
 
     @State private var loadedURL: URL?
-    @State private var loadedImage: UIImage?
+    @State private var loadedImage: PlatformImage?
 
     var body: some View {
         // Keep decorative pixels out of layout measurement. A tall image used
@@ -19,7 +19,7 @@ struct ReaderSurfaceBackground: View {
         theme.backgroundColor
             .overlay {
                 if let imageURL, loadedURL == imageURL, let loadedImage {
-                    Image(uiImage: loadedImage)
+                    Image(platformImage: loadedImage)
                         .resizable()
                         .scaledToFill()
                 }
@@ -38,7 +38,7 @@ struct ReaderSurfaceBackground: View {
     }
 
     /// Reads and decodes off the main actor; the theme colour stays underneath until it lands.
-    nonisolated static func loadImage(at url: URL) async -> UIImage? {
+    nonisolated static func loadImage(at url: URL) async -> PlatformImage? {
         let data: Data
         do {
             data = try Data(contentsOf: url)

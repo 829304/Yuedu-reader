@@ -53,7 +53,7 @@ final class RuleModuleAddFlow: ObservableObject {
     }
 
     /// Opens a route; a menu's choice reaches here only once the menu or its chooser has gone.
-    func begin(_ route: RuleModuleAddRoute, clipboard: () -> String? = { UIPasteboard.general.string }) {
+    func begin(_ route: RuleModuleAddRoute, clipboard: () -> String? = { PlatformPasteboard.string }) {
         guard let route = disclaimer.pass(route) else { return }
         model.reset()
         switch route {

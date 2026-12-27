@@ -1,6 +1,5 @@
 import Combine
 import SwiftUI
-import UIKit
 
 /// 完整備份（WebDAV）: full-device snapshots under `/yuedu/full/v2/`.
 ///
@@ -10,7 +9,9 @@ import UIKit
 struct FullBackupView: View {
     @StateObject private var manager = WebDAVManager.shared
     @StateObject private var controller = FullBackupController()
+    #if os(iOS)
     @StateObject private var autoSync = FullBackupAutoSync.shared
+    #endif
     @State private var restoreCandidate: FullBackupSnapshotSummary?
     @State private var transferTask: Task<Void, Never>?
     @State private var passphraseInput = ""
@@ -27,7 +28,9 @@ struct FullBackupView: View {
             serverSection
             selectionSection
             securitySection
+            #if os(iOS)
             autoBackupSection
+            #endif
             backupSection
             restoreSection
         }
@@ -71,6 +74,7 @@ struct FullBackupView: View {
         .onAppear {
             hasBackupPassphrase = FullBackupSecretStore.loadPassphrase() != nil
         }
+        #if os(iOS)
         .onChange(of: autoBackupEnabled) { _, _ in
             autoSync.preferencesChanged()
         }
@@ -78,6 +82,7 @@ struct FullBackupView: View {
         .onChange(of: chargingOnly) { _, _ in autoSync.preferencesChanged() }
         .onChange(of: includeDownloads) { _, _ in autoSync.preferencesChanged() }
         .onChange(of: manager.serverUrl) { _, _ in autoSync.preferencesChanged() }
+        #endif
     }
 
     // MARK: - Sections
@@ -164,6 +169,7 @@ struct FullBackupView: View {
         .disabled(controller.isWorking)
     }
 
+    #if os(iOS)
     private var autoBackupSection: some View {
         Section {
             Toggle(localized("自動備份"), isOn: $autoBackupEnabled)
@@ -199,6 +205,7 @@ struct FullBackupView: View {
         .interfaceSectionSurface()
         .disabled(controller.isWorking)
     }
+    #endif
 
     private var backupSection: some View {
         Section {
@@ -332,12 +339,16 @@ struct FullBackupView: View {
     }
 
     private var latestBackupDate: Date? {
+        #if os(iOS)
         switch (controller.lastBackupDate, autoSync.lastBackupDate) {
         case let (manual?, automatic?): return max(manual, automatic)
         case let (manual?, nil): return manual
         case let (nil, automatic?): return automatic
         default: return nil
         }
+        #else
+        return controller.lastBackupDate
+        #endif
     }
 
     private var connection: FullBackupConnection {
@@ -355,14 +366,18 @@ struct FullBackupView: View {
         }
         hasBackupPassphrase = true
         passphraseInput = ""
+        #if os(iOS)
         autoSync.noteDataChanged()
+        #endif
     }
 
     private func clearBackupPassphrase() {
         _ = FullBackupSecretStore.clearPassphrase()
         hasBackupPassphrase = false
         passphraseInput = ""
+        #if os(iOS)
         autoSync.noteDataChanged()
+        #endif
     }
 
     private func startBackup() {
@@ -374,7 +389,7 @@ struct FullBackupView: View {
         )
         let device = FullBackupDeviceInfo(
             deviceId: BackupPayload.deviceId,
-            deviceName: UIDevice.current.name,
+            deviceName: PlatformApp.deviceName,
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
             appBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         )
@@ -493,7 +508,9 @@ final class FullBackupController: ObservableObject {
                 Task { @MainActor [weak self] in self?.apply(progress) }
             }
             lastBackupDate = summary.createdAt
+            #if os(iOS)
             FullBackupAutoSync.shared.recordBackup(at: summary.createdAt)
+            #endif
             statusMessage = localized("備份成功")
             await loadSnapshots(connection: connection, showErrors: false)
         } catch {

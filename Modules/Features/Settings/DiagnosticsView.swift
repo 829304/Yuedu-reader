@@ -1,6 +1,10 @@
 import Combine
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// 設定 → 診斷紀錄.
 ///
@@ -191,7 +195,7 @@ struct DiagnosticsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        UIPasteboard.general.string = exportBundle.render()
+                        PlatformPasteboard.string = exportBundle.render()
                         showCopiedAlert = true
                     } label: {
                         Label(localized("複製全部"), systemImage: "doc.on.doc")

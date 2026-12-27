@@ -159,6 +159,7 @@ struct AIRecommendationRow: View {
                 }
         } else {
             Menu { menuItems } label: { label }
+                .inPageMenu()
                 .accessibilityLabel(localized("更多"))
                 .accessibilityIdentifier("home.row.more.\(rowID)")
         }

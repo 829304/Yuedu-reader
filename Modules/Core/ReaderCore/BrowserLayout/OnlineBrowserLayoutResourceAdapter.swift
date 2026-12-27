@@ -1,6 +1,10 @@
 import YueduCoreText
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// An online book for the browser engine (`BrowserLayoutResourceProviding`): the chapters a
 /// 來源配置 serves, as the legacy builder read them (`OnlineProviderAttributedStringBuilder`).
@@ -60,6 +64,7 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
         /// Every picture an HTML of this chapter has named: names come from what a picture
         /// draws, so one HTML's names stay good while another is being laid out.
         var pictures: [String: BrowserAddedPicture]
+        let picturesInText: [String: String]
     }
 
     /// What a prepared chapter depends on: a change to any of them prepares it again.
@@ -149,7 +154,8 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
         )
         testPreparationCounts[index, default: 0] += 1
         let pictures = (prepared[index]?.pictures ?? [:]).merging(result.pictures) { _, new in new }
-        prepared[index] = PreparedChapter(inputs: inputs, rules: rules, html: result.html, pictures: pictures)
+        prepared[index] = PreparedChapter(inputs: inputs, rules: rules, html: result.html, pictures: pictures,
+                                          picturesInText: result.picturesInText)
         remember(index)
         return result.html
     }
@@ -200,6 +206,8 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
         return !chapter.pictures.isEmpty || chapter.html.contains(OnlineChapterHTML.reviewImageClass)
             || chapter.inputs.titleArt != nil
     }
+
+    func picturesInText(forChapter index: Int) -> [String: String] { prepared[index]?.picturesInText ?? [:] }
 
     // MARK: - CSS and fonts
 
@@ -279,7 +287,7 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
 
     // MARK: - Pictures
 
-    func prefetchImages(forChapter index: Int, html: String, renderWidth: CGFloat) async -> [String: UIImage] {
+    func prefetchImages(forChapter index: Int, html: String, renderWidth: CGFloat) async -> [String: PlatformImage] {
         let sources: Set<String>
         do {
             sources = try HTMLResourceReferences.imageSources(in: html)
@@ -291,7 +299,7 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
             return [:]
         }
         guard !sources.isEmpty else { return [:] }
-        let loaded = Locked<[String: UIImage]>([:])
+        let loaded = Locked<[String: PlatformImage]>([:])
         _ = await BoundedConcurrentResults.run(
             keys: Array(sources),
             maxConcurrent: Self.imagePrefetchConcurrency
@@ -304,14 +312,14 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
         return loaded.withLock { $0 }
     }
 
-    func loadImage(forChapter index: Int, source src: String, renderWidth: CGFloat) async -> UIImage? {
+    func loadImage(forChapter index: Int, source src: String, renderWidth: CGFloat) async -> PlatformImage? {
         if src.hasPrefix(BrowserAddedPicture.scheme + ":") {
             return await addedPicture(named: src, forChapter: index, renderWidth: renderWidth)
         }
         return await sourcePicture(src, forChapter: index, renderWidth: renderWidth)
     }
 
-    private func addedPicture(named name: String, forChapter index: Int, renderWidth: CGFloat) async -> UIImage? {
+    private func addedPicture(named name: String, forChapter index: Int, renderWidth: CGFloat) async -> PlatformImage? {
         if prepared[index]?.pictures[name] == nil {
             // Let go of with the chapter's prepared HTML while the engine still draws from it:
             // prepare the chapter again, which names the same pictures.
@@ -344,7 +352,7 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
     /// The legacy builder then asked the book's resources (`UniversalBookResourceAdapter`)
     /// for it, which for an online book is the same web address again without the source's
     /// headers; that second request is not made here.
-    private func sourcePicture(_ src: String, forChapter index: Int, renderWidth: CGFloat) async -> UIImage? {
+    private func sourcePicture(_ src: String, forChapter index: Int, renderWidth: CGFloat) async -> PlatformImage? {
         let requested = absolute(src, inChapter: index)
         let cleaned = OnlineImageLoader.cleanImageSource(requested)
         guard !cleaned.isEmpty else { return nil }
@@ -378,7 +386,7 @@ final class OnlineBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding, 
         directory: URL,
         cleaned: String,
         decode: (@Sendable (Data, String) async -> Data?)?
-    ) async -> UIImage? {
+    ) async -> PlatformImage? {
         guard let data = await OnlineImageDiskCache.readData(directory: directory, url: cleaned) else {
             return nil
         }

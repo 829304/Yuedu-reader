@@ -147,81 +147,7 @@ struct ContentView: View {
             )
             .frame(width: 0, height: 0)
         }
-        .sheet(
-            item: Binding(
-                get: {
-                    // An outcome alert takes precedence, same ordering as the customization
-                    // handoff above.
-                    importDrainer.lastOutcome == nil ? importDrainer.bookSourceReviewRequest : nil
-                },
-                set: { request in
-                    guard request == nil,
-                          let id = importDrainer.bookSourceReviewRequest?.id else { return }
-                    importDrainer.didPresentBookSourceReview(requestID: id)
-                }
-            )
-        ) { request in
-            BookSourceImportReviewHost(
-                sources: request.sources,
-                route: .shared,
-                onFinish: { count in
-                    importDrainer.didPresentBookSourceReview(requestID: request.id)
-                    // Report through the drainer's own alert rather than a second mechanism.
-                    importDrainer.lastOutcome = SharedImportQueueDrainer.Outcome(
-                        importedCount: count,
-                        failureCount: 0,
-                        importedBookSourceCount: count
-                    )
-                },
-                onCancel: {
-                    importDrainer.didPresentBookSourceReview(requestID: request.id)
-                }
-            )
-        }
-        // A shared 語音源 pack (FB-325): after the outcome alert and any 來源配置 pack from the
-        // same drain, through the list 語音源設定's own import opens.
-        .ttsSourceImportReview(
-            Binding(
-                get: {
-                    importDrainer.lastOutcome == nil && importDrainer.bookSourceReviewRequest == nil
-                        ? importDrainer.ttsSourceReviewRequest : nil
-                },
-                set: { request in
-                    guard request == nil,
-                          let id = importDrainer.ttsSourceReviewRequest?.id else { return }
-                    importDrainer.didPresentTTSSourceReview(requestID: id)
-                }
-            )
-        ) { count in
-            importDrainer.lastOutcome = SharedImportQueueDrainer.Outcome(
-                importedCount: count,
-                failureCount: 0
-            )
-        }
-        .overlay(alignment: .bottom) {
-            if importDrainer.activeImportCount > 0 {
-                ProgressView(localized("匯入中，請稍候…"))
-                    .padding(DSSpacing.md)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DSRadius.md))
-                    .padding(DSSpacing.md)
-            }
-        }
-        .alert(
-            localized("匯入"),
-            isPresented: Binding(
-                get: { importDrainer.lastOutcome != nil },
-                set: { isPresented in
-                    if !isPresented { importDrainer.lastOutcome = nil }
-                }
-            ),
-            presenting: importDrainer.lastOutcome
-        ) { _ in
-            Button(localized("確定"), role: .cancel) {
-                importDrainer.lastOutcome = nil
-            }
-        } message: { outcome in
-            Text(Self.sharedImportMessage(for: outcome))
-        }
+        .modifier(SharedImportReviews())
         // Screens that set a font of their own redraw with the new weight, as they do
         // when the global font changes; the root `.font` above reaches the rest.
         .onChange(of: isBoldTextOn) { _, _ in
@@ -319,41 +245,21 @@ struct ContentView: View {
         }
     }
 
-    static func sharedImportMessage(for outcome: SharedImportQueueDrainer.Outcome) -> String {
-        let imported = outcome.importedCount
-        let failed = outcome.failureCount
-        let summary: String
-        if imported > 0 && failed == 0 {
-            summary = String(format: localized("成功匯入 %d 個項目"), imported)
-        } else if imported > 0 {
-            summary = String(
-                format: localized("成功匯入 %1$d 個項目，%2$d 個失敗"), imported, failed)
-        } else {
-            summary = String(format: localized("%d 個項目匯入失敗"), failed)
-        }
-        // Why, as the Files importer says it; the count above already gives the total, so
-        // a long batch of failures keeps the alert short.
-        let reasons = outcome.failures.prefix(Self.sharedImportReasonLimit)
-        return reasons.isEmpty ? summary : summary + "\n\n" + reasons.joined(separator: "\n")
-    }
-
-    static let sharedImportReasonLimit = 3
-
     /// The root tab bar is driven by `GlobalSettings` so users can hide pages
     /// and customize tab icon assets without changing the feature screens.
     @ViewBuilder
     private var tabView: some View {
-        if #available(iOS 26.0, *) {
-            roleTabsTabView
-        } else if #available(iOS 18.0, *) {
-            visibleTabsTabView
+        if #available(iOS 18.0, *) {
+            valueTabsTabView
         } else {
-            // iOS 17's TabView keys each tab by its position, so showing or hiding a tab
-            // rebuilds every tab after it — and a rebuilt NavigationStack gets a second
-            // navigation controller while its root still belongs to the first. iOS 17.5
-            // leaves that tab blank; iOS 17.0 lays one navigation item out in two bars and
-            // throws "Layout requested for visible navigation bar … top item belongs to a
-            // different navigation bar" (Crashlytics fe741015, on 書架, which sits after 探索).
+            // `.tabItem` tabs are known to the TabView by their position, so showing, hiding or
+            // moving a tab gives a tab on screen a new page — and its NavigationStack a second
+            // navigation controller while its root still belongs to the first: "Layout requested
+            // for visible navigation bar … top item belongs to a different navigation bar"
+            // (Crashlytics fe741015). iOS 17 does it to the selected tab every time (17.0
+            // throws, 17.5 leaves the tab blank); iOS 26.4 does it now and then, when the tabs
+            // change within a moment of a tab switch. `Tab(value:)` tabs, known by their value,
+            // did not in the same runs, but they are iOS 18+.
             // A new identity per tab set replaces every tab together with the one
             // navigation controller that hosts its stack. Placeholders for hidden tabs
             // (`EmptyView`) did not help: they take no position. Remove this when iOS 17
@@ -394,26 +300,33 @@ struct ContentView: View {
         }
     }
 
-    /// 搜索 as iOS 26's search tab, as Apple Music has it: while a page scrolls and the bar shrinks
-    /// (`rootTabBarMinimizeStyle()`), it stands apart on the right as its own button beside the
-    /// shrunk current tab; in the full bar it is the rightmost tab (iOS 27.2 simulator). That takes
-    /// the `.search` role, which `Tab` carries and `.tabItem` does not. The system places a search
-    /// tab itself, so 搜索 takes the role only while it is already the last tab, as it is by
-    /// default: a reader who moved it (#92, `rootTabOrderIDs`) keeps it where they put it, as a
-    /// plain tab. Before iOS 26 there is no shrunk bar to stand apart from, so those versions keep
-    /// `visibleTabsTabView`.
-    @available(iOS 26.0, *)
-    private var roleTabsTabView: some View {
+    /// Each tab known by its value, so its page and navigation controller stay its own whatever
+    /// tabs come, go or move around it (`tabView`).
+    @available(iOS 18.0, *)
+    private var valueTabsTabView: some View {
         let tabs = gs.visibleRootTabs
         return TabView(selection: rootTabSelection) {
             ForEach(tabs) { tab in
-                Tab(value: tab, role: tab == .search && tab == tabs.last ? .search : nil) {
+                Tab(value: tab, role: rootTabRole(for: tab, in: tabs)) {
                     rootTabPage(for: tab)
                 } label: {
                     rootTabItemLabel(for: tab)
                 }
             }
         }
+    }
+
+    /// 搜索 as iOS 26's search tab, as Apple Music has it: while a page scrolls and the bar shrinks
+    /// (`rootTabBarMinimizeStyle()`), it stands apart on the right as its own button beside the
+    /// shrunk current tab; in the full bar it is the rightmost tab (iOS 27.2 simulator). The system
+    /// places a search tab itself, so 搜索 takes the role only while it is already the last tab, as
+    /// it is by default: a reader who moved it (#92, `rootTabOrderIDs`) keeps it where they put it,
+    /// as a plain tab. Before iOS 26 there is no shrunk bar to stand apart from, so there it is
+    /// always a plain tab.
+    @available(iOS 18.0, *)
+    private func rootTabRole(for tab: RootTabItem, in tabs: [RootTabItem]) -> TabRole? {
+        guard #available(iOS 26.0, *), tab == .search, tab == tabs.last else { return nil }
+        return .search
     }
 
     private var shouldHideRootTabLabels: Bool {
@@ -503,124 +416,6 @@ struct ContentView: View {
             icon()
         }
         .labelStyle(.iconOnly)
-    }
-}
-
-/// Hands the whole app the themes on screen, and only when they may have changed.
-///
-/// A modifier of its own, not `.environment(\.appThemes, …)` in `ContentView.body`: that body
-/// runs for every tab switch, and for a while after a launch SwiftUI took the equal themes it
-/// wrote for new ones (seen in the minute after a simulator's boot). The now-playing host then
-/// passed its environment to every page, and the page left and the page shown resolved each of
-/// their texts again (~530 ms a switch with 600 groups in 資源庫, against ~135; iOS 27.2
-/// simulator, 2026-12-23). This one holds a reference alone, so the root's body running again
-/// stops here; its own runs when what it reads changes.
-private struct AppThemesEnvironment: ViewModifier {
-    @ObservedObject var subscriptionStore: SubscriptionStore
-
-    func body(content: Content) -> some View {
-        content.environment(\.appThemes, Self.themes(subscriptionStore: subscriptionStore))
-    }
-
-    static func themes(subscriptionStore: SubscriptionStore) -> ActiveAppThemes {
-        ActiveAppThemes(
-            light: theme(for: .light, subscriptionStore: subscriptionStore),
-            dark: theme(for: .dark, subscriptionStore: subscriptionStore)
-        )
-    }
-
-    static func theme(for scheme: ColorScheme, subscriptionStore: SubscriptionStore) -> AppearanceThemePreset? {
-        GlobalSettings.shared.appThemeOnScreen(
-            for: scheme,
-            isProActive: subscriptionStore.hasAccess(.readerThemePacks),
-            hasResolvedEntitlements: subscriptionStore.hasResolvedEntitlements
-        )
-    }
-}
-
-/// Retints scrollable Form/List surfaces to the active app theme by hiding the
-/// system background and painting the themed page color behind — plus, when the
-/// user configured a page background (Pro), the per-scope gradient/image layer.
-/// The default palette resolves to the system grouped background, so default users
-/// keep the same appearance while the view structure stays stable across updates.
-/// The book a closed reader is still narrating, reopened full screen from the app root's
-/// now-playing bar. An audiobook's player opens out of the bar itself (`NowPlayingPopupHost`).
-///
-/// Its own view, observing `NowPlayingHub`, so the root does not: the hub publishes on every
-/// spoken sentence (`currentSegmentIndex`), and the root observing it re-ran `ContentView.body`
-/// — the RSS unread count, every tab's icon — once per sentence for as long as TTS played.
-/// Re-running this modifier's body does not re-run `content`.
-private struct AudiobookPlayerPresentation: ViewModifier {
-    @ObservedObject private var hub = NowPlayingHub.shared
-    let store: BookStore
-
-    func body(content: Content) -> some View {
-        content.fullScreenCover(item: $hub.appRootDestination) { destination in
-            NowPlayingArtworkDestinationView(destination: destination)
-                .environmentObject(store)
-        }
-    }
-}
-
-/// What the now-playing mini-player's artwork opens (`NowPlayingHub.openFromArtwork`), presented
-/// full screen by the mini-player's host: the app root, or the reader the mini-player is in.
-struct NowPlayingArtworkDestinationView: View {
-    let destination: NowPlayingHub.ArtworkDestination
-    @EnvironmentObject private var store: BookStore
-
-    var body: some View {
-        switch destination {
-        case .narratedBook(let bookID):
-            // Its reader takes the narration over as it opens (`ReaderView.init`).
-            BookReaderView(bookId: bookID)
-        case .audiobookPlayer(let bookID):
-            // A 作品詳情 audiobook played without adding it to the shelf has no book for the
-            // reader entry to open: its player is all there is.
-            if store.books.contains(where: { $0.id == bookID }) {
-                BookReaderView(bookId: bookID)
-            } else {
-                AudiobookReaderView(bookId: bookID)
-            }
-        }
-    }
-}
-
-private struct ThemedSurfaceBackground: ViewModifier {
-    let scope: AppearancePageBackgroundScope
-    let isProActive: Bool
-    @Bindable private var gs = GlobalSettings.shared
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// Custom page background for this tab, with global fallback. Inactive when
-    /// the Pro entitlement lapses so backgrounds degrade like themes do.
-    private var pageBackgroundSlice: AppearancePageBackgroundSlice? {
-        guard isProActive else { return nil }
-        return gs.resolvedPageBackgroundSlice(for: scope, colorScheme: colorScheme)
-    }
-
-    /// One structure for every state, on purpose.
-    ///
-    /// An `if/else` over `content` here returns a different branch of
-    /// `_ConditionalContent` per state, which gives the tab's whole subtree a new
-    /// identity the moment the state flips — and SwiftUI rebuilds a subtree whose
-    /// identity changed. That is what popped every pushed screen back to the tab
-    /// root ("閃回設定頁") whenever the theme moved between 默認 (no override) and
-    /// any real theme, or a page background appeared. Keep `content` wrapped in
-    /// exactly one `.background`; branch *inside* it, where an identity change
-    /// only costs a redraw of the backdrop.
-    func body(content: Content) -> some View {
-        let slice = pageBackgroundSlice
-        return content.background {
-            ZStack {
-                // Keep this node present for every appearance. Changing a
-                // conditional child here while a reader is directly pushed onto
-                // the shelf navigation stack can make SwiftUI reconcile the
-                // tab subtree and detach the reader on foreground resume.
-                DSColor.groupedBackground
-                AppearancePageBackgroundLayerView(slice: slice)
-            }
-            .ignoresSafeArea()
-        }
     }
 }
 

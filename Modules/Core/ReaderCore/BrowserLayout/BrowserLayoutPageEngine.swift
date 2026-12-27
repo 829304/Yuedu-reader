@@ -53,6 +53,9 @@ final class BrowserLayoutPageEngine {
     var onChapterLayoutUnresolved: ((Int, ChapterLayoutOutcome) -> Void)?
     var onNavigateToPage: ((Int) -> Void)?
     var onLinkNavigate: ((Int) -> Void)?
+    /// Where a link in the book leads, for a host that shows places and not page numbers (the Mac's
+    /// reader). Set, it is told in place of `onLinkNavigate`.
+    var onLinkPlace: ((CoreTextReadingPosition) -> Void)?
 
     // MARK: - Dependencies
 
@@ -261,6 +264,11 @@ final class BrowserLayoutPageEngine {
     /// Which engine a chapter uses (decided once, cached).
     func choice(for spineIndex: Int) -> ChapterEngineChoice? {
         choices[spineIndex]
+    }
+
+    /// The videos, sounds and web pages in the chapter's text, by the node each stands for.
+    func mediaAttachments(inChapter spineIndex: Int) -> [Int: EPUBMediaAttachment] {
+        browserChapters[spineIndex]?.mediaAttachments ?? [:]
     }
 
     // MARK: - LayoutLifecycle
@@ -516,8 +524,9 @@ final class BrowserLayoutPageEngine {
             // The colours the chapter's text is laid out in, for a theme change to replace: one
             // that comes before its first page is published has not touched them.
             var laidOutTextColor = themeTextColor, laidOutBackgroundColor = themeBackgroundColor
-            let evaluation = try await chapterEvaluation(for: spineIndex, input: input, writingMode: writingMode,
-                                                         admitted: admitted) { bodyInlineStyle in
+            let illustrated = illustratedInput(forChapter: spineIndex, input: input, store: store)
+            let evaluation = try await chapterEvaluation(for: spineIndex, input: illustrated ?? input, writingMode: writingMode,
+                                                         admitted: illustrated == nil ? admitted : nil) { bodyInlineStyle in
                 (laidOutTextColor, laidOutBackgroundColor) = (themeTextColor, themeBackgroundColor)
                 return browserConfigInputs(html: html, bodyInlineStyle: bodyInlineStyle, writingMode: writingMode)
             }
@@ -525,14 +534,12 @@ final class BrowserLayoutPageEngine {
             await loadBackgroundImages(evaluation.backgroundImageSources, forChapter: spineIndex,
                                        renderWidth: contentWidth, into: store)
             guard isCurrentWork(generation) else { return }
-            #if os(iOS)
             await BrowserExternalEmbedPreparer.prepare(evaluation.externalRenderRequests, renderWidth: contentWidth,
                                                        displayScale: settings.displayScale, into: store)
             guard isCurrentWork(generation) else { return }
             if evaluation.externalRenderRequests.contains(where: \.usesThemeTextColor) {
                 themedEmbedSpines.insert(spineIndex)
             }
-            #endif
             if settings.regexHighlightConfiguration.isEnabled {
                 await ReaderStyleAssetStore.shared.prewarmRegexHighlightAssets(
                     configuration: settings.regexHighlightConfiguration,
@@ -540,13 +547,11 @@ final class BrowserLayoutPageEngine {
                 )
                 guard isCurrentWork(generation) else { return }
             }
-            #if os(iOS)
             // 對話氣泡's skins and avatars: drawing reads them from the cache only.
             if settings.dialogueBubbleStyle.isEnabled {
                 await ReaderStyleAssetStore.shared.prewarmDialogueBubbleAssets(style: settings.dialogueBubbleStyle)
                 guard isCurrentWork(generation) else { return }
             }
-            #endif
             // Retry-storm seal: count session creation per (generation, spine).
             // A chapter ensures at most once normally; more than twice on a
             // NON-terminal chapter is the livelock — fault loudly in debug.
@@ -796,6 +801,15 @@ final class BrowserLayoutPageEngine {
     private func styleInput(forChapter spineIndex: Int, html: String) async -> CSSFrontendInput {
         let input = await resource.cssFrontendInput(forChapter: spineIndex, html: html)
         return ReaderStyleSheet.applying(to: input, settings: settings, readerChapters: resource.preparesChapterText)
+    }
+
+    /// `input` with the chapter's illustrations out of its lines of text, now that its pictures'
+    /// sizes are known; nil when it has none. Admission reads the chapter before they are, so
+    /// its evaluation does not serve a chapter that has one.
+    private func illustratedInput(forChapter spineIndex: Int, input: CSSFrontendInput,
+                                  store: BrowserLayoutImageStore) -> CSSFrontendInput? {
+        ReaderStyleSheet.settingIllustrations(resource.picturesInText(forChapter: spineIndex), in: input,
+                                              settings: settings) { store.image(for: $0) }
     }
 
     private func chapterEvaluation(
@@ -1694,7 +1708,11 @@ final class BrowserLayoutPageEngine {
                         )
                     }
                 }
-                self.onLinkNavigate?(self.pageIndex(forSpine: target, charOffset: offset))
+                if let onLinkPlace = self.onLinkPlace {
+                    onLinkPlace(CoreTextReadingPosition(spineIndex: target, charOffset: offset))
+                } else {
+                    self.onLinkNavigate?(self.pageIndex(forSpine: target, charOffset: offset))
+                }
             }
         }
     }
@@ -2080,8 +2098,9 @@ extension BrowserLayoutPageEngine {
         try Task.checkCancellation()
         let store = BrowserLayoutImageStore(await resource.prefetchImages(
             forChapter: spine, html: html, renderWidth: contentSize.width))
-        let evaluation = try await chapterEvaluation(for: spine, input: input, writingMode: settings.writingMode,
-                                                     admitted: admitted) { bodyInlineStyle in
+        let illustrated = illustratedInput(forChapter: spine, input: input, store: store)
+        let evaluation = try await chapterEvaluation(for: spine, input: illustrated ?? input, writingMode: settings.writingMode,
+                                                     admitted: illustrated == nil ? admitted : nil) { bodyInlineStyle in
             var inputs = browserConfigInputs(html: html, bodyInlineStyle: bodyInlineStyle,
                                              writingMode: settings.writingMode,
                                              scrollSettings: settings, scrollSize: contentSize)
@@ -2091,21 +2110,17 @@ extension BrowserLayoutPageEngine {
         }
         await loadBackgroundImages(evaluation.backgroundImageSources, forChapter: spine,
                                    renderWidth: contentSize.width, into: store)
-        #if os(iOS)
         // A theme change discards scroll preparation, so its pictures are drawn again here
         // in the new colour.
         await BrowserExternalEmbedPreparer.prepare(evaluation.externalRenderRequests, renderWidth: contentSize.width,
                                                    displayScale: settings.displayScale, into: store)
-        #endif
         if settings.regexHighlightConfiguration.isEnabled {
             await ReaderStyleAssetStore.shared.prewarmRegexHighlightAssets(
                 configuration: settings.regexHighlightConfiguration, appearance: settings.readerStyleAppearance)
         }
-        #if os(iOS)
         if settings.dialogueBubbleStyle.isEnabled {
             await ReaderStyleAssetStore.shared.prewarmDialogueBubbleAssets(style: settings.dialogueBubbleStyle)
         }
-        #endif
         try Task.checkCancellation()
         if settings.writingMode == .horizontal {
             // Session creation (CSS cascade, box tree) and every layout transaction
@@ -2272,5 +2287,5 @@ extension BrowserLayoutPageEngine {
 #if canImport(UIKit)
 extension BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProviding, PageBarsProviding {}
 #else
-extension BrowserLayoutPageEngine: StablePositionResolving, PagePositionWalking {}
+extension BrowserLayoutPageEngine: LayoutLifecycle, StablePositionResolving, PagePositionWalking {}
 #endif

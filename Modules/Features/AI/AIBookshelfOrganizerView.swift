@@ -20,7 +20,7 @@ struct AIBookshelfOrganizerView: View {
     }
 
     var body: some View {
-        List {
+        GroupedList {
             switch model.phase {
             case .idle, .failed: setup
             case let .running(completed, total): running(completed: completed, total: total)

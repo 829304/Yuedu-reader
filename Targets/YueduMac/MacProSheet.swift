@@ -3,6 +3,8 @@ import SwiftUI
 /// Free edition: every feature is unlocked; notes and highlights need no purchase.
 struct MacProSheet: View {
     let pro: MacProStatus
+    /// Accepted for call-site compatibility; the free edition has nothing to unlock.
+    var highlightedFeature: PremiumFeature? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -18,5 +20,5 @@ struct MacProSheet: View {
 }
 
 #Preview {
-    MacProSheet(pro: MacProStatus())
+    MacProSheet(pro: MacProStatus(), highlightedFeature: .paragraphNote)
 }

@@ -6,9 +6,10 @@ import Observation
 @MainActor
 @Observable
 final class MacProStatus {
+    /// Upstream reader checks toggle this; the free edition always stays unlocked.
     var debugIsProActive = true
 
-    var isProActive: Bool { debugIsProActive }
+    var isProActive: Bool { true }
 
     init() {}
 

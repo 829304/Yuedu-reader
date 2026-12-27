@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// 新文章通知 opt-in shown in the RSS add/edit sheets. The footer explains the system
 /// prompt before it appears; a denied or unavailable permission points to Settings and
@@ -7,6 +6,7 @@ import UIKit
 struct RSSNotificationToggleSection: View {
     @Binding var isEnabled: Bool
     @State private var showPermissionAlert = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Section {
@@ -28,8 +28,8 @@ struct RSSNotificationToggleSection: View {
         }
         .alert(localized("通知權限未開啟"), isPresented: $showPermissionAlert) {
             Button(localized("前往設定")) {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+                if let url = PlatformApp.systemSettingsURL {
+                    openURL(url)
                 }
             }
             Button(localized("好"), role: .cancel) {}

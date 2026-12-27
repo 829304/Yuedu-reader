@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import SafariServices
+#endif
 
 /// One formatter shared by every RSS article row; rebuilding a `DateFormatter` per view
 /// construction was paid for each list render.
@@ -15,6 +17,23 @@ private enum RSSArticleDateFormatting {
 
 // MARK: - SafariView
 
+extension View {
+    /// Opens a web page over this one in Safari's own sheet; on the Mac, in the browser the
+    /// person uses.
+    func safariPage(_ page: Binding<InAppWebURL?>) -> some View {
+        #if os(iOS)
+        sheet(item: page) { SafariView(url: $0).ignoresSafeArea() }
+        #else
+        onChange(of: page.wrappedValue) { _, opened in
+            guard let opened else { return }
+            PlatformApp.open(opened.url)
+            page.wrappedValue = nil
+        }
+        #endif
+    }
+}
+
+#if os(iOS)
 /// Takes `InAppWebURL`, not `URL`: `SFSafariViewController` raises on any scheme but
 /// http(s), so callers route links through `RSSLinkRoute` first.
 struct SafariView: UIViewControllerRepresentable {
@@ -26,6 +45,7 @@ struct SafariView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
+#endif
 
 // MARK: - RSSSmartFeedView
 
@@ -37,6 +57,7 @@ struct RSSSmartFeedView: View {
     @State private var filter: RSSArticleTimelineFilter = .all
     @State private var searchText = ""
     @State private var selectedArticleID: String?
+    @Environment(RSSColumns.self) private var columns: RSSColumns?
 
     init(kind: RSSSmartFeedKind, store: RSSStore = .shared) {
         self.kind = kind
@@ -71,14 +92,14 @@ struct RSSSmartFeedView: View {
                         if let source = store.source(id: article.sourceId) {
                             Button {
                                 store.markRead(articleId: article.id, isRead: true)
-                                selectedArticleID = article.id
+                                if let columns { columns.articleID = article.id } else { selectedArticleID = article.id }
                             } label: {
                                 RSSArticleRow(source: source, article: article)
                             }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .swipeActions(edge: .leading) {
+                            .listRowBackground(columns?.articleID == article.id ? DSColor.accent.opacity(0.15) : .clear)
+                            .rowActions {
                                 Button {
                                     store.toggleFavorite(articleId: article.id)
                                 } label: {
@@ -88,8 +109,7 @@ struct RSSSmartFeedView: View {
                                     )
                                 }
                                 .tint(.yellow)
-                            }
-                            .swipeActions(edge: .trailing) {
+                            } trailing: {
                                 Button {
                                     store.markRead(articleId: article.id, isRead: !article.isRead)
                                 } label: {
@@ -115,6 +135,8 @@ struct RSSSmartFeedView: View {
         }
         .rssFeedSearchBarIfAvailable(searchText: $searchText)
         .toolbar {
+            // On the Mac the feed's row beside this page is lit, with its count.
+            #if os(iOS)
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(kind.title)
@@ -127,6 +149,7 @@ struct RSSSmartFeedView: View {
                         .foregroundColor(DSColor.textSecondary)
                 }
             }
+            #endif
 
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
@@ -190,6 +213,7 @@ struct RSSFeedView: View {
     @State private var filter: RSSArticleTimelineFilter = .all
     @State private var searchText = ""
     @State private var selectedArticleID: String?
+    @Environment(RSSColumns.self) private var columns: RSSColumns?
 
     // Legado compatibility state
     @State private var selectedSortEntry: RSSSortEntry?
@@ -283,7 +307,7 @@ struct RSSFeedView: View {
                 ForEach(articles) { article in
                     Button {
                         store.markRead(articleId: article.id, isRead: true)
-                        selectedArticleID = article.id
+                        if let columns { columns.articleID = article.id } else { selectedArticleID = article.id }
                     } label: {
                         RSSArticleRow(
                             source: liveSource,
@@ -292,8 +316,8 @@ struct RSSFeedView: View {
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .swipeActions(edge: .leading) {
+                    .listRowBackground(columns?.articleID == article.id ? DSColor.accent.opacity(0.15) : .clear)
+                    .rowActions {
                         Button {
                             store.toggleFavorite(articleId: article.id)
                         } label: {
@@ -303,8 +327,7 @@ struct RSSFeedView: View {
                             )
                         }
                         .tint(.yellow)
-                    }
-                    .swipeActions(edge: .trailing) {
+                    } trailing: {
                         Button {
                             store.markRead(articleId: article.id, isRead: !article.isRead)
                         } label: {
@@ -328,9 +351,7 @@ struct RSSFeedView: View {
                 categoryPicker
             }
         }
-        .sheet(item: $presentedWebPageURL) { url in
-            SafariView(url: url)
-        }
+        .safariPage($presentedWebPageURL)
         .toolbarTitleDisplayMode(.inline)
         .themedAppSurface(for: .library)
         .hidesRootTabBar(hasBottomBar: true)
@@ -339,6 +360,7 @@ struct RSSFeedView: View {
         }
         .rssFeedSearchBarIfAvailable(searchText: $searchText)
         .toolbar {
+            #if os(iOS)
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(liveSource.name)
@@ -351,6 +373,7 @@ struct RSSFeedView: View {
                         .foregroundColor(DSColor.textSecondary)
                 }
             }
+            #endif
 
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
@@ -675,7 +698,7 @@ private struct RSSFeedSearchBarIOS18: ViewModifier {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private struct RSSFeedSearchBar: ViewModifier {
     @Binding var searchText: String
 
@@ -711,7 +734,7 @@ private struct RSSFeedSearchBar: ViewModifier {
 private extension View {
     @ViewBuilder
     func rssFeedSearchBarIfAvailable(searchText: Binding<String>) -> some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             self.modifier(RSSFeedSearchBar(searchText: searchText))
         } else {
             self.modifier(RSSFeedSearchBarIOS18(searchText: searchText))
@@ -719,7 +742,7 @@ private extension View {
     }
 }
 
-@available(iOS 26.0, *)
+@available(iOS 26.0, macOS 26.0, *)
 private extension View {
     func rssFeedSearchBar(searchText: Binding<String>) -> some View {
         modifier(RSSFeedSearchBar(searchText: searchText))
