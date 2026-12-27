@@ -61,43 +61,105 @@ actor FullBackupWebDAVClient {
 
     // MARK: - Writing
 
-    /// Creates every collection along `path`, accepting an already-existing one (405).
+    /// Creates `path` and any missing parents. Existing collections (405) return at once;
+    /// a missing parent (409) is created recursively and then the child is retried, so an
+    /// already-existing tree costs one request instead of one per path component.
     func ensureDirectories(_ path: String) async throws {
-        let components = path.split(separator: "/").map(String.init)
-        var partial = ""
-        for component in components {
-            partial += "/" + component
-            let request = try makeRequest(path: partial, method: "MKCOL")
-            let (_, response) = try await retrying { try await session.data(for: request) }
-            guard let http = response as? HTTPURLResponse else { throw FullBackupError.invalidResponse }
-            switch http.statusCode {
-            case 200, 201, 204, 405:
-                continue
-            case 401:
-                throw FullBackupError.unauthenticated
-            default:
-                AppLogger.sync("full backup MKCOL \(partial) → \(http.statusCode)", level: .error)
-                throw FullBackupError.server(http.statusCode)
+        try await ensureDirectory(path)
+    }
+
+    private func ensureDirectory(_ path: String) async throws {
+        let request = try makeRequest(path: path, method: "MKCOL")
+        let (_, response) = try await retrying { try await session.data(for: request) }
+        guard let http = response as? HTTPURLResponse else { throw FullBackupError.invalidResponse }
+        switch http.statusCode {
+        case 200, 201, 204, 405:
+            return
+        case 401:
+            throw FullBackupError.unauthenticated
+        case 409:
+            guard let parent = Self.parentPath(of: path) else {
+                AppLogger.sync("full backup MKCOL \(path) → 409", level: .error)
+                throw FullBackupError.server(409)
             }
+            try await ensureDirectory(parent)
+            try await ensureDirectory(path)
+        default:
+            AppLogger.sync("full backup MKCOL \(path) → \(http.statusCode)", level: .error)
+            throw FullBackupError.server(http.statusCode)
         }
+    }
+
+    private static func parentPath(of path: String) -> String? {
+        let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+        guard let slash = trimmed.lastIndex(of: "/"), slash != trimmed.startIndex else { return nil }
+        return String(trimmed[..<slash])
     }
 
     func putData(_ data: Data, path: String) async throws {
         var request = try makeRequest(path: path, method: "PUT")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, response) = try await retrying {
-            try await session.upload(for: request, from: data)
-        }
+        let response = try await upload(.data(data), request: request, path: path)
         try checkUploadResponse(response, path: path, bytes: data.count)
     }
 
     func putFile(at fileURL: URL, path: String) async throws {
         var request = try makeRequest(path: path, method: "PUT")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, response) = try await retrying {
-            try await session.upload(for: request, fromFile: fileURL)
-        }
+        let response = try await upload(.file(fileURL), request: request, path: path)
         try checkUploadResponse(response, path: path, bytes: nil)
+    }
+
+    private enum UploadPayload {
+        case data(Data)
+        case file(URL)
+    }
+
+    private static let maxRateLimitRetries = 3
+    private static let baseRateLimitDelayMilliseconds = 500
+
+    /// Uploads one request, retrying a rate-limited response (429/503) up to three times
+    /// with `Retry-After` when present, otherwise 500/1000/2000 ms.
+    private func upload(
+        _ payload: UploadPayload,
+        request: URLRequest,
+        path: String
+    ) async throws -> URLResponse {
+        var attempt = 0
+        while true {
+            let response = try await retrying {
+                switch payload {
+                case .data(let data):
+                    return try await session.upload(for: request, from: data).1
+                case .file(let fileURL):
+                    return try await session.upload(for: request, fromFile: fileURL).1
+                }
+            }
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 429 || http.statusCode == 503,
+                  attempt < Self.maxRateLimitRetries else {
+                return response
+            }
+            attempt += 1
+            let delay = Self.rateLimitDelayMilliseconds(response: http, attempt: attempt)
+            AppLogger.sync(
+                "full backup PUT \(path) → \(http.statusCode); retry \(attempt)/\(Self.maxRateLimitRetries) in \(delay)ms",
+                level: .warning
+            )
+            try await ContinuousClock().sleep(for: .milliseconds(Int64(delay)))
+        }
+    }
+
+    private static func rateLimitDelayMilliseconds(
+        response: HTTPURLResponse,
+        attempt: Int
+    ) -> Int {
+        if let header = response.value(forHTTPHeaderField: "Retry-After"),
+           let seconds = TimeInterval(header.trimmingCharacters(in: .whitespaces)),
+           seconds >= 0 {
+            return min(10_000, Int(seconds * 1_000))
+        }
+        return min(4_000, baseRateLimitDelayMilliseconds * (1 << (attempt - 1)))
     }
 
     private func checkUploadResponse(_ response: URLResponse, path: String, bytes: Int?) throws {

@@ -75,7 +75,7 @@ struct FullBackupEngineTests {
             $0 == FullBackupConstants.objectsDirectory
         }.count
         #expect(firstMKCOLCount > 0)
-        #expect(firstObjectListings == 2, "first backup lists objects before and during cleanup")
+        #expect(firstObjectListings == 1, "first backup only lists objects before uploading")
 
         let listed = try await engine.snapshots(connection: connection)
         #expect(listed.map(\.snapshotId) == [firstSummary.snapshotId])
@@ -360,7 +360,8 @@ struct FullBackupEngineTests {
         _ = try await engine.backup(
             connection: connection, device: device, defaultsData: defaultsData
         )
-        #expect(server.file(atPath: "/yuedu/full/v2/objects/\(orphanHash)") == nil)
+        #expect(server.file(atPath: "/yuedu/full/v2/objects/\(orphanHash)") != nil,
+                "cleanup waits until a subsequent backup")
 
         try write("two", to: file)
         try FileManager.default.setAttributes(
@@ -375,6 +376,7 @@ struct FullBackupEngineTests {
         #expect(snapshots.count == 1)
         let oldHash = FullBackupDigest.sha256Hex(Data("one".utf8))
         let newHash = FullBackupDigest.sha256Hex(Data("two".utf8))
+        #expect(server.file(atPath: "/yuedu/full/v2/objects/\(orphanHash)") == nil)
         #expect(server.file(atPath: "/yuedu/full/v2/objects/\(oldHash)") == nil)
         #expect(server.file(atPath: "/yuedu/full/v2/objects/\(newHash)") != nil)
     }
@@ -450,6 +452,50 @@ struct FullBackupEngineTests {
         #expect(server.file(atPath:
             "/yuedu/full/v2/devices/\(device.deviceId)/current.json") == nil)
         #expect(!server.filePaths().contains { $0.contains("/snapshots/snapshot-") })
+    }
+
+    @Test("rate-limited object uploads retry and succeed")
+    func rateLimitedUploadRetries() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-rate-limit-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(defaults: defaults, domainName: suite)
+        try write("retry-me", to: roots.roots.documents.appendingPathComponent("retry.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-rate-limit", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let hash = FullBackupDigest.sha256Hex(Data("retry-me".utf8))
+        let objectPath = FullBackupEngine.objectPath(hash)
+        server.setPutFailureSequence(path: objectPath, statuses: [429, 503])
+        let engine = FullBackupEngine(roots: roots.roots, uploadConcurrency: 1)
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(server.file(atPath: objectPath) == Data("retry-me".utf8))
+        #expect(server.requestPaths(method: "PUT").filter { $0 == objectPath }.count == 3)
+    }
+
+    @Test("ensuring an existing directory tree sends one MKCOL")
+    func existingDirectoryNeedsOneMKCOL() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let client = try FullBackupWebDAVClient(connection: connection)
+        try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
+        let firstCount = server.requestCount(method: "MKCOL")
+        #expect(firstCount > 1)
+        try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
+        #expect(server.requestCount(method: "MKCOL") == firstCount + 1)
     }
 
     @Test("a newer concurrent snapshot wins the pointer conflict and survives retention")
@@ -775,6 +821,10 @@ private final class FullBackupLoopbackServer: @unchecked Sendable {
         state.setPutFailure(path: path, status: status)
     }
 
+    func setPutFailureSequence(path: String, statuses: [Int]) {
+        state.setPutFailureSequence(path: path, statuses: statuses)
+    }
+
     func setPutHook(_ hook: (@Sendable (String) -> Void)?) {
         state.setPutHook(hook)
     }
@@ -815,6 +865,7 @@ private final class FullBackupServerState: @unchecked Sendable {
     private var peakActivePuts = 0
     private var putDelay: TimeInterval = 0
     private var putFailures: [String: Int] = [:]
+    private var putFailureSequences: [String: [Int]] = [:]
     private var putHook: (@Sendable (String) -> Void)?
 
     static func normalized(_ path: String) -> String {
@@ -859,6 +910,10 @@ private final class FullBackupServerState: @unchecked Sendable {
         lock.lock(); putFailures[Self.normalized(path)] = status; lock.unlock()
     }
 
+    func setPutFailureSequence(path: String, statuses: [Int]) {
+        lock.lock(); putFailureSequences[Self.normalized(path)] = statuses; lock.unlock()
+    }
+
     func setPutHook(_ hook: (@Sendable (String) -> Void)?) {
         lock.lock(); putHook = hook; lock.unlock()
     }
@@ -901,6 +956,11 @@ private final class FullBackupServerState: @unchecked Sendable {
     func put(_ path: String, data: Data) -> Int {
         let normalized = Self.normalized(path)
         lock.lock(); defer { lock.unlock() }
+        if var sequence = putFailureSequences[normalized], !sequence.isEmpty {
+            let status = sequence.removeFirst()
+            putFailureSequences[normalized] = sequence
+            return status
+        }
         if let failure = putFailures[normalized] { return failure }
         guard directories.contains(Self.parent(of: normalized)) else { return 409 }
         files[normalized] = StoredFile(data: data, modified: Date())

@@ -74,7 +74,7 @@ actor FullBackupEngine {
         retentionCount: Int = 3,
         garbageCollectionGrace: TimeInterval = 24 * 60 * 60,
         secretsIterations: Int = FullBackupSecretCipher.defaultIterations,
-        uploadConcurrency: Int = 3
+        uploadConcurrency: Int = 4
     ) {
         self.roots = roots
         self.chunking = chunking
@@ -112,8 +112,15 @@ actor FullBackupEngine {
         let previous = try await fetchCurrentManifest(client: client, deviceId: device.deviceId)
         if previous == nil {
             let directoriesStarted = SourcePerfTrace.now
-            try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
-            try await client.ensureDirectories(devicePath + "/snapshots")
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
+                }
+                group.addTask {
+                    try await client.ensureDirectories(devicePath + "/snapshots")
+                }
+                try await group.waitForAll()
+            }
             SourcePerfTrace.record("fullBackup.directories", "created", since: directoriesStarted, thresholdMs: 50)
         }
 
@@ -346,16 +353,22 @@ actor FullBackupEngine {
             "full backup complete files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count) current=\(publishedManifest.snapshotId.uuidString)",
             level: .notice
         )
-        let cleanupStarted = SourcePerfTrace.now
-        do {
-            try await pruneSnapshots(client: client, deviceId: device.deviceId)
-            try await garbageCollectObjects(client: client)
-        } catch {
-            // The snapshot is already current; a failed cleanup must not turn it into a
-            // failed backup. Old manifests/objects are only reclaimed on the next run.
-            AppLogger.error("Full backup: retention or cleanup failed", error: error)
+        if previous != nil {
+            let cleanupStarted = SourcePerfTrace.now
+            do {
+                try await pruneSnapshots(client: client, deviceId: device.deviceId)
+                try await garbageCollectObjects(client: client)
+            } catch {
+                // The snapshot is already current; a failed cleanup must not turn it into a
+                // failed backup. Old manifests/objects are only reclaimed on the next run.
+                AppLogger.error("Full backup: retention or cleanup failed", error: error)
+            }
+            SourcePerfTrace.record("fullBackup.cleanup", "done", since: cleanupStarted, thresholdMs: 50)
+        } else {
+            // A first backup has no older snapshot of this device to prune; cleanup and
+            // unreferenced-object collection run after the next backup.
+            AppLogger.sync("full backup: skipped cleanup on first backup", level: .notice)
         }
-        SourcePerfTrace.record("fullBackup.cleanup", "done", since: cleanupStarted, thresholdMs: 50)
         SourcePerfTrace.record(
             "fullBackup.backup",
             "files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count)",
