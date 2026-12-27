@@ -159,6 +159,7 @@ enum FullBackupCatalog {
         FullBackupPreferences.scheduleKey,
         FullBackupPreferences.chargingOnlyKey,
         FullBackupPreferences.pendingKey,
+        FullBackupPreferences.lastGarbageCollectionDateKey,
     ]
 
     static func defaultDomainName(bundle: Bundle = .main) -> String {

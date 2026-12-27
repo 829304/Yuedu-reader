@@ -39,6 +39,17 @@ struct WebDAVBrowseClient {
         return try Self.parseListing(data: data, collectionURL: response.url ?? url)
     }
 
+    /// Parses the ETag of a single resource from a `PROPFIND Depth: 0` response.
+    /// Returns nil when the resource exists but the server did not report one.
+    static func parseEntityTag(data: Data) throws -> String? {
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        let delegate = WebDAVPropfindParserDelegate()
+        parser.delegate = delegate
+        guard parser.parse(), delegate.isMultistatus else { throw OPDSError.invalidFeed }
+        return delegate.items.first?.etag
+    }
+
     static func parseListing(data: Data, collectionURL: URL) throws -> [Entry] {
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true

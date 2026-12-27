@@ -48,7 +48,10 @@ struct FullBackupEngineTests {
             appVersion: "3.0.9",
             appBuild: "23"
         )
-        let engine = FullBackupEngine(roots: first.roots)
+        let stateSuite = "full-backup-roundtrip-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let engine = FullBackupEngine(roots: first.roots, stateStore: FullBackupStateStore(defaults: stateDefaults))
         let defaultsData = try FullBackupCatalog.captureDefaultsData(
             defaults: sourceDefaults, domainName: suite
         )
@@ -74,7 +77,8 @@ struct FullBackupEngineTests {
         let firstObjectListings = server.requestPaths(method: "PROPFIND").filter {
             $0 == FullBackupConstants.objectsDirectory
         }.count
-        #expect(firstMKCOLCount > 0)
+        #expect(firstMKCOLCount == 7,
+                "a fresh backup creates the shared tree top-down with one MKCOL per directory")
         #expect(firstObjectListings == 1, "first backup only lists objects before uploading")
 
         let listed = try await engine.snapshots(connection: connection)
@@ -288,7 +292,13 @@ struct FullBackupEngineTests {
             deviceId: "test-device-chunks", deviceName: "Test iPhone",
             appVersion: "3.0.9", appBuild: "23"
         )
-        let engine = FullBackupEngine(roots: source.roots, chunking: chunking)
+        let stateSuite = "full-backup-chunked-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let engine = FullBackupEngine(
+            roots: source.roots, chunking: chunking,
+            stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
         let firstSummary = try await engine.backup(
             connection: connection, device: device, defaultsData: defaultsData
         )
@@ -348,8 +358,12 @@ struct FullBackupEngineTests {
             deviceId: "test-device-retention", deviceName: "Test iPhone",
             appVersion: "3.0.9", appBuild: "23"
         )
+        let stateSuite = "full-backup-retention-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
         let engine = FullBackupEngine(
-            roots: roots.roots, retentionCount: 1, garbageCollectionGrace: 0
+            roots: roots.roots, retentionCount: 1, garbageCollectionGrace: 0,
+            stateStore: FullBackupStateStore(defaults: stateDefaults)
         )
         let orphanHash = FullBackupDigest.sha256Hex(Data("orphan".utf8))
         server.setFile(
@@ -706,6 +720,264 @@ struct FullBackupEngineTests {
         #expect(WebDAVCredentials.loadPassword(defaults: defaults) == "")
     }
 
+    @Test("first backup creates directories top-down and publishes the pointer without read-back")
+    func firstBackupConditionalPointer() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-pointer-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        let stateSuite = "full-backup-pointer-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let file = try write("one", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-pointer", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let engine = FullBackupEngine(
+            roots: roots.roots, stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+
+        let first = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(server.requestCount(method: "MKCOL") == 7)
+        #expect(server.requestPaths(method: "GET").allSatisfy { !$0.hasSuffix("/current.json") },
+                "a new pointer is created with If-None-Match: * and needs no read-back")
+        #expect(server.requestPaths(method: "PUT").filter { $0.hasSuffix("/current.json") }.count == 1)
+
+        FullBackupStateStore(defaults: stateDefaults).recordGarbageCollection(at: Date())
+        try write("two-two", to: file)
+        let second = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(second.snapshotId != first.snapshotId)
+        #expect(server.requestPaths(method: "GET").filter { $0.hasSuffix("/current.json") }.count == 1,
+                "an existing pointer is read once to resolve the base, then updated with If-Match")
+        #expect(server.requestPaths(method: "PUT").filter { $0.hasSuffix("/current.json") }.count == 2)
+    }
+
+    @Test("a conditional pointer update keeps a newer snapshot written after the base was read")
+    func conditionalPointerUpdateConflictKeepsNewer() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-pointer-conflict-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        let stateSuite = "full-backup-pointer-conflict-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let file = try write("base", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-pointer-conflict", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let engine = FullBackupEngine(
+            roots: roots.roots, stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+
+        let fixture = try remoteSnapshotFixture(
+            deviceId: device.deviceId, createdAt: Date(timeIntervalSinceNow: 3600)
+        )
+        server.setPutHook { path in
+            guard path.contains("/objects/") else { return }
+            server.setFile(path: fixture.snapshotPath, data: fixture.snapshotData)
+            server.setFile(path: fixture.pointerPath, data: fixture.pointerData)
+        }
+        try write("changed-changed", to: file)
+        let summary = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(summary.snapshotId == fixture.snapshotId)
+        let pointerData = try #require(server.file(atPath: fixture.pointerPath))
+        let pointer = try FullBackupCoding.decoder.decode(
+            FullBackupDevicePointer.self, from: pointerData
+        )
+        #expect(pointer.snapshotId == fixture.snapshotId)
+    }
+
+    @Test("pointer publish falls back to read-back verification without file ETags")
+    func pointerPublishFallbackWithoutETags() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-etag-fallback-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        let stateSuite = "full-backup-etag-fallback-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let file = try write("one", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-etag-fallback", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let engine = FullBackupEngine(
+            roots: roots.roots, stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+        let first = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        FullBackupStateStore(defaults: stateDefaults).recordGarbageCollection(at: Date())
+        server.setEntityTagUnsupported(true)
+        try write("two-two", to: file)
+        let second = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(second.snapshotId != first.snapshotId)
+        let pointerData = try #require(server.file(atPath:
+            "/yuedu/full/v2/devices/\(device.deviceId)/current.json"))
+        let pointer = try FullBackupCoding.decoder.decode(
+            FullBackupDevicePointer.self, from: pointerData
+        )
+        #expect(pointer.snapshotId == second.snapshotId)
+        let pointerGets = server.requestPaths(method: "GET").filter {
+            $0.hasSuffix("/current.json")
+        }.count
+        #expect(pointerGets == 3, "fallback reads the pointer before and after the update")
+    }
+
+    @Test("restore downloads objects concurrently within the download limit")
+    func restoreDownloadsConcurrently() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let source = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: source.root) }
+        let target = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: target.root) }
+        let suite = "full-backup-download-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        for index in 0..<4 {
+            try write(
+                "content-\(index)",
+                to: source.roots.documents.appendingPathComponent("file-\(index).txt")
+            )
+        }
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-download", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let stateSuite = "full-backup-download-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let engine = FullBackupEngine(
+            roots: source.roots, stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+        let summary = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+
+        let targetEngine = FullBackupEngine(roots: target.roots, downloadConcurrency: 3)
+        server.setGetDelay(0.15)
+        _ = try await targetEngine.stageRestore(connection: connection, summary: summary)
+        #expect(server.maxConcurrentGets() >= 2)
+        #expect(server.maxConcurrentGets() <= 3)
+        #expect(FileManager.default.fileExists(
+            atPath: FullBackupRestoreStore.pendingURL(roots: target.roots).path
+        ))
+    }
+
+    @Test("snapshot pruning runs every backup while garbage collection waits for its interval")
+    func cleanupCadenceSkipsRecentGarbageCollection() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-gc-cadence-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        let stateSuite = "full-backup-gc-cadence-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let file = try write("one", to: roots.roots.documents.appendingPathComponent("book.txt"))
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-cadence", deviceName: "Test iPhone",
+            appVersion: "3.1.0", appBuild: "24"
+        )
+        let engine = FullBackupEngine(
+            roots: roots.roots, retentionCount: 1, garbageCollectionGrace: 0,
+            garbageCollectionInterval: 3_600,
+            stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+        let oneHash = FullBackupDigest.sha256Hex(Data("one".utf8))
+        let twoHash = FullBackupDigest.sha256Hex(Data("two-two".utf8))
+        let threeHash = FullBackupDigest.sha256Hex(Data("three-three-three".utf8))
+        let fourHash = FullBackupDigest.sha256Hex(Data("four-four-four-four".utf8))
+
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        try write("two-two", to: file)
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(server.file(atPath: FullBackupEngine.objectPath(oneHash)) == nil)
+        #expect(server.file(atPath: FullBackupEngine.objectPath(twoHash)) != nil)
+
+        try write("three-three-three", to: file)
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        let snapshotPaths = server.filePaths().filter {
+            $0.contains("/devices/\(device.deviceId)/snapshots/snapshot-")
+        }
+        #expect(snapshotPaths.count == 1, "manifest retention still runs on every backup")
+        #expect(server.file(atPath: FullBackupEngine.objectPath(twoHash)) != nil,
+                "unreferenced objects wait for the next garbage-collection window")
+        #expect(server.file(atPath: FullBackupEngine.objectPath(threeHash)) != nil)
+
+        FullBackupStateStore(defaults: stateDefaults).recordGarbageCollection(
+            at: Date(timeIntervalSinceNow: -7_200)
+        )
+        try write("four-four-four-four", to: file)
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+        #expect(server.file(atPath: FullBackupEngine.objectPath(twoHash)) == nil)
+        #expect(server.file(atPath: FullBackupEngine.objectPath(threeHash)) == nil)
+        #expect(server.file(atPath: FullBackupEngine.objectPath(fourHash)) != nil)
+    }
+
     // MARK: - Fixtures
 
     private func remoteSnapshotFixture(
@@ -817,6 +1089,14 @@ private final class FullBackupLoopbackServer: @unchecked Sendable {
         state.setPutDelay(delay)
     }
 
+    func setGetDelay(_ delay: TimeInterval) {
+        state.setGetDelay(delay)
+    }
+
+    func setEntityTagUnsupported(_ unsupported: Bool) {
+        state.setEntityTagUnsupported(unsupported)
+    }
+
     func setPutFailure(path: String, status: Int) {
         state.setPutFailure(path: path, status: status)
     }
@@ -831,6 +1111,10 @@ private final class FullBackupLoopbackServer: @unchecked Sendable {
 
     func maxConcurrentPuts() -> Int {
         state.maxConcurrentPuts()
+    }
+
+    func maxConcurrentGets() -> Int {
+        state.maxConcurrentGets()
     }
 
     func requestPaths(method: String) -> [String] {
@@ -855,15 +1139,27 @@ private final class FullBackupServerState: @unchecked Sendable {
     private struct StoredFile {
         var data: Data
         var modified: Date
+        var etag: String
+    }
+
+    enum PropfindResult {
+        case multistatus(String)
+        case notFound
+        case methodNotAllowed
     }
 
     private let lock = NSLock()
     private var directories: Set<String> = ["/"]
     private var files: [String: StoredFile] = [:]
     private var requests: [RequestRecord] = []
+    private var nextRevision = 0
     private var activePuts = 0
     private var peakActivePuts = 0
     private var putDelay: TimeInterval = 0
+    private var activeGets = 0
+    private var peakActiveGets = 0
+    private var getDelay: TimeInterval = 0
+    private var entityTagUnsupported = false
     private var putFailures: [String: Int] = [:]
     private var putFailureSequences: [String: [Int]] = [:]
     private var putHook: (@Sendable (String) -> Void)?
@@ -904,6 +1200,37 @@ private final class FullBackupServerState: @unchecked Sendable {
     var currentPutDelay: TimeInterval {
         lock.lock(); defer { lock.unlock() }
         return putDelay
+    }
+
+    func setGetDelay(_ delay: TimeInterval) {
+        lock.lock(); getDelay = max(0, delay); lock.unlock()
+    }
+
+    var currentGetDelay: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return getDelay
+    }
+
+    func setEntityTagUnsupported(_ unsupported: Bool) {
+        lock.lock(); entityTagUnsupported = unsupported; lock.unlock()
+    }
+
+    func beginGet() {
+        lock.lock()
+        activeGets += 1
+        peakActiveGets = max(peakActiveGets, activeGets)
+        lock.unlock()
+    }
+
+    func endGet() {
+        lock.lock()
+        activeGets = max(0, activeGets - 1)
+        lock.unlock()
+    }
+
+    func maxConcurrentGets() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return peakActiveGets
     }
 
     func setPutFailure(path: String, status: Int) {
@@ -953,7 +1280,17 @@ private final class FullBackupServerState: @unchecked Sendable {
         return 201
     }
 
-    func put(_ path: String, data: Data) -> Int {
+    private func makeETagLocked(data: Data) -> String {
+        nextRevision += 1
+        return "\"\(nextRevision)-\(data.count)\""
+    }
+
+    func put(
+        _ path: String,
+        data: Data,
+        ifMatch: String?,
+        ifNoneMatch: String?
+    ) -> Int {
         let normalized = Self.normalized(path)
         lock.lock(); defer { lock.unlock() }
         if var sequence = putFailureSequences[normalized], !sequence.isEmpty {
@@ -963,13 +1300,26 @@ private final class FullBackupServerState: @unchecked Sendable {
         }
         if let failure = putFailures[normalized] { return failure }
         guard directories.contains(Self.parent(of: normalized)) else { return 409 }
-        files[normalized] = StoredFile(data: data, modified: Date())
+        let existing = files[normalized]
+        if let ifMatch, existing?.etag != ifMatch { return 412 }
+        if let ifNoneMatch {
+            if ifNoneMatch == "*" {
+                guard existing == nil else { return 412 }
+            } else if existing?.etag == ifNoneMatch {
+                return 412
+            }
+        }
+        files[normalized] = StoredFile(
+            data: data, modified: Date(), etag: makeETagLocked(data: data)
+        )
         return 201
     }
 
     func setFile(path: String, data: Data, modified: Date = Date()) {
         lock.lock(); defer { lock.unlock() }
-        files[Self.normalized(path)] = StoredFile(data: data, modified: modified)
+        files[Self.normalized(path)] = StoredFile(
+            data: data, modified: modified, etag: makeETagLocked(data: data)
+        )
     }
 
     func get(_ path: String) -> Data? {
@@ -989,10 +1339,24 @@ private final class FullBackupServerState: @unchecked Sendable {
         return Array(files.keys)
     }
 
-    func propfind(_ path: String) -> String? {
+    func propfind(_ path: String, depth: String) -> PropfindResult {
         let normalized = Self.normalized(path)
         lock.lock(); defer { lock.unlock() }
-        guard directories.contains(normalized) else { return nil }
+        if let stored = files[normalized] {
+            guard depth == "0", !entityTagUnsupported else { return .methodNotAllowed }
+            let name = URL(fileURLWithPath: normalized).lastPathComponent
+            let xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+                \(Self.response(
+                    href: normalized, displayName: name, isDirectory: false,
+                    size: stored.data.count, modified: stored.modified, etag: stored.etag
+                ))
+            </d:multistatus>
+            """
+            return .multistatus(xml)
+        }
+        guard directories.contains(normalized) else { return .notFound }
         let childDirectories = directories.filter { Self.parent(of: $0) == normalized && $0 != normalized }
             .map { URL(fileURLWithPath: $0).lastPathComponent }
             .sorted()
@@ -1005,19 +1369,21 @@ private final class FullBackupServerState: @unchecked Sendable {
         """
         let collectionHref = normalized == "/" ? "/" : normalized + "/"
         xml += Self.response(href: collectionHref, displayName: nil, isDirectory: true, size: 0)
-        for name in childDirectories {
-            let childPath = normalized == "/" ? "/" + name : normalized + "/" + name
-            xml += "    " + Self.response(href: childPath + "/", displayName: name, isDirectory: true, size: 0) + "\n"
-        }
-        for (path, stored) in childFiles {
-            let name = URL(fileURLWithPath: path).lastPathComponent
-            xml += "    " + Self.response(
-                href: path, displayName: name, isDirectory: false,
-                size: stored.data.count, modified: stored.modified
-            ) + "\n"
+        if depth != "0" {
+            for name in childDirectories {
+                let childPath = normalized == "/" ? "/" + name : normalized + "/" + name
+                xml += "    " + Self.response(href: childPath + "/", displayName: name, isDirectory: true, size: 0) + "\n"
+            }
+            for (path, stored) in childFiles {
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                xml += "    " + Self.response(
+                    href: path, displayName: name, isDirectory: false,
+                    size: stored.data.count, modified: stored.modified
+                ) + "\n"
+            }
         }
         xml += "</d:multistatus>"
-        return xml
+        return .multistatus(xml)
     }
 
     private static func response(
@@ -1025,11 +1391,13 @@ private final class FullBackupServerState: @unchecked Sendable {
         displayName: String?,
         isDirectory: Bool,
         size: Int,
-        modified: Date? = nil
+        modified: Date? = nil,
+        etag: String? = nil
     ) -> String {
         let display = displayName.map { "<d:displayname>\(escape($0))</d:displayname>" } ?? ""
         let type = isDirectory ? "<d:resourcetype><d:collection/></d:resourcetype>" : "<d:resourcetype/>"
         let length = isDirectory ? "" : "<d:getcontentlength>\(size)</d:getcontentlength>"
+        let etagText = etag.map { "<d:getetag>\(escape($0))</d:getetag>" } ?? ""
         let modifiedText: String
         if let modified {
             let formatter = DateFormatter()
@@ -1043,7 +1411,7 @@ private final class FullBackupServerState: @unchecked Sendable {
         return """
         <d:response>
           <d:href>\(escape(href))</d:href>
-          <d:propstat><d:prop>\(display)\(type)\(length)\(modifiedText)</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+          <d:propstat><d:prop>\(display)\(type)\(length)\(etagText)\(modifiedText)</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
         </d:response>
         """
     }
@@ -1067,6 +1435,9 @@ private final class FullBackupServerConnection: @unchecked Sendable {
     private var expectedBody = 0
     private var method = ""
     private var path = ""
+    private var depth = ""
+    private var ifMatch: String?
+    private var ifNoneMatch: String?
     private var sentContinue = false
 
     init(connection: NWConnection, queue: DispatchQueue, state: FullBackupServerState) {
@@ -1116,6 +1487,9 @@ private final class FullBackupServerConnection: @unchecked Sendable {
                 let value = pieces[1].trimmingCharacters(in: .whitespaces)
                 if name == "content-length" { contentLength = Int(value) ?? 0 }
                 if name == "expect", value.lowercased().contains("100-continue") { expectsContinue = true }
+                if name == "depth" { depth = value }
+                if name == "if-match" { ifMatch = value }
+                if name == "if-none-match" { ifNoneMatch = value }
             }
             headersParsed = true
             headerEnd = range.upperBound
@@ -1145,7 +1519,9 @@ private final class FullBackupServerConnection: @unchecked Sendable {
             state.firePutHook(path)
             state.beginPut()
             let finish = { [self] in
-                let status = state.put(path, data: body)
+                let status = state.put(
+                    path, data: body, ifMatch: ifMatch, ifNoneMatch: ifNoneMatch
+                )
                 state.endPut()
                 send(status: status, body: Data())
             }
@@ -1156,17 +1532,31 @@ private final class FullBackupServerConnection: @unchecked Sendable {
                 finish()
             }
         case "PROPFIND":
-            if let xml = state.propfind(path) {
+            switch state.propfind(path, depth: depth) {
+            case .multistatus(let xml):
                 send(status: 207, headers: ["Content-Type": "application/xml; charset=utf-8"],
                      body: Data(xml.utf8))
-            } else {
+            case .notFound:
                 send(status: 404, body: Data())
+            case .methodNotAllowed:
+                send(status: 405, body: Data())
             }
         case "GET":
-            if let data = state.get(path) {
-                send(status: 200, headers: ["Content-Type": "application/octet-stream"], body: data)
+            state.beginGet()
+            let finish = { [self] in
+                let data = state.get(path)
+                state.endGet()
+                if let data {
+                    send(status: 200, headers: ["Content-Type": "application/octet-stream"], body: data)
+                } else {
+                    send(status: 404, body: Data())
+                }
+            }
+            let delay = state.currentGetDelay
+            if delay > 0 {
+                queue.asyncAfter(deadline: .now() + delay, execute: finish)
             } else {
-                send(status: 404, body: Data())
+                finish()
             }
         case "DELETE":
             let status = state.delete(path)
@@ -1196,6 +1586,7 @@ private final class FullBackupServerConnection: @unchecked Sendable {
         case 404: reason = "Not Found"
         case 405: reason = "Method Not Allowed"
         case 409: reason = "Conflict"
+        case 412: reason = "Precondition Failed"
         default: reason = "Status"
         }
         var head = "HTTP/1.1 \(status) \(reason)\r\n"

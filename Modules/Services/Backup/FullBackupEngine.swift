@@ -52,8 +52,12 @@ actor FullBackupEngine {
     private let chunking: FullBackupChunking
     private let retentionCount: Int
     private let garbageCollectionGrace: TimeInterval
+    private let garbageCollectionInterval: TimeInterval
     private let secretsIterations: Int
     private let uploadConcurrency: Int
+    private let downloadConcurrency: Int
+    private let metadataConcurrency: Int
+    private let stateStore: FullBackupStateStore
     private var cachedClient: (connection: FullBackupConnection, client: FullBackupWebDAVClient)?
 
     private enum UploadSource: Sendable {
@@ -68,20 +72,65 @@ actor FullBackupEngine {
         let source: UploadSource
     }
 
+    private struct PointerState {
+        let manifest: FullBackupManifest?
+        let precondition: FullBackupWritePrecondition
+        let conditional: Bool
+    }
+
+    private struct DownloadTask: Sendable {
+        let index: Int
+        let sha256: String
+        let size: Int64
+        let destination: URL
+    }
+
+    private struct DeviceScan: Sendable {
+        let deviceId: String
+        let snapshotsPath: String
+        let pointerFile: String?
+        let manifestFiles: [String]
+    }
+
+    private enum ManifestScanResult: Sendable {
+        case scanned(path: String, referenced: Set<String>)
+        case unreadable
+        case missing
+    }
+
+    private struct ManifestRecord: Sendable {
+        let file: String
+        let createdAt: Date
+    }
+
+    private struct ManifestTask: Sendable {
+        let snapshotsPath: String
+        let file: String
+        let path: String
+    }
+
     init(
         roots: FullBackupLocationRoots = .live,
         chunking: FullBackupChunking = .standard,
         retentionCount: Int = 3,
         garbageCollectionGrace: TimeInterval = 24 * 60 * 60,
+        garbageCollectionInterval: TimeInterval = 24 * 60 * 60,
         secretsIterations: Int = FullBackupSecretCipher.defaultIterations,
-        uploadConcurrency: Int = 4
+        uploadConcurrency: Int = 4,
+        downloadConcurrency: Int = 4,
+        metadataConcurrency: Int = 4,
+        stateStore: FullBackupStateStore = FullBackupStateStore()
     ) {
         self.roots = roots
         self.chunking = chunking
         self.retentionCount = max(1, retentionCount)
         self.garbageCollectionGrace = max(0, garbageCollectionGrace)
+        self.garbageCollectionInterval = max(0, garbageCollectionInterval)
         self.secretsIterations = max(1, secretsIterations)
         self.uploadConcurrency = max(1, uploadConcurrency)
+        self.downloadConcurrency = max(1, downloadConcurrency)
+        self.metadataConcurrency = max(1, metadataConcurrency)
+        self.stateStore = stateStore
     }
 
     /// Reuses the URLSession/connection pool across backups and snapshot/restore calls made
@@ -109,18 +158,15 @@ actor FullBackupEngine {
         try Task.checkCancellation()
         let client = try clientFor(connection)
         let devicePath = try Self.deviceDirectory(device.deviceId)
-        let previous = try await fetchCurrentManifest(client: client, deviceId: device.deviceId)
+        let initialPointer = try await fetchPointerState(client: client, deviceId: device.deviceId)
+        let previous = initialPointer.manifest
         if previous == nil {
             let directoriesStarted = SourcePerfTrace.now
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
-                }
-                group.addTask {
-                    try await client.ensureDirectories(devicePath + "/snapshots")
-                }
-                try await group.waitForAll()
-            }
+            try await client.ensureDirectories([
+                FullBackupConstants.objectsDirectory,
+                devicePath,
+                devicePath + "/snapshots",
+            ])
             SourcePerfTrace.record("fullBackup.directories", "created", since: directoriesStarted, thresholdMs: 50)
         }
 
@@ -339,7 +385,7 @@ actor FullBackupEngine {
             publishedManifest = try await publishPointer(
                 client: client, deviceId: device.deviceId, devicePath: devicePath,
                 manifest: manifest, pointerData: pointerData,
-                baseSnapshotId: previous?.snapshotId
+                initialPointer: initialPointer, baseSnapshotId: previous?.snapshotId
             )
         } catch {
             AppLogger.error("Full backup: current pointer could not be published", error: error)
@@ -356,14 +402,30 @@ actor FullBackupEngine {
         if previous != nil {
             let cleanupStarted = SourcePerfTrace.now
             do {
-                try await pruneSnapshots(client: client, deviceId: device.deviceId)
-                try await garbageCollectObjects(client: client)
+                let pruned = try await pruneSnapshots(client: client, deviceId: device.deviceId)
+                AppLogger.sync("full backup: pruned snapshots=\(pruned)", level: .notice)
             } catch {
                 // The snapshot is already current; a failed cleanup must not turn it into a
                 // failed backup. Old manifests/objects are only reclaimed on the next run.
-                AppLogger.error("Full backup: retention or cleanup failed", error: error)
+                AppLogger.error("Full backup: snapshot retention failed", error: error)
             }
-            SourcePerfTrace.record("fullBackup.cleanup", "done", since: cleanupStarted, thresholdMs: 50)
+            let now = Date()
+            let lastGC = stateStore.lastGarbageCollectionDate()
+            let gcDue = lastGC.map { now.timeIntervalSince($0) >= garbageCollectionInterval } ?? true
+            if gcDue {
+                do {
+                    if try await garbageCollectObjects(client: client) {
+                        stateStore.recordGarbageCollection(at: now)
+                    } else {
+                        AppLogger.sync("full backup: garbage collection deferred", level: .notice)
+                    }
+                } catch {
+                    AppLogger.error("Full backup: garbage collection failed", error: error)
+                }
+            } else {
+                AppLogger.sync("full backup: garbage collection not due", level: .notice)
+            }
+            SourcePerfTrace.record("fullBackup.cleanup", gcDue ? "gc" : "skipped", since: cleanupStarted, thresholdMs: 50)
         } else {
             // A first backup has no older snapshot of this device to prune; cleanup and
             // unreferenced-object collection run after the next backup.
@@ -377,7 +439,43 @@ actor FullBackupEngine {
         return Self.summary(of: publishedManifest)
     }
 
-    // MARK: - Uploads
+    // MARK: - Uploads and bounded parallelism
+
+    /// Runs `operation` over `elements` with at most `limit` tasks in flight, returning
+    /// results in completion order. A thrown error cancels the remaining tasks.
+    private nonisolated static func concurrentMap<Element: Sendable, Result: Sendable>(
+        _ elements: [Element],
+        limit: Int,
+        operation: @escaping @Sendable (Element) async throws -> Result
+    ) async throws -> [Result] {
+        guard !elements.isEmpty else { return [] }
+        let bound = max(1, limit)
+        var results: [Result] = []
+        results.reserveCapacity(elements.count)
+        try await withThrowingTaskGroup(of: Result.self) { group in
+            var nextIndex = 0
+            let initial = min(bound, elements.count)
+            while nextIndex < initial {
+                let element = elements[nextIndex]
+                nextIndex += 1
+                group.addTask { try await operation(element) }
+            }
+            do {
+                while let result = try await group.next() {
+                    results.append(result)
+                    if nextIndex < elements.count {
+                        let element = elements[nextIndex]
+                        nextIndex += 1
+                        group.addTask { try await operation(element) }
+                    }
+                }
+            } catch {
+                group.cancelAll()
+                throw error
+            }
+        }
+        return results
+    }
 
     /// Uploads unique content-addressed objects through a bounded task group. The caller
     /// has already collapsed equal hashes, so no object is written twice by this backup.
@@ -457,18 +555,83 @@ actor FullBackupEngine {
         }
     }
 
-    /// Publishes `current.json`, resolving a concurrent backup by keeping the snapshot with
-    /// the newer `createdAt` (ties keep the remote snapshot). A write is followed by a read
-    /// back, so a racing writer is noticed; up to three attempts are made.
+    /// Publishes `current.json` with HTTP preconditions (`If-None-Match: *` for a new
+    /// pointer, `If-Match` for an update), using the entity tag read alongside the backup's
+    /// base pointer. A 412 resolves a concurrent backup by keeping the snapshot with the
+    /// newer `createdAt` (ties keep the remote snapshot). Servers without file ETags use
+    /// the unconditional write plus read-back path. Up to three attempts are made.
     private func publishPointer(
         client: FullBackupWebDAVClient,
         deviceId: String,
         devicePath: String,
         manifest: FullBackupManifest,
         pointerData: Data,
+        initialPointer: PointerState,
         baseSnapshotId: UUID?
     ) async throws -> FullBackupManifest {
+        guard initialPointer.conditional else {
+            return try await publishPointerUnconditionally(
+                client: client, deviceId: deviceId, pointerPath: devicePath + "/current.json",
+                manifest: manifest, pointerData: pointerData, baseSnapshotId: baseSnapshotId
+            )
+        }
         let pointerPath = devicePath + "/current.json"
+        var state = initialPointer
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            let result = try await client.putData(
+                pointerData, path: pointerPath, precondition: state.precondition
+            )
+            if result == .written {
+                AppLogger.sync("full backup: pointer published conditionally", level: .notice)
+                return manifest
+            }
+            let latest = try await fetchPointerState(client: client, deviceId: deviceId)
+            guard latest.conditional else {
+                return try await publishPointerUnconditionally(
+                    client: client, deviceId: deviceId, pointerPath: pointerPath,
+                    manifest: manifest, pointerData: pointerData, baseSnapshotId: baseSnapshotId
+                )
+            }
+            guard let current = latest.manifest else {
+                if state.manifest == nil {
+                    // The server rejected If-None-Match even though no pointer is visible;
+                    // fall back to the unconditional write with read-back verification.
+                    return try await publishPointerUnconditionally(
+                        client: client, deviceId: deviceId, pointerPath: pointerPath,
+                        manifest: manifest, pointerData: pointerData, baseSnapshotId: baseSnapshotId
+                    )
+                }
+                state = latest
+                continue
+            }
+            if current.snapshotId == manifest.snapshotId { return manifest }
+            if current.createdAt >= manifest.createdAt {
+                AppLogger.sync(
+                    "full backup: concurrent backup won the pointer; kept snapshot \(current.snapshotId.uuidString)",
+                    level: .notice
+                )
+                return current
+            }
+            AppLogger.sync(
+                "full backup: concurrent backup conflict; publishing newer snapshot \(manifest.snapshotId.uuidString)",
+                level: .notice
+            )
+            state = latest
+        }
+        throw FullBackupError.manifestChanged
+    }
+
+    /// Fallback for WebDAV servers that do not expose file ETags: compare the visible
+    /// pointer before the write and read it back afterwards so a racing writer is noticed.
+    private func publishPointerUnconditionally(
+        client: FullBackupWebDAVClient,
+        deviceId: String,
+        pointerPath: String,
+        manifest: FullBackupManifest,
+        pointerData: Data,
+        baseSnapshotId: UUID?
+    ) async throws -> FullBackupManifest {
         for _ in 0..<3 {
             try Task.checkCancellation()
             if let current = try await fetchCurrentPointer(client: client, deviceId: deviceId),
@@ -585,31 +748,57 @@ actor FullBackupEngine {
         )
 
         var completed: Int64 = 0
+        var pendingDownloads: [DownloadTask] = []
+        progress?(FullBackupProgress(phase: .downloading(
+            completedBytes: 0, totalBytes: totalDownloadBytes
+        )))
         for (index, sha) in objectOrder.enumerated() {
             try Task.checkCancellation()
             guard let objectSize = objectSizes[sha] else { throw FullBackupError.invalidManifest }
-            progress?(FullBackupProgress(phase: .downloading(
-                completedBytes: completed, totalBytes: totalDownloadBytes
-            )))
             let destination = FullBackupRestoreStore.objectURL(in: staging, sha256: sha)
             if let existing = try reusableObject(at: destination, sha256: sha, expectedSize: objectSize) {
                 completed += existing
                 continue
             }
-            let downloaded = try await client.downloadFile(
-                path: Self.objectPath(sha), to: destination
-            )
-            guard downloaded else { throw FullBackupError.missingObject }
-            let actual = try FullBackupDigest.sha256Hex(fileAt: destination)
-            let size = try FullBackupDigest.fileSize(at: destination)
-            guard actual == sha, size == objectSize else {
-                AppLogger.error("Full backup: object checksum mismatch", context: [
-                    "object": sha, "index": index,
-                ])
-                removeItem(destination)
-                throw FullBackupError.checksumMismatch
+            pendingDownloads.append(DownloadTask(
+                index: index, sha256: sha, size: objectSize, destination: destination
+            ))
+        }
+        if !pendingDownloads.isEmpty {
+            progress?(FullBackupProgress(phase: .downloading(
+                completedBytes: completed, totalBytes: totalDownloadBytes
+            )))
+            try await withThrowingTaskGroup(of: Int64.self) { group in
+                var nextIndex = 0
+                let initial = min(downloadConcurrency, pendingDownloads.count)
+                while nextIndex < initial {
+                    let task = pendingDownloads[nextIndex]
+                    nextIndex += 1
+                    group.addTask { [client] in
+                        try await Self.downloadObject(task, client: client)
+                        return task.size
+                    }
+                }
+                do {
+                    while let downloadedSize = try await group.next() {
+                        completed += downloadedSize
+                        progress?(FullBackupProgress(phase: .downloading(
+                            completedBytes: completed, totalBytes: totalDownloadBytes
+                        )))
+                        if nextIndex < pendingDownloads.count {
+                            let task = pendingDownloads[nextIndex]
+                            nextIndex += 1
+                            group.addTask { [client] in
+                                try await Self.downloadObject(task, client: client)
+                                return task.size
+                            }
+                        }
+                    }
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
             }
-            completed += objectSize
         }
         progress?(FullBackupProgress(phase: .downloading(
             completedBytes: totalDownloadBytes, totalBytes: totalDownloadBytes
@@ -676,6 +865,41 @@ actor FullBackupEngine {
     }
 
     // MARK: - Staging helpers
+
+    private nonisolated static func downloadObject(
+        _ task: DownloadTask,
+        client: FullBackupWebDAVClient
+    ) async throws {
+        try Task.checkCancellation()
+        let downloaded = try await client.downloadFile(
+            path: objectPath(task.sha256), to: task.destination
+        )
+        guard downloaded else {
+            AppLogger.error("Full backup: object missing", context: [
+                "object": task.sha256, "index": task.index,
+            ])
+            throw FullBackupError.missingObject
+        }
+        let actual = try FullBackupDigest.sha256Hex(fileAt: task.destination)
+        let size = try FullBackupDigest.fileSize(at: task.destination)
+        guard actual == task.sha256, size == task.size else {
+            AppLogger.error("Full backup: object checksum mismatch", context: [
+                "object": task.sha256, "index": task.index,
+            ])
+            removeStagedItem(task.destination)
+            throw FullBackupError.checksumMismatch
+        }
+    }
+
+    private nonisolated static func removeStagedItem(_ url: URL) {
+        do {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        } catch {
+            AppLogger.error("Full backup: temporary file cleanup failed", error: error)
+        }
+    }
 
     /// Returns the file's size when an already staged object has the expected digest and
     /// size; removes an invalid file and returns nil when it must be downloaded again.
@@ -785,31 +1009,30 @@ actor FullBackupEngine {
     // MARK: - Retention and cleanup
 
     /// Keeps the newest `retentionCount` snapshot manifests for this device plus the
-    /// snapshot the server's live pointer currently selects. A manifest that cannot be
-    /// read stops pruning for this run.
+    /// snapshot the server's live pointer currently selects, and returns how many
+    /// manifests were deleted. A manifest that cannot be read stops pruning for this run.
     private func pruneSnapshots(
         client: FullBackupWebDAVClient,
         deviceId: String
-    ) async throws {
+    ) async throws -> Int {
         let snapshotsPath = try Self.deviceDirectory(deviceId) + "/snapshots"
         let entries = try await client.list(path: snapshotsPath)
         let files = entries.filter {
             !$0.isDirectory && Self.isSnapshotManifestName($0.url.lastPathComponent)
         }
-        guard files.count > retentionCount else { return }
-        var manifests: [(file: String, createdAt: Date)] = []
-        for entry in files {
-            let file = entry.url.lastPathComponent
+        guard files.count > retentionCount else { return 0 }
+        let names = files.map { $0.url.lastPathComponent }
+        let records = try await Self.concurrentMap(names, limit: metadataConcurrency) { file -> ManifestRecord? in
             guard let data = try await client.getData(path: snapshotsPath + "/" + file) else {
-                continue
+                return nil
             }
             let manifest = try FullBackupCoding.decoder.decode(FullBackupManifest.self, from: data)
-            manifests.append((file, manifest.createdAt))
-        }
-        guard manifests.count > retentionCount else { return }
+            return ManifestRecord(file: file, createdAt: manifest.createdAt)
+        }.compactMap { $0 }
+        guard records.count > retentionCount else { return 0 }
         let liveCurrent = try await fetchCurrentPointer(client: client, deviceId: deviceId)?.snapshotFile
         let currentFile = liveCurrent ?? ""
-        let sorted = manifests.sorted {
+        let sorted = records.sorted {
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             if $0.file == currentFile { return true }
             if $1.file == currentFile { return false }
@@ -817,6 +1040,7 @@ actor FullBackupEngine {
         }
         var keep = Set(sorted.prefix(retentionCount).map(\.file))
         if !currentFile.isEmpty { keep.insert(currentFile) }
+        var deleted = 0
         for item in sorted where !keep.contains(item.file) {
             // A concurrent backup may publish this manifest while pruning scans the
             // others; never delete the live pointer's snapshot.
@@ -825,83 +1049,128 @@ actor FullBackupEngine {
                 continue
             }
             try await client.delete(path: snapshotsPath + "/" + item.file)
+            deleted += 1
         }
+        return deleted
     }
 
-    /// Deletes object files no retained snapshot on any device references. Aborts
-    /// without deleting when a manifest cannot be read, a live pointer's manifest was not
+    /// Deletes object files no retained snapshot on any device references. Scans device
+    /// pointers, collections and manifests with bounded concurrency. Aborts without
+    /// deleting when a manifest cannot be read, a live pointer's manifest was not
     /// scanned, a pointer moved during the scan (a concurrent backup), or an object lacks
     /// a usable timestamp; objects younger than the grace period are left for an in-flight
-    /// backup.
-    private func garbageCollectObjects(client: FullBackupWebDAVClient) async throws {
+    /// backup. Returns true only when the scan completed and any stale objects were removed.
+    private func garbageCollectObjects(client: FullBackupWebDAVClient) async throws -> Bool {
         let deviceEntries = try await client.list(path: FullBackupConstants.devicesDirectory)
-        var referenced = Set<String>()
-        var sawManifest = false
+        let deviceIds = deviceEntries.compactMap { entry -> String? in
+            guard entry.isDirectory else { return nil }
+            let deviceId = entry.url.lastPathComponent
+            return Self.isSafeDeviceId(deviceId) ? deviceId : nil
+        }
+        let scans = try await Self.concurrentMap(deviceIds, limit: metadataConcurrency) { [self] deviceId in
+            let snapshotsPath = try FullBackupEngine.deviceDirectory(deviceId) + "/snapshots"
+            async let pointerTask = self.fetchCurrentPointer(client: client, deviceId: deviceId)
+            async let entriesTask = client.list(path: snapshotsPath)
+            let (pointer, entries) = try await (pointerTask, entriesTask)
+            let manifestFiles = entries.filter {
+                !$0.isDirectory
+                    && FullBackupEngine.isSnapshotManifestName($0.url.lastPathComponent)
+            }.map { $0.url.lastPathComponent }
+            return DeviceScan(
+                deviceId: deviceId, snapshotsPath: snapshotsPath,
+                pointerFile: pointer?.snapshotFile, manifestFiles: manifestFiles
+            )
+        }
+
         var pointersBefore: [String: String] = [:]
         var pointerManifests = Set<String>()
-        var scannedManifests = Set<String>()
-        for device in deviceEntries where device.isDirectory {
-            let deviceId = device.url.lastPathComponent
-            guard Self.isSafeDeviceId(deviceId) else { continue }
-            let snapshotsPath = FullBackupConstants.devicesDirectory + "/" + deviceId + "/snapshots"
-            if let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) {
-                pointersBefore[deviceId] = pointer.snapshotFile
-                pointerManifests.insert(snapshotsPath + "/" + pointer.snapshotFile)
+        var tasks: [ManifestTask] = []
+        for scan in scans {
+            if let file = scan.pointerFile {
+                pointersBefore[scan.deviceId] = file
+                pointerManifests.insert(scan.snapshotsPath + "/" + file)
             }
-            let entries = try await client.list(path: snapshotsPath)
-            for entry in entries
-            where !entry.isDirectory && Self.isSnapshotManifestName(entry.url.lastPathComponent) {
-                let file = entry.url.lastPathComponent
-                guard let data = try await client.getData(path: snapshotsPath + "/" + file) else {
-                    continue
-                }
-                let manifest: FullBackupManifest
-                do {
-                    manifest = try FullBackupCoding.decoder.decode(
-                        FullBackupManifest.self, from: data
-                    )
-                } catch {
-                    AppLogger.error("Full backup: cleanup skipped; manifest unreadable", error: error,
-                                    context: ["file": file])
-                    return
-                }
-                scannedManifests.insert(snapshotsPath + "/" + file)
-                for fileEntry in manifest.files {
-                    if let chunks = fileEntry.chunks {
-                        for chunk in chunks { referenced.insert(chunk.sha256) }
-                    } else {
-                        referenced.insert(fileEntry.sha256)
-                    }
-                }
-                sawManifest = true
+            for file in scan.manifestFiles {
+                tasks.append(ManifestTask(
+                    snapshotsPath: scan.snapshotsPath, file: file,
+                    path: scan.snapshotsPath + "/" + file
+                ))
             }
         }
-        guard sawManifest, pointerManifests.isSubset(of: scannedManifests) else { return }
+
+        let scanResults = try await Self.concurrentMap(tasks, limit: metadataConcurrency) { task -> ManifestScanResult in
+            guard let data = try await client.getData(path: task.path) else {
+                return .missing
+            }
+            do {
+                let manifest = try FullBackupCoding.decoder.decode(
+                    FullBackupManifest.self, from: data
+                )
+                var hashes = Set<String>()
+                for fileEntry in manifest.files {
+                    if let chunks = fileEntry.chunks {
+                        for chunk in chunks { hashes.insert(chunk.sha256) }
+                    } else {
+                        hashes.insert(fileEntry.sha256)
+                    }
+                }
+                return .scanned(path: task.path, referenced: hashes)
+            } catch {
+                AppLogger.error("Full backup: cleanup skipped; manifest unreadable", error: error,
+                                context: ["file": task.file])
+                return .unreadable
+            }
+        }
+        var referenced = Set<String>()
+        var scannedManifests = Set<String>()
+        for result in scanResults {
+            switch result {
+            case .scanned(let path, let hashes):
+                scannedManifests.insert(path)
+                referenced.formUnion(hashes)
+            case .unreadable:
+                return false
+            case .missing:
+                continue
+            }
+        }
+        guard !scannedManifests.isEmpty,
+              pointerManifests.isSubset(of: scannedManifests) else { return false }
         let pointersAfter = try await pointerFilesByDevice(client: client)
         guard pointersAfter == pointersBefore else {
             AppLogger.sync("full backup: cleanup skipped; a device pointer changed during scan", level: .notice)
-            return
+            return false
         }
+
         let objectEntries = try await client.list(path: FullBackupConstants.objectsDirectory)
         let now = Date()
-        for entry in objectEntries where !entry.isDirectory {
+        let staleNames = objectEntries.compactMap { entry -> String? in
+            guard !entry.isDirectory else { return nil }
             let name = entry.url.lastPathComponent
-            guard Self.isSHA256Name(name), !referenced.contains(name) else { continue }
-            guard let lastModified = entry.lastModified.flatMap(Self.parseHTTPDate),
-                  now.timeIntervalSince(lastModified) >= garbageCollectionGrace else { continue }
-            try await client.delete(path: Self.objectPath(name))
+            guard FullBackupEngine.isSHA256Name(name), !referenced.contains(name) else { return nil }
+            guard let lastModified = entry.lastModified.flatMap(FullBackupEngine.parseHTTPDate),
+                  now.timeIntervalSince(lastModified) >= garbageCollectionGrace else { return nil }
+            return name
         }
+        try await Self.concurrentMap(staleNames, limit: metadataConcurrency) { name in
+            try await client.delete(path: FullBackupEngine.objectPath(name))
+        }
+        return true
     }
 
     private func pointerFilesByDevice(client: FullBackupWebDAVClient) async throws -> [String: String] {
         let deviceEntries = try await client.list(path: FullBackupConstants.devicesDirectory)
+        let deviceIds = deviceEntries.compactMap { entry -> String? in
+            guard entry.isDirectory else { return nil }
+            let deviceId = entry.url.lastPathComponent
+            return Self.isSafeDeviceId(deviceId) ? deviceId : nil
+        }
+        let results = try await Self.concurrentMap(deviceIds, limit: metadataConcurrency) { [self] deviceId in
+            (deviceId, try await self.fetchCurrentPointer(client: client, deviceId: deviceId)?.snapshotFile)
+        }
         var pointers: [String: String] = [:]
-        for device in deviceEntries where device.isDirectory {
-            let deviceId = device.url.lastPathComponent
-            guard Self.isSafeDeviceId(deviceId) else { continue }
-            if let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) {
-                pointers[deviceId] = pointer.snapshotFile
-            }
+        for (deviceId, file) in results {
+            if let file { pointers[deviceId] = file }
         }
         return pointers
     }
@@ -921,6 +1190,31 @@ actor FullBackupEngine {
     }
 
     // MARK: - Remote manifests
+
+    /// Reads the device's current snapshot and the write precondition that protects it.
+    /// The ETag is read before the pointer body on an existing pointer: if a concurrent
+    /// writer changes the pointer in between, the tag is stale and the conditional PUT
+    /// fails with 412 instead of overwriting the newer snapshot.
+    private func fetchPointerState(
+        client: FullBackupWebDAVClient,
+        deviceId: String
+    ) async throws -> PointerState {
+        let devicePath = try Self.deviceDirectory(deviceId)
+        let pointerPath = devicePath + "/current.json"
+        switch try await client.entityTag(path: pointerPath) {
+        case .unsupported:
+            let manifest = try await fetchCurrentManifest(client: client, deviceId: deviceId)
+            return PointerState(manifest: manifest, precondition: .none, conditional: false)
+        case .missing:
+            return PointerState(manifest: nil, precondition: .ifNoneMatch("*"), conditional: true)
+        case .etag(let tag):
+            guard let pointer = try await fetchCurrentPointer(client: client, deviceId: deviceId) else {
+                return PointerState(manifest: nil, precondition: .ifNoneMatch("*"), conditional: true)
+            }
+            let manifest = try await fetchManifest(client: client, deviceId: deviceId, pointer: pointer)
+            return PointerState(manifest: manifest, precondition: .ifMatch(tag), conditional: true)
+        }
+    }
 
     private func fetchCurrentPointer(
         client: FullBackupWebDAVClient,

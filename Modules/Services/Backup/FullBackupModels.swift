@@ -159,6 +159,7 @@ enum FullBackupPreferences {
     static let scheduleKey = "full_backup_schedule"
     static let chargingOnlyKey = "full_backup_charging_only"
     static let pendingKey = "full_backup_auto_pending"
+    static let lastGarbageCollectionDateKey = "full_backup_last_gc_date"
 
     static func selection(from defaults: UserDefaults = .standard) -> FullBackupSelection {
         FullBackupSelection(
@@ -183,6 +184,25 @@ enum FullBackupPreferences {
 
     static func chargingOnly(from defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: chargingOnlyKey) as? Bool ?? false
+    }
+}
+
+/// Device-local bookkeeping the backup engine persists across UI owners and launches.
+/// `UserDefaults` is thread-safe but not marked `Sendable` by Foundation; the engine
+/// confines all access to this wrapper.
+struct FullBackupStateStore: @unchecked Sendable {
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func lastGarbageCollectionDate() -> Date? {
+        defaults.object(forKey: FullBackupPreferences.lastGarbageCollectionDateKey) as? Date
+    }
+
+    func recordGarbageCollection(at date: Date) {
+        defaults.set(date, forKey: FullBackupPreferences.lastGarbageCollectionDateKey)
     }
 }
 

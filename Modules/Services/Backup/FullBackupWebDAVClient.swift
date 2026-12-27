@@ -1,5 +1,22 @@
 import Foundation
 
+enum FullBackupWritePrecondition: Equatable, Sendable {
+    case none
+    case ifNoneMatch(String)
+    case ifMatch(String)
+}
+
+enum FullBackupWriteResult: Equatable, Sendable {
+    case written
+    case preconditionFailed
+}
+
+enum FullBackupEntityTagResult: Equatable, Sendable {
+    case etag(String)
+    case missing
+    case unsupported
+}
+
 /// Transport for the full-device backup (v2).
 ///
 /// Keeps the system's certificate validation: a full backup carries the library, notes and
@@ -68,6 +85,36 @@ actor FullBackupWebDAVClient {
         try await ensureDirectory(path)
     }
 
+    /// Creates a known set of directories top-down, one level at a time, sending each
+    /// level concurrently. Unlike recursive `ensureDirectories`, a fresh tree costs one
+    /// MKCOL per component instead of probing each ancestor with 409 first.
+    func ensureDirectories(_ paths: [String]) async throws {
+        var levels: [Int: Set<String>] = [:]
+        for path in paths {
+            let normalized = path.hasPrefix("/") ? path : "/" + path
+            let trimmed = normalized.count > 1 && normalized.hasSuffix("/")
+                ? String(normalized.dropLast())
+                : normalized
+            let components = trimmed.split(separator: "/")
+            guard !components.isEmpty else { continue }
+            for depth in 1...components.count {
+                let prefix = "/" + components.prefix(depth).joined(separator: "/")
+                levels[depth, default: []].insert(prefix)
+            }
+        }
+        for depth in levels.keys.sorted() {
+            guard let level = levels[depth] else { continue }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for path in level {
+                    group.addTask { [self] in
+                        try await ensureDirectory(path)
+                    }
+                }
+                try await group.waitForAll()
+            }
+        }
+    }
+
     private func ensureDirectory(_ path: String) async throws {
         let request = try makeRequest(path: path, method: "MKCOL")
         let (_, response) = try await retrying { try await session.data(for: request) }
@@ -96,18 +143,40 @@ actor FullBackupWebDAVClient {
         return String(trimmed[..<slash])
     }
 
-    func putData(_ data: Data, path: String) async throws {
+    /// Uploads `data` to `path`. A conditional upload reports `.preconditionFailed` for
+    /// HTTP 412 so the caller can resolve a concurrent writer without treating it as an
+    /// error retry; all other non-2xx statuses still throw.
+    @discardableResult
+    func putData(
+        _ data: Data,
+        path: String,
+        precondition: FullBackupWritePrecondition = .none
+    ) async throws -> FullBackupWriteResult {
         var request = try makeRequest(path: path, method: "PUT")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        apply(precondition, to: &request)
         let response = try await upload(.data(data), request: request, path: path)
-        try checkUploadResponse(response, path: path, bytes: data.count)
+        return try checkUploadResponse(
+            response, path: path, bytes: data.count, precondition: precondition
+        )
     }
 
     func putFile(at fileURL: URL, path: String) async throws {
         var request = try makeRequest(path: path, method: "PUT")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let response = try await upload(.file(fileURL), request: request, path: path)
-        try checkUploadResponse(response, path: path, bytes: nil)
+        try checkUploadResponse(response, path: path, bytes: nil, precondition: .none)
+    }
+
+    private func apply(_ precondition: FullBackupWritePrecondition, to request: inout URLRequest) {
+        switch precondition {
+        case .none:
+            break
+        case .ifNoneMatch(let value):
+            request.setValue(value, forHTTPHeaderField: "If-None-Match")
+        case .ifMatch(let value):
+            request.setValue(value, forHTTPHeaderField: "If-Match")
+        }
     }
 
     private enum UploadPayload {
@@ -162,7 +231,12 @@ actor FullBackupWebDAVClient {
         return min(4_000, baseRateLimitDelayMilliseconds * (1 << (attempt - 1)))
     }
 
-    private func checkUploadResponse(_ response: URLResponse, path: String, bytes: Int?) throws {
+    private func checkUploadResponse(
+        _ response: URLResponse,
+        path: String,
+        bytes: Int?,
+        precondition: FullBackupWritePrecondition
+    ) throws -> FullBackupWriteResult {
         guard let http = response as? HTTPURLResponse else { throw FullBackupError.invalidResponse }
         if let bytes {
             AppLogger.sync("full backup PUT \(path) \(bytes)B → \(http.statusCode)", level: .notice)
@@ -170,9 +244,13 @@ actor FullBackupWebDAVClient {
             AppLogger.sync("full backup PUT \(path) file → \(http.statusCode)", level: .notice)
         }
         if http.statusCode == 401 { throw FullBackupError.unauthenticated }
+        if http.statusCode == 412 && precondition != .none {
+            return .preconditionFailed
+        }
         guard (200...299).contains(http.statusCode) else {
             throw FullBackupError.server(http.statusCode)
         }
+        return .written
     }
 
     /// Deletes a remote file. A missing file (404) is already the desired state.
@@ -189,6 +267,43 @@ actor FullBackupWebDAVClient {
     }
 
     // MARK: - Reading
+
+    /// Reads the server's entity tag for `path` with `PROPFIND Depth: 0`. Some WebDAV
+    /// servers front file downloads with a CDN whose GET ETag differs from the collection
+    /// ETag used by conditional writes, so conditional requests must use this value.
+    func entityTag(path: String) async throws -> FullBackupEntityTagResult {
+        var request = try makeRequest(path: path, method: "PROPFIND")
+        request.setValue("0", forHTTPHeaderField: "Depth")
+        request.setValue("application/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(Self.propfindBody.utf8)
+        let (data, response) = try await retrying { try await session.data(for: request) }
+        guard let http = response as? HTTPURLResponse else { throw FullBackupError.invalidResponse }
+        switch http.statusCode {
+        case 404, 410:
+            return .missing
+        case 401:
+            throw FullBackupError.unauthenticated
+        case 207, 200:
+            do {
+                guard let raw = try WebDAVBrowseClient.parseEntityTag(data: data) else {
+                    return .unsupported
+                }
+                let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !tag.isEmpty, !tag.hasPrefix("W/") else { return .unsupported }
+                return .etag(tag)
+            } catch {
+                AppLogger.error("Full backup: PROPFIND ETag could not be read", error: error,
+                                context: ["path": path])
+                return .unsupported
+            }
+        case 400, 405, 501:
+            // This server does not implement Depth: 0 on files; the caller falls back to
+            // unconditional publish with read-back verification.
+            return .unsupported
+        default:
+            throw FullBackupError.server(http.statusCode)
+        }
+    }
 
     /// Returns nil for a 404; other failures throw.
     func getData(path: String) async throws -> Data? {
