@@ -70,6 +70,12 @@ struct FullBackupEngineTests {
         #expect(firstSummary.fileCount > 0)
         #expect(server.requestCount(method: "PUT") > 0)
         let firstPutCount = server.requestCount(method: "PUT")
+        let firstMKCOLCount = server.requestCount(method: "MKCOL")
+        let firstObjectListings = server.requestPaths(method: "PROPFIND").filter {
+            $0 == FullBackupConstants.objectsDirectory
+        }.count
+        #expect(firstMKCOLCount > 0)
+        #expect(firstObjectListings == 2, "first backup lists objects before and during cleanup")
 
         let listed = try await engine.snapshots(connection: connection)
         #expect(listed.map(\.snapshotId) == [firstSummary.snapshotId])
@@ -81,6 +87,7 @@ struct FullBackupEngineTests {
         )
         #expect(unchangedSummary.snapshotId == firstSummary.snapshotId)
         #expect(server.requestCount(method: "PUT") == firstPutCount)
+        #expect(server.requestCount(method: "MKCOL") == firstMKCOLCount)
 
         // One changed file uploads only its new object, the manifest and the pointer.
         try write("book-content-updated", to: book)
@@ -89,6 +96,13 @@ struct FullBackupEngineTests {
         )
         #expect(changedSummary.snapshotId != firstSummary.snapshotId)
         #expect(server.requestCount(method: "PUT") == firstPutCount + 3)
+        #expect(server.requestCount(method: "MKCOL") == firstMKCOLCount,
+                "an existing device does not recreate its directories")
+        let changedObjectListings = server.requestPaths(method: "PROPFIND").filter {
+            $0 == FullBackupConstants.objectsDirectory
+        }.count
+        #expect(changedObjectListings == firstObjectListings + 1,
+                "incremental backup skips the pre-scan object listing; only cleanup lists objects")
 
         let targetEngine = FullBackupEngine(roots: second.roots)
         let staged = try await targetEngine.stageRestore(

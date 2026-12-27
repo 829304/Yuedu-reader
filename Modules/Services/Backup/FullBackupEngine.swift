@@ -54,6 +54,7 @@ actor FullBackupEngine {
     private let garbageCollectionGrace: TimeInterval
     private let secretsIterations: Int
     private let uploadConcurrency: Int
+    private var cachedClient: (connection: FullBackupConnection, client: FullBackupWebDAVClient)?
 
     private enum UploadSource: Sendable {
         case data(Data)
@@ -83,6 +84,17 @@ actor FullBackupEngine {
         self.uploadConcurrency = max(1, uploadConcurrency)
     }
 
+    /// Reuses the URLSession/connection pool across backups and snapshot/restore calls made
+    /// for the same WebDAV connection; a changed server or account builds a new client.
+    private func clientFor(_ connection: FullBackupConnection) throws -> FullBackupWebDAVClient {
+        if let cachedClient, cachedClient.connection == connection {
+            return cachedClient.client
+        }
+        let client = try FullBackupWebDAVClient(connection: connection)
+        cachedClient = (connection, client)
+        return client
+    }
+
     // MARK: - Backup
 
     func backup(
@@ -95,13 +107,20 @@ actor FullBackupEngine {
     ) async throws -> FullBackupSnapshotSummary {
         let backupStarted = SourcePerfTrace.now
         try Task.checkCancellation()
-        let client = try FullBackupWebDAVClient(connection: connection)
+        let client = try clientFor(connection)
         let devicePath = try Self.deviceDirectory(device.deviceId)
-        try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
-        try await client.ensureDirectories(devicePath + "/snapshots")
-
         let previous = try await fetchCurrentManifest(client: client, deviceId: device.deviceId)
-        var remoteObjects = try await remoteObjectHashes(client: client)
+        if previous == nil {
+            let directoriesStarted = SourcePerfTrace.now
+            try await client.ensureDirectories(FullBackupConstants.objectsDirectory)
+            try await client.ensureDirectories(devicePath + "/snapshots")
+            SourcePerfTrace.record("fullBackup.directories", "created", since: directoriesStarted, thresholdMs: 50)
+        }
+
+        // A current manifest already names every object this device needs. Listing the whole
+        // shared objects collection is only useful on a first backup to reuse objects uploaded
+        // by another device; later backups upload only new or changed hashes directly.
+        var remoteObjects = Set<String>()
         if let previous {
             for file in previous.files {
                 if let chunks = file.chunks {
@@ -110,6 +129,10 @@ actor FullBackupEngine {
                     remoteObjects.insert(file.sha256)
                 }
             }
+        } else {
+            let remoteStarted = SourcePerfTrace.now
+            remoteObjects = try await remoteObjectHashes(client: client)
+            SourcePerfTrace.record("fullBackup.objects", "first-backup", since: remoteStarted, thresholdMs: 50)
         }
 
         let passphrase = secretsPassphrase.flatMap { $0.isEmpty ? nil : $0 }
@@ -303,6 +326,7 @@ actor FullBackupEngine {
             AppLogger.error("Full backup: pointer encoding failed", error: error)
             throw error
         }
+        let publishStarted = SourcePerfTrace.now
         let publishedManifest: FullBackupManifest
         do {
             publishedManifest = try await publishPointer(
@@ -314,10 +338,15 @@ actor FullBackupEngine {
             AppLogger.error("Full backup: current pointer could not be published", error: error)
             throw error
         }
+        SourcePerfTrace.record(
+            "fullBackup.pointer", "snapshot=\(publishedManifest.snapshotId.uuidString)",
+            since: publishStarted, thresholdMs: 50
+        )
         AppLogger.sync(
             "full backup complete files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count) current=\(publishedManifest.snapshotId.uuidString)",
             level: .notice
         )
+        let cleanupStarted = SourcePerfTrace.now
         do {
             try await pruneSnapshots(client: client, deviceId: device.deviceId)
             try await garbageCollectObjects(client: client)
@@ -326,6 +355,7 @@ actor FullBackupEngine {
             // failed backup. Old manifests/objects are only reclaimed on the next run.
             AppLogger.error("Full backup: retention or cleanup failed", error: error)
         }
+        SourcePerfTrace.record("fullBackup.cleanup", "done", since: cleanupStarted, thresholdMs: 50)
         SourcePerfTrace.record(
             "fullBackup.backup",
             "files=\(entries.count) bytes=\(totalBytes) uploaded=\(orderedUploads.count)",
@@ -471,7 +501,7 @@ actor FullBackupEngine {
     // MARK: - Listing
 
     func snapshots(connection: FullBackupConnection) async throws -> [FullBackupSnapshotSummary] {
-        let client = try FullBackupWebDAVClient(connection: connection)
+        let client = try clientFor(connection)
         let entries = try await client.list(path: FullBackupConstants.devicesDirectory)
         var result: [FullBackupSnapshotSummary] = []
         for entry in entries where entry.isDirectory {
@@ -507,7 +537,7 @@ actor FullBackupEngine {
         }
         guard Self.isSafeDeviceId(summary.deviceId) else { throw FullBackupError.unsafePath }
 
-        let client = try FullBackupWebDAVClient(connection: connection)
+        let client = try clientFor(connection)
         guard let manifest = try await fetchCurrentManifest(client: client, deviceId: summary.deviceId) else {
             throw FullBackupError.manifestNotFound
         }
