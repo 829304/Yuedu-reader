@@ -2225,7 +2225,7 @@ struct ReaderView: View {
                 // the AI, which is the whole point: a press of 聽書 followed by silence.
                 ReaderTTSPreparationBanner(
                     text: notice,
-                    colorScheme: readerTheme == .night ? .dark : .light
+                    colorScheme: readerTheme.isDark ? .dark : .light
                 )
                 .padding(.top, DSSpacing.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -2238,7 +2238,7 @@ struct ReaderView: View {
                 // 自動換源: the same band, while it searches and briefly when it fails.
                 ReaderAutoChangeSourceBanner(
                     notice: notice,
-                    colorScheme: readerTheme == .night ? .dark : .light,
+                    colorScheme: readerTheme.isDark ? .dark : .light,
                     onExpire: { readerViewModel.dismissAutoChangeSourceNotice(notice) }
                 )
                 .padding(.top, DSSpacing.sm)
@@ -2254,7 +2254,7 @@ struct ReaderView: View {
                 // up it sits over the top bar's empty middle, clear of its buttons.
                 ReaderBookmarkToastView(
                     toast: toast,
-                    colorScheme: readerTheme == .night ? .dark : .light
+                    colorScheme: readerTheme.isDark ? .dark : .light
                 )
                 .padding(.top, DSSpacing.sm)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

@@ -61,7 +61,7 @@ extension ReaderTheme {
     /// (`GlobalSettings.readerBackgroundResolution`), not by this.
     private var activeAppearancePreset: AppearanceThemePreset? {
         guard let preset = AppearanceThemePreset.activeReaderTheme else { return nil }
-        guard (self == .night) == preset.isDarkAppearancePalette else { return nil }
+        guard isDark == preset.isDarkAppearancePalette else { return nil }
         return preset
     }
 
@@ -107,9 +107,32 @@ extension ReaderTheme {
     /// parchment). A comment card template's `${accent}`.
     var commentCardAccent: PlatformColor {
         switch self {
-        case .white, .night: return PlatformColor(red: 217 / 255, green: 58 / 255, blue: 53 / 255, alpha: 1)
-        case .green: return PlatformColor(red: 63 / 255, green: 125 / 255, blue: 76 / 255, alpha: 1)
-        case .sepia: return PlatformColor(red: 151 / 255, green: 106 / 255, blue: 5 / 255, alpha: 1)
+        case .white, .night:
+            return PlatformColor(red: 217 / 255, green: 58 / 255, blue: 53 / 255, alpha: 1)
+        case .green:
+            return PlatformColor(red: 63 / 255, green: 125 / 255, blue: 76 / 255, alpha: 1)
+        case .sepia:
+            return PlatformColor(red: 151 / 255, green: 106 / 255, blue: 5 / 255, alpha: 1)
+        case .warmPaper:
+            return PlatformColor(red: 0x9C / 255, green: 0x5B / 255, blue: 0x23 / 255, alpha: 1)
+        case .darkSepia:
+            return PlatformColor(red: 0xA1 / 255, green: 0x5C / 255, blue: 0x24 / 255, alpha: 1)
+        case .parchment:
+            return PlatformColor(red: 0x8F / 255, green: 0x5D / 255, blue: 0x24 / 255, alpha: 1)
+        case .eInk:
+            return PlatformColor(red: 0x4A / 255, green: 0x4A / 255, blue: 0x48 / 255, alpha: 1)
+        case .solarized:
+            return PlatformColor(red: 0x1F / 255, green: 0x6F / 255, blue: 0xAE / 255, alpha: 1)
+        case .nord:
+            return PlatformColor(red: 0x4C / 255, green: 0x6A / 255, blue: 0x91 / 255, alpha: 1)
+        case .warmStone:
+            return PlatformColor(red: 0x6B / 255, green: 0x5A / 255, blue: 0x44 / 255, alpha: 1)
+        case .autumnBrown:
+            return PlatformColor(red: 0xAF / 255, green: 0x3A / 255, blue: 0x03 / 255, alpha: 1)
+        case .midnight:
+            return PlatformColor(red: 0xC2 / 255, green: 0x55 / 255, blue: 0x3D / 255, alpha: 1)
+        case .amberNight:
+            return PlatformColor(red: 0xB4 / 255, green: 0x7A / 255, blue: 0x2C / 255, alpha: 1)
         }
     }
 
@@ -125,6 +148,16 @@ extension ReaderTheme {
             return PlatformColor(red: 191 / 255, green: 218 / 255, blue: 188 / 255, alpha: 1)
         case .sepia: return PlatformColor(red: 0.93, green: 0.91, blue: 0.83, alpha: 1)
         case .night: return Self.weChatNightBarBackground
+        case .warmPaper: return AppearanceThemePreset.hex(0xEFE9DD)
+        case .parchment: return AppearanceThemePreset.hex(0xE2D3B7)
+        case .eInk: return AppearanceThemePreset.hex(0xC4C4C2)
+        case .solarized: return AppearanceThemePreset.hex(0xEEE8D5)
+        case .nord: return AppearanceThemePreset.hex(0xE5E9F0)
+        case .warmStone: return AppearanceThemePreset.hex(0xD7D4CD)
+        case .autumnBrown: return AppearanceThemePreset.hex(0xEBDBB2)
+        case .darkSepia: return AppearanceThemePreset.hex(0x372B20)
+        case .midnight: return AppearanceThemePreset.hex(0x1E1E1E)
+        case .amberNight: return AppearanceThemePreset.hex(0x221A10)
         }
     }
 }
@@ -144,15 +177,11 @@ enum ReaderBoundTheme: Hashable, Identifiable {
     case custom(UUID)
 
     /// Menu order: the follow entry first, then the reading backgrounds from
-    /// lightest to darkest (`ReaderTheme.allCases` starts at 夜間, which reads
-    /// wrong at the top of a list). The saved backgrounds follow these.
+    /// lightest to darkest (`ReaderTheme.readingChoices`). The saved backgrounds
+    /// follow these.
     static let builtInMenuOptions: [ReaderBoundTheme] = [
         .followAppearanceTheme,
-        .reading(.white),
-        .reading(.green),
-        .reading(.sepia),
-        .reading(.night),
-    ]
+    ] + ReaderTheme.readingChoices.map { .reading($0) }
 
     private static let followStorageValue = "follow_appearance"
     private static let customStoragePrefix = "custom:"

@@ -286,9 +286,9 @@ struct ReviewCardTemplateTests {
             #expect(filled.contains("background: \(themed.accentHex);"), "\(theme)")
             accents.insert(themed.accentHex)
         }
-        // Red on 白色 and 黑色; 護眼綠 and 棕色 each their own.
+        // Red on 白色 and 黑色; every other reading background has its own accent.
         #expect(ReaderTheme.white.commentCardAccent == ReaderTheme.night.commentCardAccent)
-        #expect(accents.count == 3)
+        #expect(accents.count == 13)
     }
 
     /// FB-230: on 黑色 with the text dimmed to #777, the cards took their day look — light

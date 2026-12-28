@@ -95,7 +95,7 @@ struct MacReaderSpread {
             text = style.input.textColor
             background = style.input.backgroundColor
             picture = style.input.readerBackgroundImageURL
-            isDark = Self.isDark(background) ?? (style.theme == .night)
+            isDark = Self.isDark(background) ?? style.theme.isDark
         }
 
         /// The colour `pages` paint themselves when the book gives its pages one, which it keeps in

@@ -74,7 +74,7 @@ final class MacReaderAppearance {
                 chapterTitleStyle: config.chapterTitleStyle,
                 readerBackgroundImageURL: settings.readerBackgroundImageURL(wearing: resolution),
                 regexHighlightConfiguration: settings.regexHighlightConfiguration,
-                readerStyleAppearance: theme == .night ? .dark : .light,
+                readerStyleAppearance: theme.isDark ? .dark : .light,
                 readerStyleAssetRevision: settings.readerStyleAssetRevision,
                 dialogueBubbleStyle: settings.dialogueBubbleStyle,
                 displayScale: 2,
@@ -175,8 +175,8 @@ final class MacReaderAppearance {
     /// the light mode's and comes back with it.
     func pick(_ theme: ReaderTheme) {
         settings.appearanceBindReaderTheme = false
-        settings.setReaderDarkMode(theme == .night, deviceIsDark: Self.deviceIsDark)
-        if theme != .night { settings.readerCustomBackgroundID = nil }
+        settings.setReaderDarkMode(theme.isDark, deviceIsDark: Self.deviceIsDark)
+        if !theme.isDark { settings.readerCustomBackgroundID = nil }
         config.theme = theme
     }
 

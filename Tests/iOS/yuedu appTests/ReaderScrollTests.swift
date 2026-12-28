@@ -32,6 +32,28 @@ struct ReaderScrollTests {
         #expect(Self.bytes(of: ReaderTheme.night.uiAccentColor) == [56, 151, 241, 255])
     }
 
+    @Test("built-in reading themes cover light paper choices and dark night choices")
+    func builtInReadingThemePalettes() {
+        #expect(ReaderTheme.allCases.count == 14)
+        #expect(ReaderTheme.readingChoices.count == ReaderTheme.allCases.count)
+        #expect(Set(ReaderTheme.readingChoices) == Set(ReaderTheme.allCases))
+        for theme in [ReaderTheme.night, .darkSepia, .midnight, .amberNight] {
+            #expect(theme.isDark, "\(theme.rawValue)")
+        }
+        for theme in [ReaderTheme.white, .green, .sepia, .warmPaper, .parchment,
+                      .eInk, .solarized, .nord, .warmStone, .autumnBrown] {
+            #expect(!theme.isDark, "\(theme.rawValue)")
+        }
+        #expect(ReaderTheme.warmPaper.builtInBackgroundColor.rgbHex == 0xF8F5EE)
+        #expect(ReaderTheme.warmPaper.builtInTextColor.rgbHex == 0x2A2620)
+        #expect(ReaderTheme.parchment.builtInBackgroundColor.rgbHex == 0xEBE0C9)
+        #expect(ReaderTheme.eInk.builtInBackgroundColor.rgbHex == 0xD1D1CF)
+        #expect(ReaderTheme.solarized.builtInTextColor.rgbHex == 0x4E646B)
+        #expect(ReaderTheme.darkSepia.builtInBackgroundColor.rgbHex == 0x2B2219)
+        #expect(ReaderTheme.midnight.builtInBackgroundColor.rgbHex == 0x121212)
+        #expect(ReaderTheme.amberNight.builtInTextColor.rgbHex == 0xFAD08A)
+    }
+
     @Test("night mode overrides custom reader colors and light mode restores them")
     @MainActor
     func nightModeTemporarilyOverridesCustomReaderColors() {

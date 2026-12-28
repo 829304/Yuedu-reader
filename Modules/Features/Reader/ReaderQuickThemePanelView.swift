@@ -321,7 +321,7 @@ struct ReaderQuickThemePanelView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DSSpacing.md) {
-                    ForEach(ReaderTheme.allCases, id: \.self) { background in
+                    ForEach(ReaderTheme.readingChoices, id: \.self) { background in
                         readingBackgroundButton(background, resolution: resolution)
                             .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
                     }
@@ -364,10 +364,10 @@ struct ReaderQuickThemePanelView: View {
             && resolution.theme == background
         return Button {
             settings.appearanceBindReaderTheme = false
-            settings.setReaderDarkMode(background == .night, deviceIsDark: colorScheme == .dark)
+            settings.setReaderDarkMode(background.isDark, deviceIsDark: colorScheme == .dark)
             // 黑色 is the reader's dark mode; the saved background stays the light mode's
             // and comes back with it. A light built-in one takes its place there.
-            if background != .night {
+            if !background.isDark {
                 settings.readerCustomBackgroundID = nil
             }
             readerTheme = background

@@ -141,7 +141,7 @@ extension GlobalSettings {
     /// already in use, and the mode the user is in stays theirs.
     func adoptReaderDarkMode(from theme: ReaderTheme) {
         guard !appearanceBindReaderTheme else { return }
-        let isDark = theme == .night && wornReaderCustomBackground?.isDark != true
+        let isDark = theme.isDark && wornReaderCustomBackground?.isDark != true
         if readerDarkMode != isDark { readerDarkMode = isDark }
     }
 

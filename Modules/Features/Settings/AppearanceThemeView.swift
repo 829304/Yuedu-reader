@@ -1000,7 +1000,7 @@ private struct AppearanceReaderInterfaceView: View {
             } else {
                 // Same rule as the bar: 深色 takes the accent while night mode is on.
                 let isActive = item == .nightMode && previewTheme == .night
-                Image(systemName: item.systemImage(isNight: previewTheme == .night))
+                Image(systemName: item.systemImage(isNight: previewTheme.isDark))
                     .font(DSFont.fixed(size: 14))
                     .foregroundStyle(isActive ? palette.bottomAccent : palette.bottomIcon)
             }

@@ -94,7 +94,7 @@ struct MacReaderAppearancePanel: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DSSpacing.sm), count: 4), spacing: DSSpacing.sm) {
-                ForEach(ReaderTheme.allCases, id: \.self) { theme in
+                ForEach(ReaderTheme.readingChoices, id: \.self) { theme in
                     // While a saved background or the appearance theme paints the page, the built-in
                     // one it sits on is not the one in effect.
                     let isWorn = !worn.paintsWithAppearanceTheme && worn.customBackground == nil && worn.theme == theme

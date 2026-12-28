@@ -309,7 +309,7 @@ private struct ReaderPreparingSurface: View {
                 }
             }
             .toolbar(chromeIsShown ? .visible : .hidden, for: .navigationBar)
-            .readerTopBarBackground(theme == .night ? .dark : .light)
+            .readerTopBarBackground(theme.isDark ? .dark : .light)
             // Inside the stack, where the reader applies them too: that layer reaches the
             // hosting controller through the stack.
             .statusBarHidden(

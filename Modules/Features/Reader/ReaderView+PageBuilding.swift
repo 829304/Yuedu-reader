@@ -7,7 +7,7 @@ extension ReaderView {
 
     // MARK: - Loading & Page Building
     var activeReaderStyleAppearance: ReaderStyleAppearance {
-        readerTheme == .night ? .dark : .light
+        readerTheme.isDark ? .dark : .light
     }
 
     var activeReaderDisplayMode: ReaderDisplayMode {

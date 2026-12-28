@@ -881,6 +881,13 @@ final class EPUBPageRenderer: ObservableObject {
     }
 
     func setTheme(_ theme: String) {
+        if let builtIn = ReaderTheme(rawValue: theme) {
+            engine?.applyThemeChange(
+                textColor: builtIn.builtInTextColor,
+                backgroundColor: builtIn.builtInBackgroundColor
+            )
+            return
+        }
         let textColor: UIColor
         let bgColor: UIColor
         switch theme {
