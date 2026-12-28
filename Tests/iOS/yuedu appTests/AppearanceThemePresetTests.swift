@@ -23,13 +23,29 @@ struct AppearanceThemePresetTests {
         #expect(settings.readerBackgroundPreset(for: night).isDarkAppearancePalette)
     }
 
-    @Test("free users get classic plus six built-in appearance themes")
+    @Test("free users get classic plus fourteen built-in appearance themes")
     func freeThemeCount() {
-        #expect(AppearanceThemePreset.freeSolidPresets.count == 6)
+        #expect(AppearanceThemePreset.freeSolidPresets.count == 14)
         #expect(AppearanceThemePreset.freeSolidPresets.allSatisfy { !$0.requiresPro })
         #expect(AppearanceThemePreset.classic.isClassic)
         #expect(!AppearanceThemePreset.classic.requiresPro)
         #expect(AppearanceThemePreset.allDefaultPresets.first?.id == AppearanceThemePreset.classicID)
+        let ids = AppearanceThemePreset.freeSolidPresets.map(\.id)
+        #expect(Set(ids).count == ids.count)
+    }
+
+    @Test("reader-style themes author matching light and dark palettes")
+    func readerStyleThemesHaveAuthoredDarkPalettes() {
+        let paired = AppearanceThemePreset.freeSolidPresets.filter { $0.authoredDarkColors != nil }
+        #expect(paired.map(\.id) == [
+            "warm_paper", "parchment", "eye_care_green", "e_ink",
+            "solarized", "nord", "warm_stone", "autumn_brown",
+        ])
+        for preset in paired {
+            let dark = preset.palette(for: .dark)
+            #expect(dark.isDarkAppearancePalette)
+            #expect(dark.background.rgbHex != preset.background.rgbHex, "\(preset.id)")
+        }
     }
 
     @Test("classic is the default and the fallback when Pro lapses")

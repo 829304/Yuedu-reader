@@ -473,8 +473,39 @@ struct AppearanceThemePreset: Identifiable, Hashable {
         [classic] + freeSolidPresets + bundledThemePacks
     }
 
-    /// Low-saturation six-hue palette (blue/orange/green/purple/pink/gold).
-    /// IDs are stable storage keys — do not rename when display names change.
+    /// A light palette with an explicitly authored dark pair. Used for the
+    /// reader-style presets whose dark appearance is part of the theme (paper,
+    /// e-ink, Solarized, Nord), rather than derived from the light colors.
+    private static func solidPreset(
+        id: String,
+        nameKey: String,
+        background: UInt32,
+        text: UInt32,
+        bar: UInt32,
+        accent: UInt32,
+        dialogue: UInt32,
+        dark: (background: UInt32, text: UInt32, bar: UInt32, accent: UInt32, dialogue: UInt32)
+    ) -> AppearanceThemePreset {
+        var preset = AppearanceThemePreset(
+            id: id, nameKey: nameKey,
+            displayName: nil,
+            background: hex(background), text: hex(text),
+            bar: hex(bar), accent: hex(accent), dialogue: hex(dialogue),
+            previewBackground: hex(bar),
+            relativePreviewImagePath: nil, imagePaths: [],
+            requiresPro: false, isImagePreset: false, isCustom: false
+        )
+        preset.authoredDarkColors = AppearanceThemeDarkColors(
+            background: hex(dark.background), text: hex(dark.text), bar: hex(dark.bar),
+            accent: hex(dark.accent), dialogue: hex(dark.dialogue)
+        )
+        return preset
+    }
+
+    /// Low-saturation six-hue palette (blue/orange/green/purple/pink/gold), then
+    /// the reading-app classics: paper, parchment, eye-care green, e-ink, Solarized,
+    /// Nord, warm stone and warm autumn. IDs are stable storage keys — do not rename
+    /// when display names change.
     static let freeSolidPresets: [AppearanceThemePreset] = [
         AppearanceThemePreset(
             id: "ocean_blue", nameKey: "海霧藍",
@@ -529,6 +560,54 @@ struct AppearanceThemePreset: Identifiable, Hashable {
             previewBackground: hex(0xF2E6C9),
             relativePreviewImagePath: nil, imagePaths: [],
             requiresPro: false, isImagePreset: false, isCustom: false
+        ),
+        solidPreset(
+            id: "warm_paper", nameKey: "暖紙",
+            background: 0xF8F5EE, text: 0x2A2620, bar: 0xEFE9DD,
+            accent: 0x9C5B23, dialogue: 0xE8DFD0,
+            dark: (0x302A22, 0xE5DBC8, 0x3B342A, 0xD8A05A, 0x473D31)
+        ),
+        solidPreset(
+            id: "parchment", nameKey: "羊皮紙",
+            background: 0xEBE0C9, text: 0x2C1A0E, bar: 0xE2D3B7,
+            accent: 0x9A6B32, dialogue: 0xDCCBAE,
+            dark: (0x2B2219, 0xD9C7A7, 0x372B20, 0xD6A45E, 0x46382B)
+        ),
+        solidPreset(
+            id: "eye_care_green", nameKey: "護眼綠",
+            background: 0xD4E8D0, text: 0x1A3320, bar: 0xC5DEC1,
+            accent: 0x2F7A55, dialogue: 0xC4DDC0,
+            dark: (0x1F2A22, 0xDCE6D9, 0x2A382E, 0x8FC7A0, 0x2E4234)
+        ),
+        solidPreset(
+            id: "e_ink", nameKey: "電子墨水",
+            background: 0xD1D1CF, text: 0x1F1F1F, bar: 0xC4C4C2,
+            accent: 0x4A4A48, dialogue: 0xBEBEBC,
+            dark: (0x1A1A1A, 0xE6E6E2, 0x262626, 0xB8B8B2, 0x2E2E2E)
+        ),
+        solidPreset(
+            id: "solarized", nameKey: "日光",
+            background: 0xF7F0DC, text: 0x4E646B, bar: 0xEEE8D5,
+            accent: 0x268BD2, dialogue: 0xE6DFC8,
+            dark: (0x002B36, 0x93A1A1, 0x073642, 0x2AA198, 0x073642)
+        ),
+        solidPreset(
+            id: "nord", nameKey: "北歐藍",
+            background: 0xECEFF4, text: 0x2E3440, bar: 0xE5E9F0,
+            accent: 0x5E81AC, dialogue: 0xD8DEE9,
+            dark: (0x2E3440, 0xD8DEE9, 0x3B4252, 0x88C0D0, 0x434C5E)
+        ),
+        solidPreset(
+            id: "warm_stone", nameKey: "暖石",
+            background: 0xE3E1DC, text: 0x2B2B2B, bar: 0xD7D4CD,
+            accent: 0x6B5A44, dialogue: 0xD5D1C9,
+            dark: (0x232323, 0xE2E2DD, 0x303030, 0xD6B88A, 0x383838)
+        ),
+        solidPreset(
+            id: "autumn_brown", nameKey: "秋日棕",
+            background: 0xFBF1C7, text: 0x3C3836, bar: 0xEBDBB2,
+            accent: 0xAF3A03, dialogue: 0xE9D8B5,
+            dark: (0x282828, 0xEBDBB2, 0x3C3836, 0xFABD2F, 0x3C3836)
         ),
     ]
 
