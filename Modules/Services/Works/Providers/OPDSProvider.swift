@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 protocol OPDSFeedProviding: CollectionBrowsing {
     var rootURL: URL? { get }
-    /// One feed. `isSearch` reaches the client: Calibre answers an empty search with HTTP 404.
+    /// One feed. `isSearch` reaches the client: Calibre and Talebook answer an empty search with HTTP 404.
     func feed(_ url: URL, isSearch: Bool) async throws -> OPDSFeed
     /// The URL that searches for `query`, or nil when the source has no search. `search` is
     /// what the root feed advertised.

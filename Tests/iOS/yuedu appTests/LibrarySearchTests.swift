@@ -8,7 +8,7 @@ import Testing
 @MainActor
 @Suite("Library search", .serialized)
 struct LibrarySearchTests {
-    @Test("each library answers on its own: results, empty, Calibre's 404, offline, no search")
+    @Test("each library answers on its own: results, empty, Calibre's and Talebook's 404, offline, no search")
     func eachLibraryAnswers() async throws {
         let found = library("found", kind: .opds) { request in
             request.url?.path == "/search" ? .feed(Self.bookFeed) : .feed(Self.rootWithSearch)
@@ -19,9 +19,15 @@ struct LibrarySearchTests {
         let calibre = library("calibre", kind: .calibre) { request in
             request.url?.path == "/search" ? .status(404, "No books found") : .feed(Self.rootWithSearch)
         }
+        let talebook = library("talebook", kind: .opds) { request in
+            request.url?.path == "/search"
+                ? .status(404, "<html><title>404: No results found</title><body>404: No results found</body></html>")
+                : .feed(Self.rootWithSearch)
+        }
+        let missing = library("missing", kind: .opds) { _ in .status(404, "Not found") }
         let offline = library("offline", kind: .opds) { _ in .fail(URLError(.notConnectedToInternet)) }
         let noSearch = library("nosearch", kind: .opds) { _ in .feed(Self.emptyFeed) }
-        let search = LibrarySearch(providers: { [found, empty, calibre, offline, noSearch] })
+        let search = LibrarySearch(providers: { [found, empty, calibre, talebook, missing, offline, noSearch] })
 
         var answers: [String: LibrarySearchAnswer] = [:]
         await search.search("三體") { answers[$0.connectionID] = $0 }
@@ -30,12 +36,45 @@ struct LibrarySearchTests {
         #expect(answers[found.instance.id]?.entries.count == 1)
         #expect(answers[empty.instance.id]?.outcome == .empty)
         #expect(answers[calibre.instance.id]?.outcome == .empty, "Calibre answers an empty search with 404")
+        #expect(answers[talebook.instance.id]?.outcome == .empty, "Talebook answers an empty search with 404")
+        guard case .failed = answers[missing.instance.id]?.outcome else {
+            Issue.record("a generic 404 must remain a failure, got \(String(describing: answers[missing.instance.id]))")
+            return
+        }
         guard case .failed(let reason) = answers[offline.instance.id]?.outcome else {
             Issue.record("offline should fail, got \(String(describing: answers[offline.instance.id]))")
             return
         }
         #expect(!reason.isEmpty)
         #expect(answers[noSearch.instance.id]?.outcome == .noSearch, "no search link is not a failure")
+    }
+
+    @Test("Talebook's /opds path search template resolves and its 404 no-results is empty")
+    func talebookPathSearch() async throws {
+        let root = URL(string: "https://talebook-path.library.test/opds")!
+        LibraryStub.setHandler(for: root) { request in
+            let path = request.url?.path ?? ""
+            if path == "/opds" { return .feed(Self.talebookRoot) }
+            if path == "/opds/search/三體" { return .feed(Self.bookFeed) }
+            if path == "/opds/search/無此書" {
+                return .status(404, "<html><title>404: No results found</title><body>404: No results found</body></html>")
+            }
+            return .status(404, "Not found")
+        }
+        let connection = OPDSCatalog(name: "Talebook", url: root.absoluteString, kind: .opds)
+        let provider = OPDSProvider(connection: connection) {
+            OPDSClient(kind: .opds, httpClient: LibraryStub.client(base: root))
+        }
+        let search = LibrarySearch(providers: { [provider] })
+
+        var found: LibrarySearchAnswer?
+        await search.search("三體") { found = $0 }
+        #expect(found?.outcome == .results)
+        #expect(found?.entries.count == 1)
+
+        var missing: LibrarySearchAnswer?
+        await search.search("無此書") { missing = $0 }
+        #expect(missing?.outcome == .empty)
     }
 
     /// Search 9b: Gutenberg is searched with the libraries when the search is sent, its terms'
@@ -92,9 +131,10 @@ struct LibrarySearchTests {
 
         #expect(!model.isSearching)
         let match = try #require(model.matches.first)
+        let display = MetadataDisplay.current
         #expect(model.matches.count == 1)
-        #expect(match.rowContent.title == "三體")
-        #expect(match.rowContent.author == "劉慈欣")
+        #expect(match.rowContent.title == display.text("三體"))
+        #expect(match.rowContent.author == display.text("劉慈欣"))
         #expect(match.rowContent.detail == "家裡的 Calibre")
         if case .opdsEntry = match.route.opening {} else {
             Issue.record("a library book opens its OPDS entry, got \(match.route.opening)")
@@ -220,6 +260,14 @@ struct LibrarySearchTests {
     static let rootWithSearch = """
     <feed xmlns="http://www.w3.org/2005/Atom"><id>root</id><title>Root</title>
       <link rel="search" type="application/atom+xml" href="/search?q={searchTerms}"/>
+    </feed>
+    """
+
+    static let talebookRoot = """
+    <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+      <title>TaleBook Library</title><id>urn:calibre:main</id>
+      <link type="application/atom+xml" rel="search" title="Search" href="/opds/search/{searchTerms}"/>
+      <link type="application/atom+xml;type=feed;profile=opds-catalog" rel="start" href="/opds"/>
     </feed>
     """
 

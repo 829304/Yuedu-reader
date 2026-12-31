@@ -210,10 +210,10 @@ struct OPDSClient {
                     "status=\(response.statusCode) bytes=\(data.count) attempt=\(attempt)",
                     since: requestStart, thresholdMs: 0
                 )
-                // Calibre's OPDS search deliberately uses HTTP 404 for no matches. Only
-                // that documented search response is empty; unrelated 404s remain errors.
-                // Delete this compatibility branch when Calibre returns a valid empty feed.
-                if Self.isCalibreEmptySearch(data: data, status: response.statusCode, kind: kind, isSearch: isSearch) {
+                // Calibre and Talebook use HTTP 404 for an empty OPDS search. Only their
+                // documented no-results response is empty; unrelated 404s remain errors.
+                // Delete this compatibility branch when they return an empty feed.
+                if Self.isEmptySearchResponse(data: data, status: response.statusCode, isSearch: isSearch) {
                     return OPDSFeed()
                 }
                 if Self.isTransient(status: response.statusCode), attempt < Self.feedMaxAttempts, !Task.isCancelled {
@@ -271,14 +271,23 @@ struct OPDSClient {
         try await Task.sleep(nanoseconds: UInt64(attempt) * 150_000_000)
     }
 
-    static func isCalibreEmptySearch(data: Data, status: Int, kind: RemoteLibraryKind, isSearch: Bool) -> Bool {
-        guard kind == .calibre, isSearch, status == 404,
-              let body = String(data: data, encoding: .utf8) else { return false }
+    /// Calibre and Talebook answer an OPDS search with no matches using HTTP 404 instead of
+    /// an empty feed. Only their exact documented reason counts as empty: unknown paths,
+    /// rejected search syntax and other 404s remain errors.
+    static func isEmptySearchResponse(data: Data, status: Int, isSearch: Bool) -> Bool {
+        guard isSearch, status == 404, let body = String(data: data, encoding: .utf8) else { return false }
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Calibre may wrap the explicit message in its HTTP error HTML page.
-        if trimmed == "No books found" { return true }
-        do { return try SwiftSoup.parse(String(trimmed.prefix(16_384))).body()?.text().trimmingCharacters(in: .whitespacesAndNewlines) == "No books found" }
-        catch { return false } // An unreadable error document is never an empty result.
+        let text: String
+        if trimmed.contains("<") {
+            do { text = try SwiftSoup.parse(String(trimmed.prefix(16_384))).body()?.text().trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+            catch { return false } // An unreadable error document is never an empty result.
+        } else {
+            text = trimmed
+        }
+        // Talebook wraps its reason in Tornado's standard "404: …" error page; Calibre sends
+        // the reason as the plain response body.
+        let reason = text.hasPrefix("404: ") ? String(text.dropFirst(5)) : text
+        return reason == "No books found" || reason == "No results found"
     }
 
     /// One parser per format: OPDS 2 JSON by Content-Type, Atom otherwise.

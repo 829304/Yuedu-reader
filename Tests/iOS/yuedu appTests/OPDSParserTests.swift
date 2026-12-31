@@ -244,14 +244,20 @@ struct OPDSParserTests {
         #expect(URLComponents(url: queryURL, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "a&b=c+d")
     }
 
-    @Test("Calibre no-books compatibility only applies to explicit search 404")
-    func calibreNoResults() {
-        let data = Data("No books found".utf8)
-        #expect(OPDSClient.isCalibreEmptySearch(data: data, status: 404, kind: .calibre, isSearch: true))
-        #expect(!OPDSClient.isCalibreEmptySearch(data: data, status: 404, kind: .calibre, isSearch: false))
-        #expect(!OPDSClient.isCalibreEmptySearch(data: data, status: 404, kind: .opds, isSearch: true))
-        #expect(!OPDSClient.isCalibreEmptySearch(data: Data("Not found".utf8), status: 404, kind: .calibre, isSearch: true))
-        #expect(!OPDSClient.isCalibreEmptySearch(data: data, status: 401, kind: .calibre, isSearch: true))
+    @Test("Calibre's and Talebook's empty-search 404 only applies to explicit search")
+    func emptySearchResponses() {
+        let calibre = Data("No books found".utf8)
+        let calibrePage = Data("<html><title>404: No books found</title><body>404: No books found</body></html>".utf8)
+        let talebook = Data("<html><title>404: No results found</title><body>404: No results found</body></html>".utf8)
+        #expect(OPDSClient.isEmptySearchResponse(data: calibre, status: 404, isSearch: true))
+        #expect(OPDSClient.isEmptySearchResponse(data: calibrePage, status: 404, isSearch: true))
+        #expect(OPDSClient.isEmptySearchResponse(data: talebook, status: 404, isSearch: true))
+        #expect(!OPDSClient.isEmptySearchResponse(data: calibre, status: 404, isSearch: false))
+        #expect(!OPDSClient.isEmptySearchResponse(data: Data("Not found".utf8), status: 404, isSearch: true))
+        #expect(!OPDSClient.isEmptySearchResponse(
+            data: Data("<html><body>404: Search: 'x' not understood</body></html>".utf8),
+            status: 404, isSearch: true))
+        #expect(!OPDSClient.isEmptySearchResponse(data: calibre, status: 401, isSearch: true))
     }
 
     @Test func recordedGutenbergFeeds() async throws {

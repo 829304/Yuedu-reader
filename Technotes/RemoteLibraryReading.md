@@ -42,7 +42,7 @@ EPUB 先檢查 HEAD 與有界 Range，再把共用 HTTP client 交給 Readium。
 1. TXT／Markdown／PDF 的既有解析器需要完整檔案，開始閱讀時自動暫存。
 2. EPUB 僅在伺服器成功回應但拒絕 Range，或無法提供必要長度時使用完整暫存。401／403、登入 HTML、逾時、損壞 Range 與解析失敗均不觸發此路徑。
 3. 無網路或伺服器不可達時可重用已知版本的可用快取；認證失敗不以快取掩蓋。缺少資源會向當前閱讀器顯示錯誤，保留原位置。
-4. Calibre 的搜尋僅在 HTTP 404 且錯誤正文明確為 `No books found` 時解讀為空結果，其餘 404 仍是錯誤。
+4. Calibre 與 Talebook 的 OPDS 搜尋在無結果時以 HTTP 404 回應；只有其明確的無結果訊息（Calibre `No books found`、Talebook `No results found`，含 Tornado 標準 `404: ` 頁面前綴）解讀為空結果，其餘 404（含查詢語法錯誤）仍是錯誤。
 
 小型 EPUB 也直接走同一遠端 ZIP 介面，以安全的尾端長度計算避免 UInt64 下溢；原本建立 `package.epub` 再改成本機開啟的相容路徑已移除。檔案小於 ZIP 尾端窗口時，必要的有界讀取仍可能涵蓋整個小檔案。
 
