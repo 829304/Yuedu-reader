@@ -3,12 +3,35 @@ name: iOS tests
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "claude/**"
+  pull_request:
     paths:
       - "Modules/**"
-      - "Tests/iOS/**"
+      - "Targets/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "Widget/**"
+      - "ShareExtension/**"
+      - "Packages/**"
+      - "Yuedu-Reader.xcodeproj/**"
+      - "xcconfig/**"
+      - "scripts/xctest.sh"
+      - "scripts/sim.sh"
+      - ".github/workflows/ios-tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "Modules/**"
+      - "Targets/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "Widget/**"
+      - "ShareExtension/**"
+      - "Packages/**"
+      - "Yuedu-Reader.xcodeproj/**"
+      - "xcconfig/**"
+      - "scripts/xctest.sh"
+      - "scripts/sim.sh"
       - ".github/workflows/ios-tests.yml"
 
 permissions:

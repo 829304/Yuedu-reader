@@ -12,7 +12,10 @@ Thanks for contributing! Here is how to get started.
    export DEVELOPER_DIR="$(bash scripts/sim.sh xcode)"
    xcodebuild -project Yuedu-Reader.xcodeproj -scheme Yuedu-Reader -destination "$(bash scripts/sim.sh dest)" build
    scripts/xctest.sh -- -only-testing:'yuedu appTests/<TestClass>'
+   xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'platform=macOS' build
    ```
+
+   Changes to shared code under `Modules/` or `Targets/Yuedu/` must also pass the `Yuedu Mac` build.
 4. Open a PR with a clear title and description.
 5. Keep PRs focused — one logical change per PR.
 
@@ -69,8 +72,9 @@ Do not upload copyrighted books publicly. A minimal sample EPUB is preferred.
 - UI polish for Settings / TOC / reader controls
 - Localization
 - WebDAV / OPDS testing
+- macOS app polish and testing (`Yuedu Mac`)
 - Documentation and screenshots
 
 ## Questions?
 
-Open an issue or start a pull request discussion.
+This repository is a free, independent fork of Yuedu. Please open issues and pull request discussions in this repository; do not report this fork's changes or unsigned-IPA installation problems to the upstream project.

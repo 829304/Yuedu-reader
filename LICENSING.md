@@ -16,7 +16,7 @@ The complete historical MIT notice is preserved at [`LICENSES/MIT.txt`](LICENSES
 
 ## Executable releases
 
-MPL-covered source corresponding to official executable releases is available from the project's [GitHub releases](https://github.com/CHANG-JUI-LIN/Yuedu-reader/releases). The app's About screen links recipients to that location and identifies the MPL-2.0 license.
+MPL-covered source corresponding to executable releases from this repository is available from the repository's [GitHub releases](https://github.com/829304/Yuedu-reader/releases). The app's About screen links recipients to that location and identifies the MPL-2.0 license.
 
 ## Third-party material
 

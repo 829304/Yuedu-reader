@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  受 Apple Books 启发的开源 iOS 阅读器。
+  受 Apple Books 启发的开源 iOS 与 macOS 阅读器。
 </p>
 
 <p align="center">
@@ -15,22 +15,22 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.apple.com/app/id6772972358">
-    <img src="https://img.shields.io/badge/App%20Store-下载-0D96F6?logo=apple&logoColor=white" alt="从 App Store 下载">
-  </a>
-  <a href="https://testflight.apple.com/join/K37t7nXp">
-    <img src="https://img.shields.io/badge/TestFlight-测试版-0D96F6?logo=apple&logoColor=white" alt="加入 TestFlight 测试">
+  <a href="https://github.com/829304/Yuedu-reader/releases">
+    <img src="https://img.shields.io/badge/GitHub-Releases-181717?logo=github&logoColor=white" alt="GitHub Releases">
   </a>
   <a href="https://iosdevweekly.com/issues/751">
     <img src="https://img.shields.io/badge/iOS%20Dev%20Weekly-%23751%20收录-FF6600" alt="获 iOS Dev Weekly #751 收录">
   </a>
   <img src="https://img.shields.io/badge/iOS-17.0%2B-000000?logo=apple&logoColor=white" alt="iOS 17.0+">
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple&logoColor=white" alt="macOS 14.0+">
   <img src="https://img.shields.io/badge/许可证-MPL--2.0-blue" alt="MPL 2.0 许可证">
 </p>
 
-> 获 [iOS Dev Weekly #751](https://iosdevweekly.com/issues/751) 收录 —— [*From WebView to CoreText: Building a Native EPUB Reader for iOS*](https://yuedureader.com/2026/05/20/from-webview-to-coretext/)。
+> 上游 Yuedu 项目获 [iOS Dev Weekly #751](https://iosdevweekly.com/issues/751) 收录 —— [*From WebView to CoreText: Building a Native EPUB Reader for iOS*](https://yuedureader.com/2026/05/20/from-webview-to-coretext/)。
 
 Yuedu 是一个专注于高品质本地与开放阅读体验的开源阅读应用。一个 App 涵盖 EPUB、Kindle 文件、PDF、漫画、有声书、RSS 与开放目录 —— 书本全程以 CoreText 原生渲染，不用 WebView。
+
+本仓库是 Yuedu 的免费独立分支：全部功能已解锁，无账号或登录、无应用内购买或订阅、无 iCloud 同步；备份与同步仅使用本地 ZIP 备份和你自行配置的 WebDAV。发行版以未签名 IPA 的形式发布在 GitHub Releases，仓库同时包含原生 macOS 应用目标。
 
 ## 功能
 
@@ -40,7 +40,7 @@ Yuedu 是一个专注于高品质本地与开放阅读体验的开源阅读应�
 | **内容** | 本地书库 · WebDAV · OPDS · Calibre · RSS · 来源配置（Legado 格式，含视频） · 模块 · 公有领域书库（古腾堡计划、青空文库） |
 | **探索** | 自己编排的探索首页 · 一次搜索书架、来源配置、远程书库与模块 · 每部作品一页作品详情 · AI 推荐 |
 | **阅读** | 竖排 · 全书搜索 · 语音朗读 · 主题与主题包 · 高亮与笔记 · 书签 |
-| **更多** | 阅读统计 · 备份与同步 · 小组件 · iPad 与 iPhone 横屏 |
+| **更多** | 阅读统计 · 备份与同步 · 小组件 · iPad 与 iPhone 横屏 · macOS 应用 |
 
 ## 为什么用 CoreText，而非 WebView
 
@@ -57,7 +57,7 @@ Parsers (EPUB / MOBI → EPUB / PDF / TXT / Markdown / CBZ / RSS / Audio)
   ↓
 Content (Local · Sources · Modules · OPDS / WebDAV / Calibre)
   ↓
-Storage (local-first) · Sync (WebDAV)
+Storage (local-first) · Backup/Sync (local ZIP · WebDAV)
 ```
 
 ## 目录结构
@@ -65,29 +65,29 @@ Storage (local-first) · Sync (WebDAV)
 | 目录 | 内容 |
 |:--|:--|
 | `Modules/` | App 源代码：`Core`（阅读引擎、解析器、规则引擎）、`Services`（书库、同步、网络）、`Features`（SwiftUI 界面）、`SharedUI`（设计系统） |
-| `Targets/` | App 入口、依赖注入与 iPad 外壳 |
+| `Targets/` | App 入口、依赖注入与 iPad、macOS 外壳（`Targets/YueduMac/`） |
 | `Widget/`、`ShareExtension/` | 主屏幕小组件与分享扩展 |
 | `Resources/` | 素材目录、各语言字符串（`zh-Hant`、`zh-Hans`、`en`、`ja`、`ko`）与内置官方模块 |
-| `Packages/` | 本地 Swift 包（`CLexbor`、`SwiftSoup`） |
+| `Packages/` | 本地 Swift 包（`CLexbor`、`SwiftSoup`、LNPopup UI 包、`swift-toolkit`） |
 | `Tests/` | 单元测试（`Tests/iOS`）、UI 测试（`Tests/iOS-UI`）与测试素材 |
 | `docs/` | 使用指南、CoreText 文档、更新日志，以及测试会读取的排版语料 |
 | `Technotes/` | 设计笔记与事后复盘 |
 | `scripts/` | 模拟器、测试、本地化与目录工具 |
-| `xcconfig/`、`Configuration/` | 构建设置、StoreKit 测试配置与 Xcode Cloud 脚本 |
+| `xcconfig/`、`Configuration/` | 构建设置与旧版 StoreKit 测试配置 |
 
 ## 构建
 
-**环境要求：** Xcode 27.1 及以上 · iOS 17.0+ · Swift 6
+**环境要求：** Xcode 27.1 及以上 · iOS 17.0+ / macOS 14+ · Swift 6
 
 ```bash
-git clone https://github.com/CHANG-JUI-LIN/Yuedu-reader.git
+git clone https://github.com/829304/Yuedu-reader.git
 cd Yuedu-reader
 open Yuedu-Reader.xcodeproj
 ```
 
-本分支是免费的独立版本：全部功能已解锁，无需 Firebase 配置、账号或任何网络后端。
+然后选择模拟器（或真机）运行，或使用 `Yuedu Mac` scheme 构建原生 macOS 应用（`xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'platform=macOS' build`）。自行构建的版本需要自己的签名配置与 Bundle Identifier。
 
-然后选择模拟器（或真机）运行。自行构建的版本需要自己的签名配置与 Bundle Identifier；公开重新分发的分支版本必须使用不同的 App 名称、图标与品牌素材，且不得暗示获得官方背书。
+本分支是基于 Yuedu 的独立项目，不代表上游官方发布，也未获上游背书；品牌使用说明见 [TRADEMARKS.md](TRADEMARKS.md)。
 
 ## 文档
 

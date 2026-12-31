@@ -10,6 +10,10 @@ with tempfile.TemporaryDirectory(prefix="yuedu-xctest-wrapper-") as temporary:
     directory = Path(temporary)
     fake = directory / "xcodebuild"
     fake.write_text('''#!/bin/bash
+if [[ " $* " == *" -showBuildSettings "* ]]; then
+  echo "[]"
+  exit 0
+fi
 case "$YUEDU_WRAPPER_FIXTURE" in
   success)
     echo "Background service failed to fetch account"
@@ -33,7 +37,7 @@ case "$YUEDU_WRAPPER_FIXTURE" in
 esac
 ''')
     fake.chmod(0o755)
-    sentinel = subprocess.Popen(["bash", "-c", "exec -a 'xcodebuild test unrelated-fixture' sleep 120"])
+    sentinel = subprocess.Popen(["bash", "-c", "exec -a 'xcodebuild test unrelated-fixture' sleep 300"])
     try:
         for case, expected in [("success", 0), ("failure", 1), ("missing", 1), ("timeout", 1), ("nonzero", 1), ("zero", 1)]:
             env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  Apple Books-inspired open-source reader for iOS.
+  Apple Books-inspired open-source reader for iOS and macOS.
 </p>
 
 <p align="center">
@@ -15,22 +15,22 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.apple.com/app/id6772972358">
-    <img src="https://img.shields.io/badge/App%20Store-Download-0D96F6?logo=apple&logoColor=white" alt="Download on the App Store">
-  </a>
-  <a href="https://testflight.apple.com/join/K37t7nXp">
-    <img src="https://img.shields.io/badge/TestFlight-Beta-0D96F6?logo=apple&logoColor=white" alt="Join the TestFlight beta">
+  <a href="https://github.com/829304/Yuedu-reader/releases">
+    <img src="https://img.shields.io/badge/GitHub-Releases-181717?logo=github&logoColor=white" alt="GitHub Releases">
   </a>
   <a href="https://iosdevweekly.com/issues/751">
     <img src="https://img.shields.io/badge/Featured%20in-iOS%20Dev%20Weekly%20%23751-FF6600" alt="Featured in iOS Dev Weekly #751">
   </a>
   <img src="https://img.shields.io/badge/iOS-17.0%2B-000000?logo=apple&logoColor=white" alt="iOS 17.0+">
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple&logoColor=white" alt="macOS 14.0+">
   <img src="https://img.shields.io/badge/license-MPL--2.0-blue" alt="MPL 2.0 License">
 </p>
 
-> Featured in [iOS Dev Weekly #751](https://iosdevweekly.com/issues/751) — [*From WebView to CoreText: Building a Native EPUB Reader for iOS*](https://yuedureader.com/2026/05/20/from-webview-to-coretext/).
+> The upstream Yuedu project was featured in [iOS Dev Weekly #751](https://iosdevweekly.com/issues/751) — [*From WebView to CoreText: Building a Native EPUB Reader for iOS*](https://yuedureader.com/2026/05/20/from-webview-to-coretext/).
 
 Yuedu is an open-source reading application focused on a high-quality local and open reading experience. One app for EPUB, Kindle files, PDF, comics, audiobooks, RSS, and open catalogs — books are rendered natively with CoreText, not in a WebView.
+
+This repository is a free, independent fork of Yuedu. Every feature is unlocked: there is no account or sign-in, no in-app purchase or subscription, and no iCloud sync. Backup and sync use local ZIP backups and your own WebDAV server only. Releases are published on GitHub Releases as unsigned IPA packages, and the repository also contains the native macOS app target.
 
 ## Features
 
@@ -40,7 +40,7 @@ Yuedu is an open-source reading application focused on a high-quality local and 
 | **Content** | Local library · WebDAV · OPDS · Calibre · RSS · Sources (Legado format, including video) · Modules · Public-domain libraries (Project Gutenberg, Aozora Bunko) |
 | **Discover** | An Explore home you arrange yourself · One search across your shelf, sources, remote libraries and modules · A Book Details page for every work · AI Picks |
 | **Reading** | Vertical writing · Full-book search · Text-to-speech · Themes and theme packs · Highlights and notes · Bookmarks |
-| **More** | Reading statistics · Backups · Widgets · iPad and iPhone landscape |
+| **More** | Reading statistics · Backups · Widgets · iPad and iPhone landscape · macOS app |
 
 ## Why CoreText, not WebView
 
@@ -57,7 +57,7 @@ Parsers (EPUB / MOBI → EPUB / PDF / TXT / Markdown / CBZ / RSS / Audio)
   ↓
 Content (Local · Sources · Modules · OPDS / WebDAV / Calibre)
   ↓
-Storage (local-first) · Sync (WebDAV)
+Storage (local-first) · Backup/Sync (local ZIP · WebDAV)
 ```
 
 ## Repository layout
@@ -65,29 +65,29 @@ Storage (local-first) · Sync (WebDAV)
 | Folder | Contents |
 |:--|:--|
 | `Modules/` | App source: `Core` (reader engine, parsers, rule engine), `Services` (library, sync, network), `Features` (SwiftUI screens), `SharedUI` (design system) |
-| `Targets/` | App entry point, dependency setup, and the iPad shell |
+| `Targets/` | App entry point, dependency setup, and the iPad and macOS shells (`Targets/YueduMac/`) |
 | `Widget/`, `ShareExtension/` | Home Screen widget and share extension |
 | `Resources/` | Asset catalog, localized strings (`zh-Hant`, `zh-Hans`, `en`, `ja`, `ko`), and the bundled official modules |
-| `Packages/` | Local Swift packages (`CLexbor`, `SwiftSoup`) |
+| `Packages/` | Local Swift packages (`CLexbor`, `SwiftSoup`, LNPopup UI packages, `swift-toolkit`) |
 | `Tests/` | Unit tests (`Tests/iOS`), UI tests (`Tests/iOS-UI`), and their fixtures |
 | `docs/` | User guides, CoreText docs, release notes, and the layout corpora the tests read |
 | `Technotes/` | Design notes and post-mortems |
 | `scripts/` | Simulator, test, localization, and catalog tooling |
-| `xcconfig/`, `Configuration/` | Build settings and the StoreKit test configuration |
+| `xcconfig/`, `Configuration/` | Build settings and legacy StoreKit test configuration |
 
 ## Build
 
-**Requirements:** Xcode 27.1 or later · iOS 17.0+ · Swift 6
+**Requirements:** Xcode 27.1 or later · iOS 17.0+ / macOS 14+ · Swift 6
 
 ```bash
-git clone https://github.com/CHANG-JUI-LIN/Yuedu-reader.git
+git clone https://github.com/829304/Yuedu-reader.git
 cd Yuedu-reader
 open Yuedu-Reader.xcodeproj
 ```
 
-This fork is a free, independent edition: every feature is unlocked, and no Firebase configuration, account or network backend is needed.
+Then select a simulator (or your device) and run, or build the native macOS app with the `Yuedu Mac` scheme (`xcodebuild -project Yuedu-Reader.xcodeproj -scheme 'Yuedu Mac' -destination 'platform=macOS' build`). Self-built versions need their own signing configuration and bundle identifier.
 
-Then select a simulator (or your device) and run. Self-built versions need their own signing configuration and bundle identifier. Publicly redistributed forks must use distinct app names, icons, and branding and must not imply official endorsement.
+This fork is an independent project based on Yuedu and is not an official Yuedu release or endorsed by the upstream project. See [TRADEMARKS.md](TRADEMARKS.md) for brand usage.
 
 ## Documentation
 

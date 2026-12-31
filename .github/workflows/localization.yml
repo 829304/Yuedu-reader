@@ -6,6 +6,10 @@ on:
     paths:
       - "Resources/**/*.strings"
       - "ShareExtension/**/*.strings"
+      - "Widget/**"
+      - "Info.plist"
+      - "ShareExtension/Info.plist"
+      - "Widget/Info.plist"
       - "Modules/**/*.swift"
       - "Targets/**/*.swift"
       - "scripts/check_localizations.rb"
@@ -16,6 +20,10 @@ on:
     paths:
       - "Resources/**/*.strings"
       - "ShareExtension/**/*.strings"
+      - "Widget/**"
+      - "Info.plist"
+      - "ShareExtension/Info.plist"
+      - "Widget/Info.plist"
       - "Modules/**/*.swift"
       - "Targets/**/*.swift"
       - "scripts/check_localizations.rb"

@@ -1,0 +1,30 @@
+name: Static checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Code conventions
+        run: python3 scripts/check_conventions.py
+      - name: Licensing and legal links
+        run: |
+          ruby scripts/tests/licensing_contract_test.rb
+          python3 scripts/tests/legal_links_test.py
+      - name: xctest wrapper
+        run: python3 scripts/tests/xctest_wrapper_test.py
