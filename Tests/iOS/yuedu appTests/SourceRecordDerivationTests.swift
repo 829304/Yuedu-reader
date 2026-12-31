@@ -191,6 +191,26 @@ struct SourceRecordDerivationTests {
         #expect(record.copyID == nil)
     }
 
+    @Test("OPDS identifiers and language reach the record before it is shelved")
+    func opdsEntryMetadata() {
+        var entry = OPDSEntry(id: "urn:uuid:entry-1", title: "三體")
+        entry.language = "zh-Hant"
+        entry.identifiers = ["urn:isbn:9787536692930", "978-7-5366-9293-0", "urn:uuid:6BA7B810-9DAD-11D1-80B4-00C04FD430C8"]
+        entry.acquisitions = [
+            OPDSAcquisition(url: URL(string: "https://opds.example/a.epub")!, type: "application/epub+zip", rel: "http://opds-spec.org/acquisition"),
+        ]
+
+        let opds = SourceRecord.derived(from: entry, connectionID: "c", connectionKind: .opds)
+        #expect(opds.language == "zh-Hant")
+        #expect(opds.identifiers == [ExternalIdentifier.normalized(.isbn13, "9787536692930")!])
+
+        let calibre = SourceRecord.derived(from: entry, connectionID: "c", connectionKind: .calibre)
+        #expect(calibre.identifiers == Set([
+            ExternalIdentifier.normalized(.isbn13, "9787536692930")!,
+            ExternalIdentifier.normalized(.calibreUUID, "6ba7b810-9dad-11d1-80b4-00c04fd430c8")!,
+        ]))
+    }
+
     @Test("a WebDAV file below the root is keyed by its path; a folder is not a record")
     func webDAVEntry() {
         let root = URL(string: "https://dav.example/library/")!

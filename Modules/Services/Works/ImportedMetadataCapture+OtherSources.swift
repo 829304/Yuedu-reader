@@ -21,9 +21,9 @@ extension ImportedMetadataCapture {
         // `.texts`, as every other capture writes it: one field has one shape.
         add(.language, texts([item.language].compactMap { $0 }))
         let kind = connectionKind ?? .opds
-        let identifiers = item.identifiers.flatMap { SourceRecord.identifiers(inEntryID: $0, connectionKind: kind) }
-            + SourceRecord.identifiers(inEntryID: item.id, connectionKind: kind)
-        return ImportedMetadata(copyID: copy.id, sourceItem: sourceItem, identifiers: unique(identifiers), values: values)
+        let identifiers = SourceRecord.identifiers(inIdentifiers: item.identifiers, connectionKind: kind)
+            .union(SourceRecord.identifiers(inEntryID: item.id, connectionKind: kind))
+        return ImportedMetadata(copyID: copy.id, sourceItem: sourceItem, identifiers: unique(Array(identifiers)), values: values)
     }
 
     /// From the metadata dictionary Calibre sends with a book: `uuid`, `isbn`,

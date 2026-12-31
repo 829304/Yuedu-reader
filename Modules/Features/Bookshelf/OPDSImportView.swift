@@ -200,6 +200,7 @@ struct RemoteLibraryConnectionEditor: View {
 struct OPDSFeedView: View {
     let route: OPDSFeedRoute
     @ObservedObject private var catalogStore = RemoteLibraryConnectionStore.shared
+    @ObservedObject private var aggregation = AggregationSettingsStore.shared
     @EnvironmentObject private var store: BookStore
     @StateObject private var model: OPDSBrowseModel
     @State private var searchText = ""
@@ -208,6 +209,10 @@ struct OPDSFeedView: View {
     init(route: OPDSFeedRoute) {
         self.route = route
         _model = StateObject(wrappedValue: OPDSBrowseModel(route: route))
+    }
+
+    private var display: MetadataDisplay {
+        MetadataDisplay(language: aggregation.readingLanguages.language)
     }
 
     private var entries: [OPDSEntry] { model.entries }
@@ -259,7 +264,14 @@ struct OPDSFeedView: View {
                 ProgressView(localized("正在載入書庫"))
             } else if !isLoading && entries.isEmpty && loadError == nil {
                 ContentUnavailableView {
-                    UnavailableLabel(localized("此目錄沒有內容"), systemImage: "books.vertical")
+                    if model.query.isEmpty {
+                        UnavailableLabel(localized("此目錄沒有內容"), systemImage: "books.vertical")
+                    } else {
+                        UnavailableLabel(
+                            String(format: localized("沒有找到「%@」"), model.query),
+                            systemImage: "magnifyingglass"
+                        )
+                    }
                 }
             }
         }
@@ -306,19 +318,21 @@ struct OPDSFeedView: View {
 
     @ViewBuilder
     private func row(for entry: OPDSEntry) -> some View {
+        let title = display.text(entry.title)
+        let author = entry.author.map(display.text)
         if entry.isNavigation, let dest = entry.navigationURL {
-            NavigationLink(value: OPDSFeedRoute(catalogID: route.catalogID, url: dest.absoluteString, title: entry.title)) {
+            NavigationLink(value: OPDSFeedRoute(catalogID: route.catalogID, url: dest.absoluteString, title: title)) {
                 if let thumbnail = PublicLibrary.listCoverURL(for: entry, connectionID: route.catalogID) {
                     HStack(spacing: DSSpacing.md) {
-                        BookCoverImage(coverURL: thumbnail.absoluteString, title: entry.title, author: entry.author,
+                        BookCoverImage(coverURL: thumbnail.absoluteString, title: title, author: author,
                                        session: connection.map { catalogStore.httpClient(for: $0).session })
                             .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
                             .clipShape(RoundedRectangle(cornerRadius: DSRadius.sm))
                             .accessibilityHidden(true)
-                        Text(entry.title).foregroundStyle(DSColor.textPrimary)
+                        Text(title).foregroundStyle(DSColor.textPrimary)
                     }
                 } else {
-                    Label(entry.title, systemImage: "folder.fill").foregroundStyle(DSColor.textPrimary)
+                    Label(title, systemImage: "folder.fill").foregroundStyle(DSColor.textPrimary)
                 }
             }
         } else {
@@ -327,16 +341,16 @@ struct OPDSFeedView: View {
                 HStack(spacing: DSSpacing.md) {
                     BookCoverImage(
                         coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: route.catalogID)?.absoluteString ?? "",
-                        title: entry.title,
-                        author: entry.author,
+                        title: title,
+                        author: author,
                         session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
                     )
                     .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
                     .clipShape(RoundedRectangle(cornerRadius: DSRadius.sm))
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                        Text(entry.title).foregroundStyle(DSColor.textPrimary).lineLimit(2)
-                        if let author = entry.author {
+                        Text(title).foregroundStyle(DSColor.textPrimary).lineLimit(2)
+                        if let author {
                             Text(author).font(DSFont.caption).foregroundStyle(DSColor.textSecondary).lineLimit(1)
                         }
                         if entry.bestAcquisition == nil {

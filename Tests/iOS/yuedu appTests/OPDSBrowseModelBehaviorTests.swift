@@ -206,6 +206,88 @@ struct OPDSBrowseModelBehaviorTests {
         #expect(model.entries.map(\.title) == ["Newest Book"])
     }
 
+    @Test("a subdirectory search falls back to the connection root's search template")
+    func subdirectorySearchUsesRootSearch() async throws {
+        let store = RemoteLibraryConnectionStore.shared
+        let connection = store.add(
+            name: "Subdirectory fixture", url: "https://sub.opds.example/opds",
+            username: nil, password: nil, kind: .opds
+        )
+        defer { store.remove(connection) }
+        let rootURL = URL(string: "https://sub.opds.example/opds")!
+        let subURL = URL(string: "https://sub.opds.example/opds/newest")!
+        let searchURL = URL(string: "https://sub.opds.example/search?q=dune")!
+        var requested: [URL] = []
+        let model = OPDSBrowseModel(route: OPDSFeedRoute(
+            catalogID: connection.id, url: subURL.absoluteString, title: "Newest"
+        )) { url in
+            requested.append(url)
+            var feed = OPDSFeed()
+            if url == rootURL {
+                feed.search = .template("https://sub.opds.example/search?q={searchTerms}", baseURL: rootURL)
+            } else if url == subURL {
+                feed.entries = [OPDSEntry(id: "newest", title: "Newest Book")]
+            } else if url == searchURL {
+                feed.entries = [OPDSEntry(id: "found", title: "Dune")]
+            }
+            return feed
+        }
+        await model.load()
+        await model.load(query: "dune")
+        await model.load(query: "dune")
+        #expect(requested == [subURL, rootURL, searchURL, searchURL])
+        #expect(model.entries.map(\.title) == ["Dune"])
+    }
+
+    @Test("a failed new search clears old results; a failed retry keeps the same query's results")
+    func failedSearchResults() async throws {
+        let store = RemoteLibraryConnectionStore.shared
+        let connection = store.add(
+            name: "Search state fixture", url: "https://state.opds.example/opds",
+            username: nil, password: nil, kind: .opds
+        )
+        defer { store.remove(connection) }
+        let rootURL = URL(string: "https://state.opds.example/opds")!
+        let newestURL = URL(string: "https://state.opds.example/newest")!
+        let duneURL = URL(string: "https://state.opds.example/search?q=dune")!
+        let otherURL = URL(string: "https://state.opds.example/search?q=other")!
+        var failOther = false
+        let route = OPDSFeedRoute(
+            catalogID: connection.id, url: rootURL.absoluteString, title: "Library", presentation: .library
+        )
+        let model = OPDSBrowseModel(route: route) { url in
+            if url == otherURL, failOther { throw URLError(.notConnectedToInternet) }
+            var feed = OPDSFeed()
+            if url == rootURL {
+                feed.search = .template("https://state.opds.example/search?q={searchTerms}", baseURL: rootURL)
+                feed.entries = [OPDSEntry(id: newestURL.absoluteString, title: "By Newest", navigationURL: newestURL)]
+            } else if url == newestURL {
+                feed.entries = [OPDSEntry(id: "newest", title: "Newest Book")]
+            } else if url == duneURL {
+                feed.entries = [OPDSEntry(id: "dune", title: "Dune")]
+            } else if url == otherURL {
+                feed.entries = [OPDSEntry(id: "other", title: "Other")]
+            }
+            return feed
+        }
+        await model.loadLibrary()
+        await model.loadLibrary(query: "dune")
+        #expect(model.entries.map(\.title) == ["Dune"])
+
+        failOther = true
+        await model.loadLibrary(query: "other")
+        #expect(model.entries.isEmpty)
+        #expect(model.loadError != nil)
+
+        failOther = false
+        await model.loadLibrary(query: "other")
+        #expect(model.entries.map(\.title) == ["Other"])
+        failOther = true
+        await model.loadLibrary(query: "other")
+        #expect(model.entries.map(\.title) == ["Other"])
+        #expect(model.loadError != nil)
+    }
+
     private var gutenbergRoute: OPDSFeedRoute {
         OPDSFeedRoute(catalogID: PublicLibraryID.gutenberg.rawValue, url: "https://www.gutenberg.org/ebooks/search.opds/", title: "Gutenberg")
     }

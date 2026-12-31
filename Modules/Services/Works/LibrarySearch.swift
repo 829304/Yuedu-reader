@@ -48,7 +48,11 @@ final class LibrarySearch: SearchAnswering {
 
     private let providers: @MainActor () -> [any OPDSFeedProviding]
     private let timeout: Duration
-    /// What each connection's root advertised; nil when it advertises no search.
+    /// A saved library's search can span pages; stop after this many so one catalog cannot
+    /// hold the unified search open indefinitely.
+    nonisolated static let maximumSearchPages = 5
+    /// What each connection's root advertised; nil when it advertises no search. Keyed by
+    /// connection and root address, so editing a connection does not reuse its old template.
     private var advertised: [String: OPDSSearch?] = [:]
 
     init(providers: (@MainActor () -> [any OPDSFeedProviding])? = nil, timeout: Duration = LibrarySearch.timeout) {
@@ -109,11 +113,10 @@ final class LibrarySearch: SearchAnswering {
             return LibrarySearchAnswer(connectionID: id, name: name, outcome: outcome, entries: entries)
         }
         do {
-            let page = try await Self.within(timeout) { [self] in
-                try await self.page(of: library, query: query)
+            let items = try await Self.within(timeout) { [self] in
+                try await self.items(of: library, query: query)
             }
-            guard let page else { return finish(.noSearch) }
-            let items = page.entries.filter { if case .item = $0 { true } else { false } }
+            guard let items else { return finish(.noSearch) }
             return finish(items.isEmpty ? .empty : .results, items)
         } catch {
             let failure: SourceFailure
@@ -127,12 +130,65 @@ final class LibrarySearch: SearchAnswering {
         }
     }
 
-    /// The search's first page; nil when the library advertises no search.
-    private func page(of library: any OPDSFeedProviding, query: String) async throws -> CollectionPage? {
+    /// A saved library's search items, following its next pages up to `maximumSearchPages`.
+    /// Gutenberg deliberately stays on its first page. Nil when the library advertises no search.
+    private func items(of library: any OPDSFeedProviding, query: String) async throws -> [CollectionEntry]? {
         let id = library.instance.id
-        guard let url = try await searchURL(of: library, query: query) else { return nil }
+        guard let firstURL = try await searchURL(of: library, query: query) else { return nil }
+        guard library.instance.type != .gutenberg else {
+            return try await searchPage(of: library, url: firstURL, connectionID: id).items
+        }
+        var nextURL: URL? = firstURL
+        var seenURLs = Set<URL>()
+        var seenKeys = Set<SourceItemKey>()
+        var items: [CollectionEntry] = []
+        var pages = 0
+        while let url = nextURL, pages < Self.maximumSearchPages, seenURLs.insert(url).inserted {
+            let page: (items: [CollectionEntry], next: URL?)
+            do {
+                page = try await searchPage(of: library, url: url, connectionID: id)
+            } catch let pageError {
+                guard pages > 0, !Task.isCancelled else { throw pageError }
+                do {
+                    let failure = try SourceFailure.classify(pageError)
+                    AppLogger.network(
+                        "library search next page failed; keeping earlier pages",
+                        error: SourceFailure.loggable(pageError),
+                        context: ["kind": library.instance.type.rawValue, "pages": "\(pages)", "failure": failure.kind.rawValue]
+                    )
+                } catch {
+                    throw error
+                }
+                break
+            }
+            for item in page.items {
+                if case .item(let record, _, _) = item, seenKeys.insert(record.key).inserted {
+                    items.append(item)
+                }
+            }
+            pages += 1
+            nextURL = page.next
+            if nextURL != nil, pages == Self.maximumSearchPages {
+                AppLogger.network(
+                    "library search stopped at page limit",
+                    context: ["kind": library.instance.type.rawValue, "pages": "\(pages)"]
+                )
+            }
+        }
+        return items
+    }
+
+    private func searchPage(
+        of library: any OPDSFeedProviding,
+        url: URL,
+        connectionID: String
+    ) async throws -> (items: [CollectionEntry], next: URL?) {
         let feed = try await library.feed(url, isSearch: true)
-        return await CollectionPage.opds(from: feed, connectionID: id, record: library.makeRecord, opening: library.makeOpening)
+        let page = await CollectionPage.opds(
+            from: feed, connectionID: connectionID, record: library.makeRecord, opening: library.makeOpening
+        )
+        let items = page.entries.filter { if case .item = $0 { true } else { false } }
+        return (items, feed.nextPageURL)
     }
 
     /// Where `query` is searched. A library that needs nothing from its root (Gutenberg) says so
@@ -140,13 +196,14 @@ final class LibrarySearch: SearchAnswering {
     private func searchURL(of library: any OPDSFeedProviding, query: String) async throws -> URL? {
         if let direct = try await library.searchURL(query: query, search: nil) { return direct }
         let id = library.instance.id
+        let cacheKey = "\(id)|\(library.rootURL?.absoluteString ?? "")"
         let search: OPDSSearch?
-        if let known = advertised[id] {
+        if let known = advertised[cacheKey] {
             search = known
         } else {
             guard let root = library.rootURL else { throw SourceFailure(kind: .invalidAddress, underlying: OPDSError.invalidURL) }
             search = try await library.feed(root, isSearch: false).search
-            advertised[id] = search
+            advertised[cacheKey] = search
         }
         guard let search else { return nil }
         return try await library.searchURL(query: query, search: search)

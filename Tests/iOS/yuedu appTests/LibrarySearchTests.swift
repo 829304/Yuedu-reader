@@ -176,6 +176,70 @@ struct LibrarySearchTests {
         #expect(paths == ["/root", "/search", "/search"])
     }
 
+    @Test("a saved library's search follows next pages, keeping earlier results if a next page fails")
+    func multiPageSearch() async {
+        let multi = library("multi-page", kind: .opds) { request in
+            if request.url?.path == "/search" {
+                return request.url?.query?.contains("page=2") == true
+                    ? .feed(Self.secondPageFeed)
+                    : .feed(Self.firstPageFeed)
+            }
+            return .feed(Self.rootWithSearch)
+        }
+        var answer: LibrarySearchAnswer?
+        await LibrarySearch(providers: { [multi] }).search("三體") { answer = $0 }
+        let titles = answer?.entries.compactMap { entry -> String? in
+            guard case .item(let record, _, _) = entry else { return nil }
+            return record.title
+        }
+        #expect(titles == ["三體", "球狀閃電"])
+
+        let brokenNext = library("broken-next", kind: .opds) { request in
+            if request.url?.path == "/search" {
+                return request.url?.query?.contains("page=2") == true
+                    ? .status(404, "Not found")
+                    : .feed(Self.firstPageFeed)
+            }
+            return .feed(Self.rootWithSearch)
+        }
+        var partial: LibrarySearchAnswer?
+        await LibrarySearch(providers: { [brokenNext] }).search("三體") { partial = $0 }
+        #expect(partial?.outcome == .results)
+        #expect(partial?.entries.count == 1)
+    }
+
+    @Test("editing a connection URL invalidates its cached search template")
+    func editedConnectionRefreshesSearchTemplate() async {
+        let rootA = URL(string: "https://edit-a.library.test/root")!
+        let rootB = URL(string: "https://edit-b.library.test/root")!
+        let id = UUID().uuidString
+        var pathsA: [String] = []
+        var pathsB: [String] = []
+        LibraryStub.setHandler(for: rootA) { request in
+            pathsA.append(request.url?.path ?? "")
+            return request.url?.path == "/search" ? .feed(Self.bookFeed) : .feed(Self.rootWithSearch)
+        }
+        LibraryStub.setHandler(for: rootB) { request in
+            pathsB.append(request.url?.path ?? "")
+            return request.url?.path == "/search" ? .feed(Self.bookFeed) : .feed(Self.rootWithSearch)
+        }
+        func provider(_ root: URL) -> OPDSProvider {
+            let connection = OPDSCatalog(id: id, name: "Edited", url: root.absoluteString, kind: .opds)
+            return OPDSProvider(connection: connection) {
+                OPDSClient(kind: .opds, httpClient: LibraryStub.client(base: root))
+            }
+        }
+        let providerA = provider(rootA)
+        let providerB = provider(rootB)
+        var current = providerA
+        let search = LibrarySearch(providers: { [current] })
+        await search.search("三體") { _ in }
+        current = providerB
+        await search.search("三體") { _ in }
+        #expect(pathsA == ["/root", "/search"])
+        #expect(pathsB == ["/root", "/search"])
+    }
+
     @Test("the iOS 17 row asks for the cover with its library's headers, and the table reloads for it")
     func iOS17Row() async throws {
         let (store, folder) = try makeStore()
@@ -277,6 +341,25 @@ struct LibrarySearchTests {
         <id>urn:isbn:9787536692930</id><title>三體</title><author><name>劉慈欣</name></author>
         <link rel="http://opds-spec.org/image/thumbnail" href="/cover.jpg" type="image/jpeg"/>
         <link rel="http://opds-spec.org/acquisition" href="/book.epub" type="application/epub+zip"/>
+      </entry>
+    </feed>
+    """
+
+    static let firstPageFeed = """
+    <feed xmlns="http://www.w3.org/2005/Atom"><id>search-1</id><title>Search</title>
+      <link rel="next" type="application/atom+xml" href="/search?page=2"/>
+      <entry>
+        <id>urn:uuid:11111111-0000-4000-8000-000000000001</id><title>三體</title><author><name>劉慈欣</name></author>
+        <link rel="http://opds-spec.org/acquisition" href="/book/1.epub" type="application/epub+zip"/>
+      </entry>
+    </feed>
+    """
+
+    static let secondPageFeed = """
+    <feed xmlns="http://www.w3.org/2005/Atom"><id>search-2</id><title>Search</title>
+      <entry>
+        <id>urn:uuid:11111111-0000-4000-8000-000000000002</id><title>球狀閃電</title><author><name>劉慈欣</name></author>
+        <link rel="http://opds-spec.org/acquisition" href="/book/2.epub" type="application/epub+zip"/>
       </entry>
     </feed>
     """

@@ -120,13 +120,15 @@ extension SourceRecord {
     static func derived(from entry: OPDSEntry, connectionID: String, connectionKind: RemoteLibraryKind) -> SourceRecord {
         let instance = SourceInstanceKey(type: ProviderType(connectionKind), id: connectionID)
         let formats = entry.acquisitions.compactMap(\.importExtension)
+        var entryIdentifiers = identifiers(inEntryID: entry.id, connectionKind: connectionKind)
+        entryIdentifiers.formUnion(identifiers(inIdentifiers: entry.identifiers, connectionKind: connectionKind))
         return SourceRecord(
             key: SourceItemKey(instance: instance, item: entry.id),
             title: entry.title,
             authors: entry.authorNames.isEmpty ? authorList(entry.author ?? "") : entry.authorNames,
-            language: nil,
+            language: entry.language,
             contentKind: contentKind(forExtensions: formats),
-            identifiers: identifiers(inEntryID: entry.id, connectionKind: connectionKind),
+            identifiers: entryIdentifiers,
             copyID: nil,
             acquisitions: uniqueFormats(formats).flatMap { [.readRemote(format: $0), .download(format: $0)] }
         )
@@ -233,6 +235,38 @@ extension SourceRecord {
             result.insert(uuid)
         }
         return result
+    }
+
+    /// Identifiers from `dc:identifier` / OPDS 2 `metadata.identifier`, including bare ISBNs
+    /// some feeds write without a `urn:isbn:` prefix. A Calibre uuid is kept only for Calibre,
+    /// as for an entry id.
+    static func identifiers(inIdentifiers rawIdentifiers: [String], connectionKind: RemoteLibraryKind) -> Set<ExternalIdentifier> {
+        var result = Set<ExternalIdentifier>()
+        for raw in rawIdentifiers {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let isbn = isbnIdentifier(from: trimmed) {
+                result.insert(isbn)
+            }
+            if connectionKind == .calibre,
+               let uuid = ExternalIdentifier.normalized(.calibreUUID, trimmed) {
+                result.insert(uuid)
+            }
+        }
+        return result
+    }
+
+    private static func isbnIdentifier(from raw: String) -> ExternalIdentifier? {
+        let lowered = raw.lowercased()
+        if lowered.hasPrefix("urn:isbn:") || lowered.hasPrefix("isbn:") {
+            return ExternalIdentifier.normalized(.isbn13, raw)
+        }
+        // A bare ISBN must consist only of its digits, separators and a possible check X;
+        // uuids and URLs are not misread as one.
+        let allowed = CharacterSet(charactersIn: "0123456789Xx- ")
+        guard raw.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              raw.unicodeScalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) else { return nil }
+        return ExternalIdentifier.normalized(.isbn13, raw)
     }
 
     private static func authorList(_ author: String) -> [String] {

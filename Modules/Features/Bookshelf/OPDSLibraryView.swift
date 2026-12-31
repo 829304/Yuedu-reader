@@ -168,7 +168,14 @@ struct OPDSLibraryView: View {
             ProgressView(localized("正在載入書庫"))
         } else if !model.isLoading && entries.isEmpty && model.loadError == nil {
             ContentUnavailableView {
-                UnavailableLabel(localized("此目錄沒有內容"), systemImage: "books.vertical")
+                if model.query.isEmpty {
+                    UnavailableLabel(localized("此目錄沒有內容"), systemImage: "books.vertical")
+                } else {
+                    UnavailableLabel(
+                        String(format: localized("沒有找到「%@」"), model.query),
+                        systemImage: "magnifyingglass"
+                    )
+                }
             }
         }
     }
@@ -253,20 +260,27 @@ struct OPDSFeedEntryRow: View {
     let catalogID: String
     let connection: RemoteLibraryConnection?
     let store: BookStore
+    @ObservedObject private var aggregation = AggregationSettingsStore.shared
+
+    private var display: MetadataDisplay {
+        MetadataDisplay(language: aggregation.readingLanguages.language)
+    }
+    private var displayTitle: String { display.text(entry.title) }
+    private var displayAuthor: String? { entry.author.map(display.text) }
 
     var body: some View {
         if entry.isNavigation, let dest = entry.navigationURL {
-            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: entry.title)) {
+            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: displayTitle)) {
                 if let thumbnail = PublicLibrary.listCoverURL(for: entry, connectionID: catalogID) {
                     HStack(spacing: DSSpacing.md) {
-                        BookCoverImage(coverURL: thumbnail.absoluteString, title: entry.title, author: entry.author,
+                        BookCoverImage(coverURL: thumbnail.absoluteString, title: displayTitle, author: displayAuthor,
                                        session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session })
                             .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
                             .accessibilityHidden(true)
-                        Text(entry.title).foregroundStyle(DSColor.textPrimary)
+                        Text(displayTitle).foregroundStyle(DSColor.textPrimary)
                     }
                 } else {
-                    Label(entry.title, systemImage: "folder.fill").foregroundStyle(DSColor.textPrimary)
+                    Label(displayTitle, systemImage: "folder.fill").foregroundStyle(DSColor.textPrimary)
                 }
             }
         } else {
@@ -275,16 +289,16 @@ struct OPDSFeedEntryRow: View {
                 HStack(spacing: DSSpacing.md) {
                     BookCoverImage(
                         coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
-                        title: entry.title,
-                        author: entry.author,
+                        title: displayTitle,
+                        author: displayAuthor,
                         session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
                     )
                     .frame(width: DSLayout.searchResultCoverWidth, height: DSLayout.searchResultCoverHeight)
                     .clipShape(RoundedRectangle(cornerRadius: DSRadius.sm))
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                        Text(entry.title).foregroundStyle(DSColor.textPrimary).lineLimit(2)
-                        if let author = entry.author {
+                        Text(displayTitle).foregroundStyle(DSColor.textPrimary).lineLimit(2)
+                        if let author = displayAuthor {
                             Text(author).font(DSFont.caption).foregroundStyle(DSColor.textSecondary).lineLimit(1)
                         }
                         if entry.bestAcquisition == nil {
@@ -311,17 +325,24 @@ struct OPDSLibraryEntryCard: View {
     let catalogID: String
     let connection: RemoteLibraryConnection?
     let store: BookStore
+    @ObservedObject private var aggregation = AggregationSettingsStore.shared
+
+    private var display: MetadataDisplay {
+        MetadataDisplay(language: aggregation.readingLanguages.language)
+    }
+    private var displayTitle: String { display.text(entry.title) }
+    private var displayAuthor: String? { entry.author.map(display.text) }
 
     var body: some View {
         if entry.isNavigation, let dest = entry.navigationURL {
-            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: entry.title)) {
+            NavigationLink(value: OPDSFeedRoute(catalogID: catalogID, url: dest.absoluteString, title: displayTitle)) {
                 card
             }
             .buttonStyle(ExploreTileButtonStyle())
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(entry.title)
+            .accessibilityLabel(displayTitle)
         } else {
             RemoteLibraryWorkLink(route: SourceProviderRegistry.shared.opdsProvider(catalogID: catalogID)
                 .flatMap { WorkDetailRoute(entry, provider: $0) }) {
@@ -331,13 +352,13 @@ struct OPDSLibraryEntryCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(entry.title)
+            .accessibilityLabel(displayTitle)
             .accessibilityValue(accessibilityValue)
         }
     }
 
     private var accessibilityValue: String {
-        [entry.author, shelfStatus?.title, entry.bestAcquisition == nil ? localized("此格式暫不支援閱讀") : nil]
+        [displayAuthor, shelfStatus?.title, entry.bestAcquisition == nil ? localized("此格式暫不支援閱讀") : nil]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
@@ -363,8 +384,8 @@ struct OPDSLibraryEntryCard: View {
                     } else {
                         BookCoverImage(
                             coverURL: PublicLibrary.listCoverURL(for: entry, connectionID: catalogID)?.absoluteString ?? "",
-                            title: entry.title,
-                            author: entry.author,
+                            title: displayTitle,
+                            author: displayAuthor,
                             session: connection.map { RemoteLibraryConnectionStore.shared.httpClient(for: $0).session }
                         )
                     }
@@ -372,14 +393,14 @@ struct OPDSLibraryEntryCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: DSRadius.searchListCover))
                 .accessibilityHidden(true)
 
-            Text(entry.title)
+            Text(displayTitle)
                 .font(DSFont.bookshelfGridTitle(compact: false))
                 .foregroundStyle(DSColor.textPrimary)
                 .multilineTextAlignment(.leading)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let author = entry.author, !entry.isNavigation {
+            if let author = displayAuthor, !entry.isNavigation {
                 Text(author)
                     .font(DSFont.caption2)
                     .foregroundStyle(DSColor.textSecondary)

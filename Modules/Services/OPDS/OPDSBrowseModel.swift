@@ -25,7 +25,8 @@ final class OPDSBrowseModel: ObservableObject {
     @Published private(set) var sortOptions: [OPDSLibrarySortOption] = []
     @Published private(set) var selectedSortID: String?
     private var search: OPDSSearch?
-    private var query = ""
+    /// The list's last applied search query; empty for a catalog page.
+    private(set) var query = ""
     private var requestID = UUID()
     private var libraryRootFeed: OPDSFeed?
     private var libraryRootLoaded = false
@@ -80,8 +81,9 @@ final class OPDSBrowseModel: ObservableObject {
         do {
             let requestURL: URL
             if !query.isEmpty {
-                // Gutenberg searches its own URL; a catalog searches what its root advertised.
-                guard let resolved = try await provider.searchURL(query: query, search: search) else {
+                // Gutenberg searches its own URL; a catalog searches what its current feed or
+                // its connection root advertised (sub-feeds may omit the search link).
+                guard let resolved = try await searchURL(query: query, provider: provider) else {
                     loadError = localized("此目錄不支援搜尋")
                     return
                 }
@@ -97,9 +99,26 @@ final class OPDSBrowseModel: ObservableObject {
             didLoad = true
         } catch {
             guard !Task.isCancelled, requestID == id else { return }
+            if !query.isEmpty, query != self.query {
+                entries = []
+                nextPageURL = nil
+            }
             AppLogger.network("OPDS feed failed", error: SourceFailure.loggable(error), context: ["url": route.url])
             loadError = error.localizedDescription
         }
+    }
+
+    /// Resolves a search URL. A sub-feed may not carry the search link the root fed
+    /// advertised, so fall back to the connection root's template once.
+    private func searchURL(query: String, provider: any OPDSFeedProviding) async throws -> URL? {
+        if let resolved = try await provider.searchURL(query: query, search: search) { return resolved }
+        guard search == nil,
+              let rootURL = provider.rootURL,
+              rootURL.absoluteString != route.url else { return nil }
+        let root = try await fetch(rootURL, provider: provider, isSearch: false)
+        guard let rootSearch = root.search else { return nil }
+        search = rootSearch
+        return try await provider.searchURL(query: query, search: rootSearch)
     }
 
     // MARK: - Saved library root
@@ -175,6 +194,10 @@ final class OPDSBrowseModel: ObservableObject {
             didLoad = true
         } catch {
             guard !Task.isCancelled, requestID == id else { return }
+            if !trimmed.isEmpty, trimmed != self.query {
+                entries = []
+                nextPageURL = nil
+            }
             AppLogger.network("OPDS library failed", error: SourceFailure.loggable(error), context: ["url": route.url])
             loadError = error.localizedDescription
         }
