@@ -58,6 +58,7 @@ actor FullBackupEngine {
     private let downloadConcurrency: Int
     private let metadataConcurrency: Int
     private let stateStore: FullBackupStateStore
+    private let waitForLocalWrites: @Sendable () async throws -> Void
     private var cachedClient: (connection: FullBackupConnection, client: FullBackupWebDAVClient)?
 
     private enum UploadSource: Sendable {
@@ -119,7 +120,10 @@ actor FullBackupEngine {
         uploadConcurrency: Int = 4,
         downloadConcurrency: Int = 4,
         metadataConcurrency: Int = 4,
-        stateStore: FullBackupStateStore = FullBackupStateStore()
+        stateStore: FullBackupStateStore = FullBackupStateStore(),
+        waitForLocalWrites: @escaping @Sendable () async throws -> Void = {
+            try await FullBackupLocalWrites.waitUntilLanded()
+        }
     ) {
         self.roots = roots
         self.chunking = chunking
@@ -131,6 +135,7 @@ actor FullBackupEngine {
         self.downloadConcurrency = max(1, downloadConcurrency)
         self.metadataConcurrency = max(1, metadataConcurrency)
         self.stateStore = stateStore
+        self.waitForLocalWrites = waitForLocalWrites
     }
 
     /// Reuses the URLSession/connection pool across backups and snapshot/restore calls made
@@ -229,6 +234,11 @@ actor FullBackupEngine {
                 secretsIterationsUsed = material.iterations
             }
         }
+
+        try Task.checkCancellation()
+        let localWritesStarted = SourcePerfTrace.now
+        try await waitForLocalWrites()
+        SourcePerfTrace.record("fullBackup.localWrites", "landed", since: localWritesStarted, thresholdMs: 50)
 
         let scanStarted = SourcePerfTrace.now
         var items = try FullBackupCatalog.collectFileItems(roots: roots, selection: selection)

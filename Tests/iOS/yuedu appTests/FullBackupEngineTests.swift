@@ -29,6 +29,9 @@ struct FullBackupEngineTests {
         try write("tab-icon", to: first.roots.documents.appendingPathComponent("root-tab-icons/icon.png"))
         try write("transient", to: first.roots.documents.appendingPathComponent("Inbox/pending.txt"))
         try write("{}", to: first.roots.applicationSupport.appendingPathComponent("books_meta.json"))
+        try write("off-shelf-reading", to: first.roots.applicationSupport.appendingPathComponent("books_meta.reading.json"))
+        try write(#"{"deviceInfo":{"device_store_uuid":"wireless-device"},"books":[]}"#,
+                  to: first.roots.applicationSupport.appendingPathComponent("calibre-wireless-device.json"))
         try write("[]", to: first.roots.applicationSupport.appendingPathComponent("reading_position/\(UUID().uuidString).json"))
         try write("cover", to: first.roots.applicationSupport.appendingPathComponent("Covers/cover.jpg"))
         try write("known", to: first.roots.applicationSupport.appendingPathComponent("DefaultCovers/default.jpg"))
@@ -36,6 +39,7 @@ struct FullBackupEngineTests {
         try write("{}", to: first.roots.library.appendingPathComponent("replace_rules.json"))
         try write("[]", to: first.roots.library.appendingPathComponent("rss_sources.json"))
         try write("[]", to: first.roots.library.appendingPathComponent("reading_stats.json"))
+        try write("pending-progress", to: first.roots.library.appendingPathComponent("CalibreProgress/pending.json"))
 
         let connection = FullBackupConnection(
             serverUrl: "http://127.0.0.1:\(server.port)",
@@ -139,6 +143,12 @@ struct FullBackupEngineTests {
         ))
         #expect(try String(contentsOf: second.roots.applicationSupport.appendingPathComponent("Covers/cover.jpg"), encoding: .utf8)
             == "cover")
+        #expect(try String(contentsOf: second.roots.applicationSupport.appendingPathComponent("books_meta.reading.json"), encoding: .utf8)
+            == "off-shelf-reading")
+        #expect(try String(contentsOf: second.roots.applicationSupport.appendingPathComponent("calibre-wireless-device.json"), encoding: .utf8)
+            == #"{"deviceInfo":{"device_store_uuid":"wireless-device"},"books":[]}"#)
+        #expect(try String(contentsOf: second.roots.library.appendingPathComponent("CalibreProgress/pending.json"), encoding: .utf8)
+            == "pending-progress")
         #expect(try String(contentsOf: second.roots.library.appendingPathComponent("reading_stats.json"), encoding: .utf8)
             == "[]")
         #expect(targetDefaults.string(forKey: "webdav_password") == "keep-local-secret")
@@ -238,6 +248,9 @@ struct FullBackupEngineTests {
         try write("chapter", to: temp.roots.applicationSupport.appendingPathComponent("online_cache/book/1.txt"))
         try write("page", to: temp.roots.applicationSupport.appendingPathComponent("manga/book/0/p.jpg"))
         try write("remote", to: temp.roots.caches.appendingPathComponent("RemoteLibrary/book/v1/book.epub"))
+        try write("off-shelf", to: temp.roots.applicationSupport.appendingPathComponent("books_meta.reading.json"))
+        try write("{}", to: temp.roots.applicationSupport.appendingPathComponent("calibre-wireless-device.json"))
+        try write("pending", to: temp.roots.library.appendingPathComponent("CalibreProgress/pending.json"))
 
         let all = try FullBackupCatalog.collectFileItems(roots: temp.roots)
         let allPaths = Set(all.map(\.path))
@@ -252,7 +265,12 @@ struct FullBackupEngineTests {
             selection: FullBackupSelection(includePersonalFiles: false, includeDownloads: false)
         )
         let corePaths = Set(coreOnly.map(\.path))
-        #expect(corePaths == ["documents/fonts/font.ttf"])
+        #expect(corePaths == [
+            "documents/fonts/font.ttf",
+            "support/books_meta.reading.json",
+            "support/calibre-wireless-device.json",
+            "library/CalibreProgress/pending.json",
+        ])
 
         let assetsAndDownloads = try FullBackupCatalog.collectFileItems(
             roots: temp.roots,
@@ -976,6 +994,70 @@ struct FullBackupEngineTests {
         #expect(server.file(atPath: FullBackupEngine.objectPath(twoHash)) == nil)
         #expect(server.file(atPath: FullBackupEngine.objectPath(threeHash)) == nil)
         #expect(server.file(atPath: FullBackupEngine.objectPath(fourHash)) != nil)
+    }
+
+    @Test("backup flushes a debounced shelf save before collecting the shelf file")
+    @MainActor
+    func flushesPendingShelfSave() async throws {
+        let server = try await FullBackupLoopbackServer()
+        defer { server.stop() }
+        let roots = try makeRoots()
+        defer { try? FileManager.default.removeItem(at: roots.root) }
+        let suite = "full-backup-pending-save-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultsData = try FullBackupCatalog.captureDefaultsData(
+            defaults: defaults, domainName: suite
+        )
+        let stateSuite = "full-backup-pending-save-state-\(UUID().uuidString)"
+        let stateDefaults = try #require(UserDefaults(suiteName: stateSuite))
+        defer { stateDefaults.removePersistentDomain(forName: stateSuite) }
+        let shelfURL = roots.roots.applicationSupport.appendingPathComponent("books_meta.json")
+        let store = BookStore(metadataFileURL: shelfURL)
+        FullBackupLocalWrites.bind(bookStore: store)
+        defer {
+            store.cancelPendingMetadataSave()
+            FullBackupLocalWrites.bind(bookStore: nil)
+        }
+        let book = ReadingBook(
+            title: "未落盤的書", author: "作者", source: "local", contentFilename: "missing.epub"
+        )
+        store.replaceRecords([book])
+        store.saveMeta()
+        #expect(store.hasPendingMetadataSave)
+        #expect(!FileManager.default.fileExists(atPath: shelfURL.path))
+
+        let connection = FullBackupConnection(
+            serverUrl: "http://127.0.0.1:\(server.port)", username: "reader", password: "secret"
+        )
+        let device = FullBackupDeviceInfo(
+            deviceId: "test-device-pending-save", deviceName: "Test iPhone",
+            appVersion: "3.2.2", appBuild: "27"
+        )
+        let engine = FullBackupEngine(
+            roots: roots.roots, stateStore: FullBackupStateStore(defaults: stateDefaults)
+        )
+        _ = try await engine.backup(
+            connection: connection, device: device, defaultsData: defaultsData
+        )
+
+        let shelf = try JSONDecoder().decode([ReadingBook].self, from: Data(contentsOf: shelfURL))
+        #expect(shelf.map(\.title) == [book.title])
+        let pointerData = try #require(server.file(atPath:
+            "/yuedu/full/v2/devices/\(device.deviceId)/current.json"))
+        let pointer = try FullBackupCoding.decoder.decode(
+            FullBackupDevicePointer.self, from: pointerData
+        )
+        let manifestData = try #require(server.file(atPath:
+            "/yuedu/full/v2/devices/\(device.deviceId)/snapshots/\(pointer.snapshotFile)"))
+        let manifest = try FullBackupCoding.decoder.decode(
+            FullBackupManifest.self, from: manifestData
+        )
+        let entry = try #require(manifest.files.first { $0.path == "support/books_meta.json" })
+        let object = try #require(server.file(atPath:
+            "/yuedu/full/v2/objects/\(entry.sha256)"))
+        let backedUp = try JSONDecoder().decode([ReadingBook].self, from: object)
+        #expect(backedUp.map(\.title) == [book.title])
     }
 
     // MARK: - Fixtures

@@ -287,6 +287,7 @@ struct yuedu_appApp: App {
                     }
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
                     LocalBackupManager.shared.bind(bookStore: bookStore)
+                    FullBackupLocalWrites.bind(bookStore: bookStore)
                     DiagnosticScale.publish(bookStore: bookStore, reason: "launch")
                     // What an earlier 清除封面快取 deleted, or a cover download that failed then
                     // (feedback #116).

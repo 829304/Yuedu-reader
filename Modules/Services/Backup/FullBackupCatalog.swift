@@ -69,6 +69,7 @@ enum FullBackupCatalog {
     /// regenerable or device-local directories intentionally stay out.
     private static let supportFiles = [
         "books_meta.json",
+        "books_meta.reading.json",
         "books_meta.reader-settings.json",
         "book_sources.json",
         "book_source_pins.json",
@@ -76,6 +77,7 @@ enum FullBackupCatalog {
         "dict_rules.json",
         "explore_home.json",
         "custom_explore_pages.json",
+        "calibre-wireless-device.json",
     ]
 
     private static let supportRelativeFiles = [
@@ -137,6 +139,7 @@ enum FullBackupCatalog {
         "rss_feed_metadata.json",
         "reading_stats.json",
         "opds_catalogs.json",
+        "CalibreProgress/pending.json",
     ]
 
     // MARK: - UserDefaults
