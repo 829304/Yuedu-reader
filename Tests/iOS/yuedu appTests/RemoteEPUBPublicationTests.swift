@@ -343,6 +343,37 @@ struct RemoteLibraryResourceClientTests {
         #expect(!FileManager.default.fileExists(atPath: active.path))
     }
 
+    @Test("a read-only cached book folder is rebuilt before use")
+    func rebuildsReadOnlyBookFolder() throws {
+        let root = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = RemoteLibraryCache(root: root)
+        let bookID = UUID()
+        let bookDirectory = root.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: bookDirectory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500], ofItemAtPath: bookDirectory.path
+        )
+        let directory = try cache.directory(bookID: bookID, version: "etag:x")
+        let probe = directory.appendingPathComponent("probe")
+        try Data("ok".utf8).write(to: probe)
+        #expect(try String(contentsOf: probe, encoding: .utf8) == "ok")
+    }
+
+    @Test("a file where a cached book folder belongs is replaced")
+    func replacesFileAtBookFolder() throws {
+        let root = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = RemoteLibraryCache(root: root)
+        let bookID = UUID()
+        let bookDirectory = root.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        try Data("stale".utf8).write(to: bookDirectory)
+        let directory = try cache.directory(bookID: bookID, version: "v1")
+        let probe = directory.appendingPathComponent("probe")
+        try Data("ok".utf8).write(to: probe)
+        #expect(FileManager.default.fileExists(atPath: probe.path))
+    }
+
     private func makeDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

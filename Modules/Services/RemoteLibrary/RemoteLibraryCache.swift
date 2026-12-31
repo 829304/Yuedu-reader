@@ -28,9 +28,58 @@ final class RemoteLibraryCache: @unchecked Sendable {
     }
 
     func directory(bookID: UUID, version: String) throws -> URL {
-        let url = root.appendingPathComponent(bookID.uuidString).appendingPathComponent(Self.key(version))
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let bookDirectory = root.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        let url = bookDirectory.appendingPathComponent(Self.key(version), isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            guard Self.canRepairCacheDirectory(error) else { throw error }
+            AppLogger.cache(
+                "Remote library cache directory is unusable; rebuilding it",
+                error: error,
+                context: ["book": bookID.uuidString]
+            )
+            try Self.rebuildCacheDirectory(bookDirectory: bookDirectory, root: root)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
         return url
+    }
+
+    /// A cache folder left read-only, replaced by a file, or on a read-only volume can be
+    /// rebuilt: everything in it can be downloaded again.
+    private static func canRepairCacheDirectory(_ error: Error) -> Bool {
+        guard let cocoa = error as? CocoaError else { return false }
+        return [
+            CocoaError.Code.fileWriteNoPermission,
+            CocoaError.Code.fileWriteVolumeReadOnly,
+            CocoaError.Code.fileWriteUnknown,
+            CocoaError.Code.fileWriteFileExists,
+        ].contains(cocoa.code)
+    }
+
+    private static func rebuildCacheDirectory(bookDirectory: URL, root: URL) throws {
+        let fileManager = FileManager.default
+        do {
+            if fileManager.fileExists(atPath: bookDirectory.path) {
+                var isDirectory: ObjCBool = false
+                if fileManager.fileExists(atPath: bookDirectory.path, isDirectory: &isDirectory),
+                   isDirectory.boolValue {
+                    try? fileManager.setAttributes(
+                        [.posixPermissions: 0o700], ofItemAtPath: bookDirectory.path
+                    )
+                }
+                try fileManager.removeItem(at: bookDirectory)
+            }
+            try fileManager.createDirectory(at: bookDirectory, withIntermediateDirectories: true)
+        } catch {
+            // The cache root itself may be the unusable entry; everything under it is
+            // regenerable, so clear and recreate it once.
+            if fileManager.fileExists(atPath: root.path) {
+                try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+                try fileManager.removeItem(at: root)
+            }
+            try fileManager.createDirectory(at: bookDirectory, withIntermediateDirectories: true)
+        }
     }
 
     func clearInactive() throws {
