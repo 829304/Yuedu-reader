@@ -46,6 +46,37 @@ struct RemoteLibraryServiceTests {
         #expect(second.values.filter { $0.field == .intro }.map(\.value) == [.text("三體")])
     }
 
+    @Test("opening a remote book recovers from a read-only cached book directory")
+    func readRecoversFromReadOnlyCacheDirectory() async throws {
+        let text = "第一章 測試\n遠端書庫線上閱讀正文。"
+        let context = try Context(extension: "txt", data: Data(text.utf8))
+        defer { context.cleanup() }
+        let copy = try context.service.readingCopy(item: context.item, format: context.format, store: context.store)
+        let bookDirectory = context.service.cache.root.appendingPathComponent(copy.id.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: bookDirectory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500], ofItemAtPath: bookDirectory.path
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700], ofItemAtPath: bookDirectory.path
+            )
+        }
+        // The exact precondition of the reported failure: creating a new version folder
+        // under the read-only book folder is denied.
+        #expect(throws: (any Error).self) {
+            try FileManager.default.createDirectory(
+                at: bookDirectory.appendingPathComponent("new-version"),
+                withIntermediateDirectories: true
+            )
+        }
+
+        let read = try await context.service.read(item: context.item, format: context.format, store: context.store)
+        #expect(read.id == copy.id)
+        let cached = try #require(read.remoteSource?.cachedFilename)
+        #expect(try String(contentsOf: StorageLocations.bookFile(cached), encoding: .utf8) == text)
+    }
+
     @Test("reading TXT uses automatic cache while keeping shelf and offline download independent")
     func readingTXTDoesNotAddOrDownloadOffline() async throws {
         let text = "第一章 測試\n遠端書庫線上閱讀正文。\n第二章\n繼續閱讀。"

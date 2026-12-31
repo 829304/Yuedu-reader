@@ -360,6 +360,23 @@ struct RemoteLibraryResourceClientTests {
         #expect(try String(contentsOf: probe, encoding: .utf8) == "ok")
     }
 
+    @Test("a read-only remote cache root is rebuilt before use")
+    func rebuildsReadOnlyCacheRoot() throws {
+        let parent = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("RemoteLibrary", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        }
+        let cache = RemoteLibraryCache(root: root)
+        let directory = try cache.directory(bookID: UUID(), version: "v1")
+        let probe = directory.appendingPathComponent("probe")
+        try Data("ok".utf8).write(to: probe)
+        #expect(try String(contentsOf: probe, encoding: .utf8) == "ok")
+    }
+
     @Test("a file where a cached book folder belongs is replaced")
     func replacesFileAtBookFolder() throws {
         let root = try makeDirectory()
