@@ -77,7 +77,7 @@
     "Modules/Services/Diagnostics/DiagnosticLog.swift": 4,
     "Modules/Services/LibraryStore/BookStore+LocalFormats.swift": 1,
     "Modules/Services/LibraryStore/BookStore.swift": 3,
-    "Modules/Services/LibraryStore/Models.swift": 42,
+    "Modules/Services/LibraryStore/Models.swift": 41,
     "Modules/Services/Migration/StorageMigration.swift": 4,
     "Modules/Services/Offline/OfflineChapterStore.swift": 2,
     "Modules/Services/Online/BrowseHistoryStore.swift": 1,
@@ -147,6 +147,7 @@
     "Modules/Services/RSS/RSSStore.swift": 5,
     "Modules/Services/RSS/RSSUtilities.swift": 41
   },
+  "text-shrinking": {},
   "timing-wait": {
     "Modules/Core/BookSource/BookSourceHealthChecker.swift": 2,
     "Modules/Core/BookSource/SourceRateLimiter.swift": 1,

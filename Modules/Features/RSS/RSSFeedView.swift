@@ -81,6 +81,7 @@ struct RSSSmartFeedView: View {
                     Image(systemName: kind.systemImage)
                         .font(DSFont.largeTitle)
                         .foregroundColor(DSColor.textSecondary)
+                        .accessibilityHidden(true)
 
                     Text(emptyMessage)
                         .foregroundColor(DSColor.textSecondary)
@@ -269,6 +270,7 @@ struct RSSFeedView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(DSFont.largeTitle)
                         .foregroundColor(DSColor.textSecondary)
+                        .accessibilityHidden(true)
 
                     Text(errorMsg)
                         .foregroundColor(DSColor.textSecondary)
@@ -295,6 +297,7 @@ struct RSSFeedView: View {
                     Image(systemName: "newspaper")
                         .font(DSFont.largeTitle)
                         .foregroundColor(DSColor.textSecondary)
+                        .accessibilityHidden(true)
 
                     Text(emptyMessage)
                         .foregroundColor(DSColor.textSecondary)
@@ -666,6 +669,7 @@ private struct RSSArticleRow: View {
             Image(systemName: "star.fill")
                 .font(DSFont.fixed(size: 11, weight: .semibold))
                 .foregroundColor(.yellow)
+                .accessibilityHidden(true)
         } else if !article.isRead {
             Circle()
                 .fill(DSColor.accent)

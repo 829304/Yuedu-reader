@@ -500,6 +500,7 @@ struct BookSourceAddToolbarControl: View {
                 flow.openChooser()
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("新增來源配置"))
         } else {
@@ -507,6 +508,7 @@ struct BookSourceAddToolbarControl: View {
                 BookSourceAddMenuItems(flow: flow)
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("新增來源配置"))
         }

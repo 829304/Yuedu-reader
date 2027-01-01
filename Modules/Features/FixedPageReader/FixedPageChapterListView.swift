@@ -31,10 +31,12 @@ struct FixedPageChapterListView: View {
                                 if item.index == state.currentChapterIndex {
                                     Image(systemName: "checkmark")
                                         .foregroundColor(.accentColor)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .padding(.vertical, 2)
                         }
+                        .accessibilityAddTraits(item.index == state.currentChapterIndex ? .isSelected : [])
                         .interfaceSectionSurface()
                         .id(item.index)
                     }

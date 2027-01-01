@@ -162,11 +162,13 @@ struct ReaderChromeIconSettingsView: View {
                 .scaledToFit()
                 .frame(width: 28, height: 28)
                 .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: item.defaultSystemImage)
                 .font(DSFont.fixed(size: 22, weight: .regular))
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
         }
     }
 

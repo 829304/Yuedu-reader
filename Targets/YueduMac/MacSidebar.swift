@@ -172,11 +172,13 @@ private struct MacNowPlayingBar: View {
                 .accessibilityHint(localized(hub.source == .tts ? "打開這本書到正在朗讀的地方" : "打開播放控制面板"))
                 Button { hub.togglePlayback() } label: {
                     Image(systemName: hub.playbackState == .playing ? "pause.fill" : "play.fill")
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(localized(hub.playbackState == .playing ? "暫停" : "播放"))
                 Button { hub.stop() } label: {
                     Image(systemName: "xmark")
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(localized("停止"))

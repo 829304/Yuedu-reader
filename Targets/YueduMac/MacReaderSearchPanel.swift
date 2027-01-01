@@ -29,6 +29,7 @@ struct MacReaderSearchPanel: View {
                     Toggle(localized("正則表達式"), isOn: $search.options.isRegex)
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
+                        .accessibilityHidden(true)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -186,17 +187,17 @@ struct MacReaderSearchStepper: View {
 
     var body: some View {
         HStack(spacing: DSSpacing.sm) {
-            Button { reader.stepSearch(by: -1) } label: { Image(systemName: "chevron.left") }
+            Button { reader.stepSearch(by: -1) } label: { Image(systemName: "chevron.left").accessibilityHidden(true) }
                 .disabled(reader.search.hitIndex(offsetBy: -1) == nil)
                 .help(localized("上一個結果"))
                 .accessibilityLabel(localized("上一個結果"))
             Text(String(format: localized("%1$d／%2$d"), (reader.search.currentHitIndex ?? 0) + 1, reader.search.hits.count))
                 .monospacedDigit()
-            Button { reader.stepSearch(by: 1) } label: { Image(systemName: "chevron.right") }
+            Button { reader.stepSearch(by: 1) } label: { Image(systemName: "chevron.right").accessibilityHidden(true) }
                 .disabled(reader.search.hitIndex(offsetBy: 1) == nil)
                 .help(localized("下一個結果"))
                 .accessibilityLabel(localized("下一個結果"))
-            Button { reader.endSearchStepping() } label: { Image(systemName: "xmark") }
+            Button { reader.endSearchStepping() } label: { Image(systemName: "xmark").accessibilityHidden(true) }
                 .help(localized("結束搜尋"))
                 .accessibilityLabel(localized("結束搜尋"))
         }

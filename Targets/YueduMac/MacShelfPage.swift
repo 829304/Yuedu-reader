@@ -190,6 +190,7 @@ struct MacShelfPage: View {
         } label: {
             Text(localized("AI 整理書架"))
             Image(systemName: "sparkles")
+                .accessibilityHidden(true)
         }
     }
 

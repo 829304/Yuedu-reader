@@ -147,10 +147,10 @@ struct AIAssistantPanelView: View {
                         Button(localized("AI 助手設定"), systemImage: "gearshape") { openScreen(.settings) }
                         Button(localized("AI 狀態與診斷"), systemImage: "info.circle") { openScreen(.status) }
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { Image(systemName: "ellipsis.circle").accessibilityHidden(true) }
                 .accessibilityLabel(localized("更多"))
             } else {
-                Button { showMore = true } label: { Image(systemName: "ellipsis.circle") }
+                Button { showMore = true } label: { Image(systemName: "ellipsis.circle").accessibilityHidden(true) }
                     .accessibilityLabel(localized("更多"))
             }
         }
@@ -210,6 +210,7 @@ struct AIAssistantPanelView: View {
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
                 .floatingSurfaceBackground(in: Circle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(localized("捲到最新"))
@@ -334,7 +335,7 @@ struct AIAssistantPanelView: View {
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { selectedCitation = nil } label: { Image(systemName: "xmark") }.accessibilityLabel(localized("關閉"))
+                    Button { selectedCitation = nil } label: { Image(systemName: "xmark").accessibilityHidden(true) }.accessibilityLabel(localized("關閉"))
                 }
             }
         }

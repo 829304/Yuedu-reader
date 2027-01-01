@@ -16,6 +16,7 @@ import AppKit
 enum BackupPayload {
     enum FileName {
         static let bookSources = "book_sources.json"
+        static let opdsCatalogs = "opds_catalogs.json"
         static let books = "books.json"
         static let replaceRules = "replace_rules.json"
         static let modules = "modules.json"
@@ -34,8 +35,8 @@ enum BackupPayload {
 
         /// Every file a restore reads, in the order `apply` puts them in.
         static let restorable = [
-            bookSources, books, replaceRules, modules, home, homePhotos, exploreSettings,
-            readingPositions, appearance, readerSettings,
+            bookSources, opdsCatalogs, books, replaceRules, modules, home, homePhotos,
+            exploreSettings, readingPositions, appearance, readerSettings,
         ]
         static let all = restorable + [manifest]
     }
@@ -77,6 +78,7 @@ enum BackupPayload {
             throw BookSourceStore.ImportError.libraryUnreadable
         }
         files[FileName.bookSources] = try contentsIfPresent(StorageLocations.bookSourcesFile)
+        files[FileName.opdsCatalogs] = try contentsIfPresent(opdsCatalogsFile)
 
         // After the saves already queued for the shelf have landed. Only shelf records and
         // their versions leave the device.
@@ -168,15 +170,29 @@ enum BackupPayload {
     ///   `BookStore.snapshotForSync`: the books only read here and what each device keeps for
     ///   itself (downloads, update badges) stay. Nil before the app has bound one, when the
     ///   file is written for the next launch to read.
-    static func apply(_ files: [String: Data], bookStore: BookStore?) async throws {
+    /// - Parameter opdsCatalogs: the remote-library connection store to reload; nil uses the
+    ///   app's shared store. Tests pass their own so they touch no real connections.
+    static func apply(
+        _ files: [String: Data],
+        bookStore: BookStore?,
+        opdsCatalogs: OPDSCatalogStore? = nil
+    ) async throws {
         let stores = await MainActor.run { Stores.shared }
         let decoder = JSONDecoder()
         let sources = try files[FileName.bookSources].map { try decoder.decode([BookSource].self, from: $0) }
+        if let data = files[FileName.opdsCatalogs] {
+            _ = try decoder.decode([OPDSCatalog].self, from: data)
+        }
         let books = try files[FileName.books].map { try decoder.decode([ReadingBook].self, from: $0) }
         let rules = try files[FileName.replaceRules].map { try decoder.decode([ReplaceRule].self, from: $0) }
 
         if let sources {
             try await stores.sources.restoreLibrary(sources)
+        }
+        if let data = files[FileName.opdsCatalogs] {
+            try await MainActor.run {
+                try (opdsCatalogs ?? .shared).restore(fromBackup: data)
+            }
         }
 
         if let books {
@@ -303,9 +319,16 @@ enum BackupPayload {
 
     // MARK: - Helpers
 
-    private static var replaceRulesFile: URL {
+    private static var libraryDirectory: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("replace_rules.json")
+    }
+
+    private static var replaceRulesFile: URL {
+        libraryDirectory.appendingPathComponent("replace_rules.json")
+    }
+
+    private static var opdsCatalogsFile: URL {
+        libraryDirectory.appendingPathComponent(FileName.opdsCatalogs)
     }
 
     /// The file's bytes, or nil when there is no file yet. A file that exists and cannot be

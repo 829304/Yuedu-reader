@@ -96,6 +96,7 @@ struct ReaderBatterySVGImportView: View {
                         showingImporter = true
                     } label: {
                         Image(systemName: "plus")
+                            .accessibilityHidden(true)
                     }
                     .disabled(isImporting)
                     .accessibilityLabel(localized("匯入 SVG"))
@@ -360,6 +361,7 @@ private struct ReaderBatterySVGAssetRow: View {
                         minHeight: DSLayout.minimumTapTarget
                     )
                     .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
             // Borderless so a tap on ⋯ opens the menu instead of also selecting the row.
             .buttonStyle(.borderless)

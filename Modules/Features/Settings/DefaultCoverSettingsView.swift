@@ -198,6 +198,7 @@ struct DefaultCoverSettingsView: View {
                     .font(DSFont.fixed(size: 20))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, DSColor.destructive)
+                    .accessibilityHidden(true)
             }
             .buttonStyle(.plain)
             .padding(DSSpacing.xs)

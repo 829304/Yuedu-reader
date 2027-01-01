@@ -193,6 +193,25 @@ final class OPDSCatalogStore: @MainActor ObservableObject {
     private static func keychainAccount(_ id: String) -> String { "opds_pw_\(id)" }
     private static func usernameAccount(_ id: String) -> String { "opds_user_\(id)" }
 
+    /// Replaces the saved connections with a local backup's `opds_catalogs.json`, then
+    /// reloads them so the open app follows without a relaunch. Passwords stay in the
+    /// Keychain under each connection's id; usernames are re-read for the restored ids.
+    func restore(fromBackup data: Data) throws {
+        let restored = try JSONDecoder().decode([OPDSCatalog].self, from: data)
+        try FileManager.default.createDirectory(
+            at: storageURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: storageURL, options: .atomic)
+        var loaded = restored
+        for index in loaded.indices where loaded[index].username == nil {
+            loaded[index].username = KeychainHelper.load(account: Self.usernameAccount(loaded[index].id))
+        }
+        catalogs = loaded
+        clients.removeAll()
+        if restored.contains(where: { $0.username != nil }) { save() }
+    }
+
     private func save() {
         do {
             try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)

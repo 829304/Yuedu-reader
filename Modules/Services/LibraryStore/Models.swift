@@ -333,6 +333,27 @@ extension ReadingBook {
 /// field the cell starts showing later cannot be missed.
 extension ReadingBook: Equatable {}
 
+/// Collects bookmark decoding failures during one shelf or backup decode, so `BookStore`
+/// can preserve the original file before writing a cleaned copy.
+final class BookmarkDecodeReport: @unchecked Sendable {
+    static let userInfoKey = CodingUserInfoKey(rawValue: "yuedu.bookmarkDecodeReport")!
+
+    private let lock = NSLock()
+    private var count = 0
+
+    var failureCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func recordFailure() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+}
+
 struct ReadingBook: Identifiable, Codable {
     let id: UUID
     var title: String
@@ -505,6 +526,42 @@ struct ReadingBook: Identifiable, Codable {
         self.offlineDownloadTask = nil
     }
 
+    /// One slot of the stored `bookmarks` array. A damaged bookmark is logged and
+    /// skipped so it cannot take every other bookmark of the book down with it.
+    private struct BookmarkSlot: Decodable {
+        let bookmark: Bookmark?
+
+        init(from decoder: Decoder) throws {
+            do {
+                bookmark = try Bookmark(from: decoder)
+            } catch {
+                (decoder.userInfo[BookmarkDecodeReport.userInfoKey] as? BookmarkDecodeReport)?.recordFailure()
+                AppLogger.error("Shelf bookmark could not be decoded; skipping it", error: error)
+                bookmark = nil
+            }
+        }
+    }
+
+    /// Reads bookmarks one entry at a time: a missing or null list is empty, while a
+    /// malformed entry is skipped and a list of the wrong type is logged.
+    private static func decodeBookmarks(
+        from c: KeyedDecodingContainer<CodingKeys>,
+        bookID: UUID,
+        report: BookmarkDecodeReport?
+    ) -> [Bookmark] {
+        guard c.contains(.bookmarks) else { return [] }
+        do {
+            if try c.decodeNil(forKey: .bookmarks) { return [] }
+            let slots = try c.decode([BookmarkSlot].self, forKey: .bookmarks)
+            return slots.compactMap(\.bookmark)
+        } catch {
+            report?.recordFailure()
+            AppLogger.error("Shelf book bookmarks could not be decoded", error: error,
+                            context: ["book": bookID.uuidString])
+            return []
+        }
+    }
+
     // Custom decoder: missing new fields fall back to defaults instead of crashing
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -538,7 +595,11 @@ struct ReadingBook: Identifiable, Codable {
         latestChapterTitle = try? c.decode(String.self, forKey: .latestChapterTitle)
         coverUrl = try? c.decode(String.self, forKey: .coverUrl)
         hasNewChapterUpdate = (try? c.decode(Bool.self, forKey: .hasNewChapterUpdate)) ?? false
-        bookmarks = (try? c.decode([Bookmark].self, forKey: .bookmarks)) ?? []
+        bookmarks = Self.decodeBookmarks(
+            from: c,
+            bookID: id,
+            report: decoder.userInfo[BookmarkDecodeReport.userInfoKey] as? BookmarkDecodeReport
+        )
         coverImagePath = try? c.decode(String.self, forKey: .coverImagePath)
         customCoverUrl = try? c.decode(String.self, forKey: .customCoverUrl)
         originalCoverImagePath = try? c.decode(String.self, forKey: .originalCoverImagePath)

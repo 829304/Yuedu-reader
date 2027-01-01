@@ -487,6 +487,7 @@ struct CustomizationImportOverviewView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(action: onDone) {
                             Image(systemName: "checkmark")
+                                .accessibilityHidden(true)
                         }
                         .disabled(isImporting)
                         .accessibilityLabel(localized("完成"))

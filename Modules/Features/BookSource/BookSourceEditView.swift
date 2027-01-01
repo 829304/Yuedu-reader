@@ -125,6 +125,7 @@ struct BookSourceEditView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
+                            .accessibilityHidden(true)
                     }
                     .accessibilityLabel(localized("更多"))
                 }
@@ -269,6 +270,7 @@ struct BookSourceEditView: View {
                 Image(systemName: "chevron.right")
                     .font(DSFont.caption2)
                     .foregroundColor(DSColor.textSecondary)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

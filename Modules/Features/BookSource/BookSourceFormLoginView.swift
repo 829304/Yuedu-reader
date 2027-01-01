@@ -153,6 +153,7 @@ struct BookSourceFormLoginView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
+                            .accessibilityHidden(true)
                     }
                     .accessibilityLabel(localized("更多"))
                 }

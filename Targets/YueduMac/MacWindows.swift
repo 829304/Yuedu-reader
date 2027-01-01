@@ -15,6 +15,8 @@ final class MacWindows {
 
     private var openWindow: OpenWindowAction?
     private var dismissWindow: DismissWindowAction?
+    /// The library whose opening stamp follows an explicit user open, never a restored window.
+    private weak var library: BookStore?
     /// Where a book asked for at a 目錄 entry opens, until its window reads it.
     private var openings: [UUID: ReaderTOCTarget] = [:]
     /// What a page that opened a book does once its window has closed.
@@ -42,17 +44,21 @@ final class MacWindows {
         }.store(in: &subscriptions)
     }
 
-    func use(_ open: OpenWindowAction, _ dismiss: DismissWindowAction) {
+    func use(_ open: OpenWindowAction, _ dismiss: DismissWindowAction, library: BookStore) {
         openWindow = open
         dismissWindow = dismiss
+        self.library = library
     }
 
-    /// Brings the book's window forward, or opens one.
+    /// Brings the book's window forward, or opens one. A book opened by the reader's own
+    /// action becomes the newest in 最近閱讀; a window macOS restores at launch does not
+    /// come through here, so restoring several windows leaves that order alone.
     func openBook(_ id: UUID, at target: ReaderTOCTarget? = nil, onClose: (() -> Void)? = nil) {
         guard let openWindow else {
             AppLogger.error("A book was opened before any window could open it", context: ["book": id.uuidString])
             return
         }
+        library?.updateLastOpened(bookId: id)
         openings[id] = target
         closings[id] = onClose
         openWindow(id: MacWindowID.book, value: MacBookWindowTarget.shelfBook(id))

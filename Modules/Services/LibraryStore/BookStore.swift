@@ -1974,10 +1974,25 @@ class BookStore: @MainActor ObservableObject {
             do {
                 let data = try Data(contentsOf: metadataFileURL)
                 do {
+                    let bookmarkReport = BookmarkDecodeReport()
                     let decoded = try SourcePerfTrace.span("library.shelf.load", "bytes=\(data.count)", thresholdMs: 5) {
-                        try JSONDecoder().decode([ReadingBook].self, from: data)
+                        let decoder = JSONDecoder()
+                        decoder.userInfo[BookmarkDecodeReport.userInfoKey] = bookmarkReport
+                        return try decoder.decode([ReadingBook].self, from: data)
                     }
                     records = Self.sanitizingInlineChapterURLs(decoded)
+                    if bookmarkReport.failureCount > 0 {
+                        AppLogger.error(
+                            "Bookshelf metadata contains unreadable bookmarks; preserving the original file",
+                            context: [
+                                "file": metadataFileURL.lastPathComponent,
+                                "bookmarks": bookmarkReport.failureCount,
+                            ]
+                        )
+                        metadataWritesBlocked = !keptUnreadableMetadataAside(
+                            data, of: metadataFileURL, named: "Bookshelf metadata"
+                        )
+                    }
                     markMetadataPersisted(data, records: records)
                     return true
                 } catch {
@@ -2025,8 +2040,8 @@ class BookStore: @MainActor ObservableObject {
         return !shelfFileExists
     }
 
-    /// Copies a file of the library — the shelf, or the reading records — that did not decode
-    /// next to itself, before anything writes over it.
+    /// Copies a file of the library — the shelf, or the reading records — that did not decode,
+    /// or whose bookmarks did not all decode, next to itself before anything writes over it.
     ///
     /// Named after the file's own modification time, so the next launch recognises the copy it
     /// already made instead of filling the folder with duplicates. Returns whether the bytes
@@ -2083,9 +2098,26 @@ class BookStore: @MainActor ObservableObject {
             return false
         }
         do {
-            let decoded = Self.sanitizingInlineChapterURLs(try JSONDecoder().decode([ReadingBook].self, from: data))
+            let bookmarkReport = BookmarkDecodeReport()
+            let decoder = JSONDecoder()
+            decoder.userInfo[BookmarkDecodeReport.userInfoKey] = bookmarkReport
+            let decoded = Self.sanitizingInlineChapterURLs(try decoder.decode([ReadingBook].self, from: data))
             let shelfIDs = Set(records.map(\.id))
             records.append(contentsOf: decoded.filter { !$0.isInBookshelf && !shelfIDs.contains($0.id) })
+            if bookmarkReport.failureCount > 0 {
+                AppLogger.error(
+                    "Remote reading records contain unreadable bookmarks; preserving the original file",
+                    context: [
+                        "file": readingMetadataFileURL.lastPathComponent,
+                        "bookmarks": bookmarkReport.failureCount,
+                    ]
+                )
+                if !keptUnreadableMetadataAside(
+                    data, of: readingMetadataFileURL, named: "Remote reading records"
+                ) {
+                    readingRecordsWritesBlocked = true
+                }
+            }
             notePersistedReadingData(data)
             return true
         } catch {

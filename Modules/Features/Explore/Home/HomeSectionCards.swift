@@ -720,6 +720,7 @@ struct HomeCardMenuButton: View {
                 .foregroundStyle(DSColor.textOnFixedFill)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .inPageMenu()
         .homeRowControl()

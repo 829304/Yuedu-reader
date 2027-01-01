@@ -1077,6 +1077,7 @@ struct BrowserPage: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: browser.hasTOC ? "list.bullet" : "book")
+                                .accessibilityHidden(true)
                         }
                     }
                     .font(DSFont.body.weight(.semibold))
@@ -1109,6 +1110,7 @@ struct BrowserPage: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(DSColor.textTertiary)
                         .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(localized("清除"))
             } else {
@@ -1119,6 +1121,7 @@ struct BrowserPage: View {
                         .font(DSFont.body)
                         .foregroundStyle(DSColor.textPrimary)
                         .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(browser.isLoading ? localized("停止") : localized("網頁：重新整理"))
                 // Over the start page there is no page to reload; the slot stays so the
@@ -1179,6 +1182,7 @@ struct BrowserPage: View {
                     .font(DSFont.title3)
                     .foregroundStyle(.tint)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .inPageMenu()
             .accessibilityLabel(localized("更多"))
@@ -1197,6 +1201,7 @@ struct BrowserPage: View {
                 .font(DSFont.title3)
                 .foregroundStyle(enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(DSColor.textTertiary))
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .disabled(!enabled)
         .accessibilityLabel(label)
@@ -1274,6 +1279,7 @@ struct WebTOCSheet: View {
                             if idx == selectedIndex {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundColor(DSColor.accent)
+                                    .accessibilityHidden(true)
                             }
                         }
                         .padding(.vertical, 2)

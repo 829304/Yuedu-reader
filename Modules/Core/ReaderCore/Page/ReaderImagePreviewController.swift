@@ -56,6 +56,7 @@ final class ReaderImagePreviewController: UIViewController, UIScrollViewDelegate
         let closeButton = UIButton(type: .system)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
+        closeButton.accessibilityLabel = localized("關閉")
         closeButton.tintColor = .white
         closeButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         closeButton.layer.cornerRadius = 18

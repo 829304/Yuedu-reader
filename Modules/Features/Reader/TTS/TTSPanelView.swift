@@ -370,6 +370,7 @@ struct TTSPanelView: View {
                     .frame(width: DSLayout.ttsPanelPlayButtonSize, height: DSLayout.ttsPanelPlayButtonSize)
                     .background(DSColor.textPrimary, in: Circle())
                     .contentShape(Circle())
+                    .accessibilityHidden(true)
             }
             .accessibilityIdentifier("tts_panel_play_pause")
             .accessibilityLabel(localized(isPlaying ? "暫停" : "播放"))
@@ -493,9 +494,11 @@ struct TTSPanelView: View {
                         if chapters[index].id == currentChapterID {
                             Image(systemName: "checkmark")
                                 .foregroundColor(.accentColor)
+                                .accessibilityHidden(true)
                         }
                     }
                 }
+                .accessibilityAddTraits(chapters[index].id == currentChapterID ? .isSelected : [])
             }
             .softScrollEdges()
             .scrollContentBackground(.hidden)

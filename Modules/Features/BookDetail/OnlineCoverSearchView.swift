@@ -79,6 +79,7 @@ struct OnlineCoverSearchView: View {
                     }
                 } label: {
                     Image(systemName: model.isSearching ? "stop.circle" : "arrow.clockwise")
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(
                     model.isSearching ? localized("停止搜索") : localized("重新搜尋")

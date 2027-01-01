@@ -233,6 +233,7 @@ struct HomeSectionSlot<RowContent: View>: View {
                 .font(DSFont.title2)
                 .foregroundStyle(section.isEnabled ? DSColor.textPrimary : DSColor.textTertiary)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

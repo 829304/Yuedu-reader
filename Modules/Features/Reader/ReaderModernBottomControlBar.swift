@@ -415,10 +415,12 @@ struct ReaderModernBottomControlBar: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: size, height: size)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: item.defaultSystemImage)
                 .imageScale(imageScale)
                 .foregroundStyle(palette.bottomIcon)
+                .accessibilityHidden(true)
         }
     }
 

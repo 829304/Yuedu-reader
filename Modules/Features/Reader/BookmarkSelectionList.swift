@@ -194,6 +194,7 @@ private struct BookmarkCardRow: View {
                 .foregroundStyle(DSColor.textSecondary)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(localized("更多"))

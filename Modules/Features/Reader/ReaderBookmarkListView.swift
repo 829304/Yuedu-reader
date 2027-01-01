@@ -84,6 +84,7 @@ struct ReaderBookmarkListView: View {
                             deleteSelected()
                         } label: {
                             Image(systemName: "trash")
+                                .accessibilityHidden(true)
                         }
                         .disabled(selection.isEmpty)
                         .accessibilityLabel(localized("刪除"))
@@ -118,6 +119,7 @@ struct ReaderBookmarkListView: View {
             }
         } label: {
             Image(systemName: isEditing ? "xmark" : "checklist")
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized(isEditing ? "完成" : "編輯"))
     }
@@ -127,6 +129,7 @@ struct ReaderBookmarkListView: View {
             isPresented = false
         } label: {
             Image(systemName: "checkmark")
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized("完成"))
     }

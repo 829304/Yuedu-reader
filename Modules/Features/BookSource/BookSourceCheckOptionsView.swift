@@ -30,6 +30,7 @@ struct BookSourceCheckOptionsView: View {
                     Image(systemName: "waveform.and.magnifyingglass")
                         .font(DSFont.fixed(size: 48))
                         .foregroundColor(DSColor.accent)
+                        .accessibilityHidden(true)
 
                     VStack(spacing: DSSpacing.sm) {
                         Text(localized("準備驗證"))
@@ -53,6 +54,7 @@ struct BookSourceCheckOptionsView: View {
                     } label: {
                         HStack(spacing: DSSpacing.sm) {
                             Image(systemName: "play.fill")
+                                .accessibilityHidden(true)
                             Text(localized("開始驗證"))
                         }
                         .font(DSFont.bodyBold)
@@ -99,6 +101,7 @@ struct BookSourceCheckOptionsView: View {
                         .font(DSFont.body)
                         .foregroundColor(stageColor(stage))
                         .frame(width: 28)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Stage \(stage.rawValue + 1) · \(stage.longTitle)")
                             .font(DSFont.bodyBold)

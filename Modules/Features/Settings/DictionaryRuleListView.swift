@@ -155,6 +155,7 @@ struct DictionaryRuleListView: View {
                 showLegacyActionChooser = true
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
         } else {
             Menu {
@@ -163,6 +164,7 @@ struct DictionaryRuleListView: View {
                 Button(localized("從網址匯入"), systemImage: "link") { beginURLImport() }
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
         }
     }

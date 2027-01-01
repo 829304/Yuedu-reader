@@ -240,6 +240,7 @@ struct TTSSettingsView: View {
                     confirmDeletion(of: selectedSourceIds)
                 } label: {
                     Image(systemName: "trash")
+                        .accessibilityHidden(true)
                 }
                 .tint(.red)
                 .disabled(selectedSourceIds.isEmpty)
@@ -274,6 +275,7 @@ struct TTSSettingsView: View {
                 showsLegacyOptionsChooser = true
             } label: {
                 Image(systemName: "ellipsis")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("更多"))
         } else {
@@ -291,6 +293,7 @@ struct TTSSettingsView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("更多"))
         }
@@ -311,6 +314,7 @@ struct TTSSettingsView: View {
                 showLegacyImportChooser = true
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("匯入"))
         } else {
@@ -327,6 +331,7 @@ struct TTSSettingsView: View {
                 }
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("匯入"))
         }
@@ -579,6 +584,7 @@ struct TTSSettingsView: View {
                 .font(DSFont.toolbarIcon)
                 .foregroundColor(DSColor.textSecondary)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(localized("更多"))
@@ -728,6 +734,7 @@ struct TTSSettingsView: View {
                 Image(systemName: isPreviewing ? "stop.circle" : "play.circle")
                     .font(DSFont.title2)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("\(identifier)_preview")

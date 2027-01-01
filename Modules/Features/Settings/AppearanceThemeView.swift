@@ -450,7 +450,6 @@ struct AppearanceThemeView: View {
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.72)
                     .frame(minHeight: 32, alignment: .top)
             }
             .contentShape(Rectangle())
@@ -486,14 +485,15 @@ struct AppearanceThemeView: View {
                     Image(systemName: "plus")
                         .font(DSFont.fixed(size: 24, weight: .semibold))
                         .foregroundStyle(selectedTheme.palette(for: editingScheme).accentColor)
+                        .accessibilityHidden(true)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 58)
                 Text(localized("新建"))
                     .font(DSFont.caption)
                     .foregroundStyle(DSColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 32, alignment: .top)
             }
         }

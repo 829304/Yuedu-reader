@@ -103,6 +103,7 @@ struct AutoReadControlPanel: View {
                 .foregroundStyle(tint.opacity(0.55))
                 .frame(maxWidth: .infinity, minHeight: 22)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(localized("收起"))
@@ -161,8 +162,8 @@ struct AutoReadControlPanel: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .font(DSFont.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, minHeight: DSLayout.minimumTapTarget)

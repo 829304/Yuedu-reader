@@ -40,7 +40,7 @@ struct AICustomPromptListView: View {
                 ToolbarItem(placement: .primaryAction) { EditButton() }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { editing = .init(title: "", instruction: "") } label: { Image(systemName: "plus") }
+                Button { editing = .init(title: "", instruction: "") } label: { Image(systemName: "plus").accessibilityHidden(true) }
                     .accessibilityLabel(localized("新增提示詞"))
             }
         }

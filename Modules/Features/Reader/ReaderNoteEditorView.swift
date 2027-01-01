@@ -77,6 +77,7 @@ struct ReaderNoteEditorView: View {
                     onDelete()
                 } label: {
                     Image(systemName: "trash")
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(localized("刪除筆記"))
             }
@@ -85,6 +86,7 @@ struct ReaderNoteEditorView: View {
                 onSave(text)
             } label: {
                 Image(systemName: "checkmark")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("完成"))
         }

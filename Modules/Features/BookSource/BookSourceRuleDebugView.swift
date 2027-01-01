@@ -111,6 +111,7 @@ struct BookSourceRuleDebugView: View {
                         Image(systemName: "magnifyingglass")
                             .font(DSFont.largeTitle)
                             .foregroundStyle(DSColor.textSecondary)
+                            .accessibilityHidden(true)
                         Text(localized("輸入資料後按「執行」開始調試"))
                             .foregroundStyle(DSColor.textSecondary)
                     }
@@ -147,6 +148,7 @@ struct BookSourceRuleDebugView: View {
                         showCopiedAlert = true
                     } label: {
                         Image(systemName: "doc.on.doc")
+                            .accessibilityHidden(true)
                     }
                     .accessibilityLabel(localized("複製全部日誌"))
                     .disabled(engine.logs.isEmpty)
@@ -211,6 +213,7 @@ private struct DebugLogRow: View {
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(DSFont.caption2)
                         .foregroundStyle(DSColor.textSecondary)
+                        .accessibilityHidden(true)
                 }
             }
         }

@@ -132,6 +132,7 @@ struct ReaderCustomBackgroundEditorView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: save) {
                     Image(systemName: "checkmark")
+                        .accessibilityHidden(true)
                 }
                 .disabled(!canSave)
                 .accessibilityLabel(localized("儲存"))

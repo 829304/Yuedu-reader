@@ -707,6 +707,7 @@ struct AudiobookReaderView: View {
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: DSLayout.audiobookPlayerPlayButtonSide, height: DSLayout.audiobookPlayerPlayButtonSide)
                     .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
             .disabled(player.isLoading)
             .accessibilityLabel(localized(player.isPlaying ? "暫停" : "播放"))
@@ -740,6 +741,7 @@ struct AudiobookReaderView: View {
             .foregroundStyle(DSColor.audiobookPlayerControl)
             .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 
     /// 「1倍」, lit up — white, heavier and glowing — once the speed is anything else, as Apple
@@ -859,6 +861,7 @@ struct AudiobookReaderView: View {
                     .opacity(player.chapters.isEmpty ? DSLayout.audiobookPlayerDisabledOpacity : 1)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
                     .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
             .buttonStyle(.plain)
             .disabled(player.chapters.isEmpty)
@@ -1046,6 +1049,7 @@ struct AudiobookMoreLabel: View {
             .background(Circle().fill(DSColor.audiobookPlayerChip))
             .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -1091,6 +1095,7 @@ struct AudiobookSleepLabel: View {
             .shadow(color: isActive ? DSColor.audiobookPlayerActiveGlow : .clear, radius: DSSpacing.sm)
             .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 }
 

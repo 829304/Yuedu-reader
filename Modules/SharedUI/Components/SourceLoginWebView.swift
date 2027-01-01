@@ -55,6 +55,7 @@ struct SourceLoginWebView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Toggle(isOn: $usesDesktopSite) {
                         Image(systemName: usesDesktopSite ? "desktopcomputer" : "iphone")
+                            .accessibilityHidden(true)
                     }
                     .toggleStyle(.button)
                     .accessibilityLabel(localized("電腦版網頁"))
@@ -67,6 +68,7 @@ struct SourceLoginWebView: View {
                         bridge.reload?()
                     } label: {
                         Image(systemName: "arrow.clockwise")
+                            .accessibilityHidden(true)
                     }
                     .accessibilityLabel(localized("網頁：重新整理"))
                     .disabled(isSyncing)

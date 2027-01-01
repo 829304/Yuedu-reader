@@ -377,6 +377,7 @@ struct FixedPageReaderControlsOverlay: View {
             Image(systemName: forward ? "forward.end" : "backward.end")
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .foregroundStyle(DSColor.textPrimary)

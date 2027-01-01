@@ -100,6 +100,12 @@ CHECKS = (
         include=SCAN_ROOTS,
     ),
     Check(
+        id="text-shrinking",
+        message="don't shrink text with minimumScaleFactor; let the container wrap or reflow",
+        pattern=re.compile(r"\.minimumScaleFactor\s*\("),
+        include=SCAN_ROOTS,
+    ),
+    Check(
         id="hardcoded-style",
         message="use DSColor / DSFont / DSSpacing design tokens instead of hardcoded colors and fonts",
         pattern=re.compile(

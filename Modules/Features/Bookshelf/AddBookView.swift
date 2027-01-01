@@ -196,7 +196,9 @@ struct URLImportTab: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(DSColor.textTertiary)
+                                    .accessibilityHidden(true)
                             }
+                            .accessibilityLabel(localized("清除"))
                         }
                     }
                     .padding(12)

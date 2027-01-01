@@ -268,8 +268,6 @@ struct AudiobookSpeedPicker: View {
                             weight: isSelected ? .semibold : .medium
                         ))
                         .foregroundStyle(isSelected ? DSColor.audiobookSpeedSelectedText : DSColor.audiobookPlayerPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
                         .frame(
                             width: isSelected ? DSLayout.audiobookSpeedSelectedPresetSide : DSLayout.audiobookSpeedPresetSide,
                             height: isSelected ? DSLayout.audiobookSpeedSelectedPresetSide : DSLayout.audiobookSpeedPresetSide

@@ -173,6 +173,7 @@ struct VideoEpisodeRangeBar: View {
                     .foregroundStyle(DSColor.textPrimary)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget, alignment: .trailing)
                     .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(localized("跳到最後一集"))

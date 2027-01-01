@@ -185,7 +185,8 @@ private struct MacShelfBookWindow: View {
         if case .ready = stage { return }
         stage = .readying
         if tries == 0 {
-            library.updateLastOpened(bookId: bookID)
+            // Opening is stamped where the reader asks for the window (`MacWindows.openBook`);
+            // restoring a window at launch must leave 最近閱讀 in its saved order.
             AppLogger.info("[MacReader] book window opened", context: ["book": bookID.uuidString])
         }
         do {

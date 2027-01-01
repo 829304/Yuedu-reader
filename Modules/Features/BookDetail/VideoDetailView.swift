@@ -371,6 +371,7 @@ struct VideoDetailView: View {
                     ProgressView()
                 } else {
                     Image(systemName: alreadyInShelf ? "checkmark" : "plus")
+                        .accessibilityHidden(true)
                 }
             }
             .modifier(VideoHeroCapsuleIcon())
@@ -381,11 +382,13 @@ struct VideoDetailView: View {
         if !guide.isEmpty {
             Button { showsEpisodes = true } label: {
                 Image(systemName: "list.bullet").modifier(VideoHeroCapsuleIcon())
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("選集"))
         }
         Button { showSourcePicker = true } label: {
             Image(systemName: "arrow.triangle.2.circlepath").modifier(VideoHeroCapsuleIcon())
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized("換源"))
     }

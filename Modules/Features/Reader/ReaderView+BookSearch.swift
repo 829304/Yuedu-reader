@@ -137,6 +137,7 @@ extension ReaderView {
             Button { stepBookSearch(by: -1) } label: {
                 Image(systemName: "chevron.left")
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .disabled(bookSearch.hitIndex(offsetBy: -1) == nil)
             .accessibilityLabel(localized("上一個結果"))
@@ -159,6 +160,7 @@ extension ReaderView {
             Button { stepBookSearch(by: 1) } label: {
                 Image(systemName: "chevron.right")
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .disabled(bookSearch.hitIndex(offsetBy: 1) == nil)
             .accessibilityLabel(localized("下一個結果"))
@@ -166,12 +168,14 @@ extension ReaderView {
             Button { showReaderSearch = true } label: {
                 Image(systemName: "list.bullet")
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("全部結果"))
 
             Button { requestEndBookSearch() } label: {
                 Image(systemName: "xmark")
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("結束搜尋"))
             .confirmationDialog(

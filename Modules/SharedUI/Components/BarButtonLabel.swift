@@ -15,7 +15,10 @@ struct BarButtonLabel: View {
         #if os(macOS)
         Text(title)
         #else
-        Image(systemName: systemImage)
+        // `iconOnly` hides the glyph visually while keeping the localized title as the
+        // button's VoiceOver name, without exposing the SF Symbol alongside it.
+        Label(title, systemImage: systemImage)
+            .labelStyle(.iconOnly)
         #endif
     }
 }

@@ -150,6 +150,7 @@ struct BookSourceImportConfirmSheet: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 48))
                     .foregroundStyle(tint)
+                    .accessibilityHidden(true)
                 Text(message)
                     .font(DSFont.subheadline)
                     .foregroundStyle(DSColor.textPrimary)

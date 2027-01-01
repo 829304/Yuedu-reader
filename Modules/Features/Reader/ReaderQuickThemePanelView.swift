@@ -249,8 +249,8 @@ struct ReaderQuickThemePanelView: View {
         } label: {
             HStack(spacing: DSSpacing.xs) {
                 Text(localized(pageTurnTitleKey(for: pageTurnOption)))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.down")
                     .font(DSFont.footnote)
                     .accessibilityHidden(true)
@@ -289,6 +289,7 @@ struct ReaderQuickThemePanelView: View {
         HStack(spacing: DSSpacing.md) {
             Image(systemName: "sun.min.fill")
                 .font(DSFont.body)
+                .accessibilityHidden(true)
             Slider(
                 value: Binding(
                     get: { CGFloat(settings.readerBrightness) },
@@ -303,6 +304,7 @@ struct ReaderQuickThemePanelView: View {
             .tint(DSColor.textPrimary)
             Image(systemName: "sun.max.fill")
                 .font(DSFont.body)
+                .accessibilityHidden(true)
         }
         .frame(minHeight: DSLayout.minimumTapTarget)
         .foregroundStyle(DSColor.textPrimary)

@@ -48,6 +48,7 @@ struct ReaderTouchZoneEditorView: View {
                 Image(systemName: "xmark")
                     .font(DSFont.toolbarIcon)
                     .padding(DSSpacing.lg)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("取消"))
 
@@ -62,6 +63,7 @@ struct ReaderTouchZoneEditorView: View {
                 Image(systemName: "checkmark")
                     .font(DSFont.toolbarIcon)
                     .padding(DSSpacing.lg)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("完成"))
         }

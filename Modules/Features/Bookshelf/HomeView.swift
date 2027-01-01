@@ -964,6 +964,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "plus")
                     .font(DSFont.toolbarIcon)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("添加書籍"))
             .accessibilityIdentifier("home_add_book")
@@ -983,6 +984,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "plus")
                     .font(DSFont.toolbarIcon)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("添加書籍"))
             .accessibilityIdentifier("home_add_book")
@@ -998,6 +1000,7 @@ struct HomeView: View {
         } label: {
             Text(localized("AI 整理書架"))
             Image(systemName: "sparkles")
+                .accessibilityHidden(true)
         }
     }
 
@@ -1066,6 +1069,7 @@ struct HomeView: View {
                 Text(localized("書籍類型"))
                 Text(category.title)
                 Image(systemName: "line.3.horizontal.decrease.circle")
+                    .accessibilityHidden(true)
             }
             Toggle(isOn: $showsContinueReading) {
                 Label(localized("顯示繼續閱讀"), systemImage: "clock.arrow.circlepath")
@@ -1076,7 +1080,9 @@ struct HomeView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(DSFont.toolbarIcon)
+                .accessibilityHidden(true)
         }
+        .accessibilityLabel(localized("更多"))
         .accessibilityIdentifier("home_options_menu")
         .id("\(Locale.autoupdatingCurrent.identifier)_menu")
     }
@@ -1123,6 +1129,7 @@ struct HomeView: View {
                     if !selectedBookIds.isEmpty { showBulkDeleteAlert = true }
                 } label: {
                     Image(systemName: "trash")
+                        .accessibilityHidden(true)
                 }
                 .tint(.red)
                 .disabled(selectedBookIds.isEmpty)
@@ -1148,6 +1155,7 @@ struct HomeView: View {
                 let files = shareableFiles.urls(for: selectedBookIds)
                 ShareLink(items: files) {
                     Image(systemName: "square.and.arrow.up")
+                        .accessibilityHidden(true)
                 }
                 .disabled(files.isEmpty)
                 .accessibilityLabel(localized("分享"))
@@ -1735,6 +1743,7 @@ struct EmptyLibraryView: View {
             Image(systemName: "books.vertical")
                 .font(DSFont.fixed(size: 72))
                 .foregroundColor(DSColor.textSecondary.opacity(0.35))
+                .accessibilityHidden(true)
             Text(localized("書架還是空的"))
                 .font(DSFont.title2.weight(.semibold))
                 .foregroundStyle(DSColor.textPrimary)
@@ -2011,6 +2020,7 @@ private struct BookSyncIndicator: View {
                 Image(systemName: "arrow.down")
                     .font(DSFont.fixed(size: 10, weight: .semibold))
                     .foregroundColor(DSColor.accent)
+                    .accessibilityHidden(true)
             } else {
                 ProgressView()
                     .scaleEffect(0.7)
@@ -2561,6 +2571,7 @@ private struct BookshelfOverflowLabel: View {
             .foregroundColor(DSColor.textSecondary)
             .frame(width: controlSize, height: controlSize)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 }
 

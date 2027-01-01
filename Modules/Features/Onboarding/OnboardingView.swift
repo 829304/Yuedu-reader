@@ -109,6 +109,7 @@ struct OnboardingView: View {
                                 showingFullBackupRestore = false
                             } label: {
                                 Image(systemName: "xmark")
+                                    .accessibilityHidden(true)
                             }
                             .accessibilityLabel(localized("關閉"))
                         }

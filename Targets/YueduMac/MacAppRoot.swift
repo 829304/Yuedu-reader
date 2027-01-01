@@ -34,7 +34,7 @@ struct MacAppRoot: ViewModifier {
             .environment(\.appDependencies, .live)
             .environment(\.openBookWindow, MacWindows.shared.opener)
             .modifier(AppThemesEnvironment(subscriptionStore: subscriptionStore))
-            .onAppear { MacWindows.shared.use(openWindow, dismissWindow) }
+            .onAppear { MacWindows.shared.use(openWindow, dismissWindow, library: library) }
             // On the app, not the window: a menu, a panel or an alert follows it too.
             .onChange(of: gs.appearanceWindowColorScheme, initial: true) { _, scheme in
                 NSApp.appearance = switch scheme {

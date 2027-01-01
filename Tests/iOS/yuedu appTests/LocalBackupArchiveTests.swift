@@ -23,6 +23,38 @@ struct LocalBackupArchiveTests {
         #expect(try await LocalBackupArchive.read(url) == files)
     }
 
+    @Test("the local backup file manifest is complete and includes OPDS catalogs")
+    func fileManifestIsComplete() {
+        #expect(BackupPayload.FileName.all.sorted() == [
+            "appearance.yuedustyle",
+            "book_sources.json",
+            "books.json",
+            "explore_home.json",
+            "explore_home_photos.json",
+            "explore_settings.json",
+            "manifest.json",
+            "modules.json",
+            "opds_catalogs.json",
+            "reader_settings.yuedustyle",
+            "reading_positions.json",
+            "replace_rules.json",
+        ])
+        #expect(BackupPayload.FileName.restorable.contains(BackupPayload.FileName.opdsCatalogs))
+        #expect(!BackupPayload.FileName.restorable.contains(BackupPayload.FileName.manifest))
+    }
+
+    @Test("a backup round-trips every file its manifest declares")
+    func everyDeclaredFileRoundTrips() async throws {
+        let files = Dictionary(uniqueKeysWithValues: BackupPayload.FileName.all.map {
+            ($0, Data("payload-\($0)".utf8))
+        })
+        let url = temporaryURL("backup.zip")
+        defer { BackupPayload.removeTemporaryFile(url) }
+
+        try await LocalBackupArchive.write(files, to: url)
+        #expect(try await LocalBackupArchive.read(url) == files)
+    }
+
     @Test("names outside the format are not written")
     func unknownNamesDropped() async throws {
         let url = temporaryURL("backup.zip")

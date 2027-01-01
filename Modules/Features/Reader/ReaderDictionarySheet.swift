@@ -46,6 +46,7 @@ struct ReaderDictionarySheet: View {
                             ReaderDictionaryLookup.presentSystemDictionary(term: term)
                         } label: {
                             Image(systemName: "character.book.closed")
+                                .accessibilityHidden(true)
                         }
                         .accessibilityLabel(localized("系統字典"))
                     }

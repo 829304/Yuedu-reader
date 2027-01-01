@@ -213,11 +213,13 @@ struct RootTabCustomizationView: View {
                 .scaledToFit()
                 .frame(width: 32, height: 32)
                 .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: tab.defaultSystemImage)
                 .font(DSFont.fixed(size: 24, weight: .regular))
                 .foregroundStyle(DSColor.textPrimary)
                 .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
         }
     }
 

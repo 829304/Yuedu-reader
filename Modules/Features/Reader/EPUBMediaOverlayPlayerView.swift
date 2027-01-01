@@ -15,6 +15,7 @@ struct EPUBMediaOverlayPlayerView: View {
                 Image(systemName: "waveform.and.person.filled")
                     .font(DSFont.fixed(size: 58))
                     .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
 
                 VStack(spacing: 6) {
                     Text(title)

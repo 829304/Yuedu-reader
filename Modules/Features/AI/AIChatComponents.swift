@@ -167,6 +167,7 @@ struct AIChatAssistantMessage: View {
                 Image(systemName: "doc.on.doc")
                     .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget, alignment: .leading)
                     .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("複製"))
             .sensoryFeedback(.success, trigger: copyCount)
@@ -370,6 +371,7 @@ struct AIChatComposer: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(DSColor.textSecondary)
                             .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget)
+                            .accessibilityHidden(true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(localized("移除選文"))
@@ -483,6 +485,7 @@ struct AIChatComposer: View {
                     isBusy || canSend ? DSColor.accent : DSColor.textDisabled
                 )
                 .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .disabled(!isBusy && !canSend)

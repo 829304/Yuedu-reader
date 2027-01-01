@@ -23,6 +23,7 @@ struct RSSFaviconView: View {
                 placeholder
             }
         }
+        .accessibilityHidden(true)
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: max(4, size * 0.18), style: .continuous))
         .task(id: faviconLoadKey) {

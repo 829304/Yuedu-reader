@@ -300,6 +300,7 @@ struct MacReaderNoteEditor: View {
                 if note.isEditable, note.mark.hasNote {
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
+                            .accessibilityHidden(true)
                     }
                     .buttonStyle(.borderless)
                     .help(localized("刪除筆記"))

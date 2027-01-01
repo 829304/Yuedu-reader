@@ -75,8 +75,11 @@ struct BookSourceImportReviewHost: View {
                         .toolbarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button(action: onCancel) { Image(systemName: "xmark") }
-                                    .accessibilityLabel(localized("取消"))
+                                Button(action: onCancel) {
+                                    Image(systemName: "xmark")
+                                        .accessibilityHidden(true)
+                                }
+                                .accessibilityLabel(localized("取消"))
                             }
                         }
                 }

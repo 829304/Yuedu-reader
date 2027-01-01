@@ -174,6 +174,7 @@ struct ReplaceRuleListView: View {
                     if !selectedRuleIDs.isEmpty { showBulkDeleteAlert = true }
                 } label: {
                     Image(systemName: "trash")
+                        .accessibilityHidden(true)
                 }
                 .tint(.red)
                 .disabled(selectedRuleIDs.isEmpty)
@@ -221,6 +222,7 @@ struct ReplaceRuleListView: View {
                 showLegacyActionChooser = true
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
         } else {
             Menu {
@@ -240,6 +242,7 @@ struct ReplaceRuleListView: View {
                 }
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
         }
     }

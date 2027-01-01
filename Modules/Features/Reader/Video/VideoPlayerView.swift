@@ -288,6 +288,7 @@ struct VideoPlayerView: View {
                 Image(systemName: "xmark")
                     .font(DSFont.toolbarIconLarge)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("關閉"))
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
@@ -313,6 +314,7 @@ struct VideoPlayerView: View {
                       ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(DSFont.toolbarIcon)
                     .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(fillsScreen ? localized("完整畫面") : localized("填滿螢幕"))
             if showsRotationControl {
@@ -325,6 +327,7 @@ struct VideoPlayerView: View {
                     Image(systemName: "list.bullet")
                         .font(DSFont.toolbarIcon)
                         .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(localized("選集"))
             }
@@ -341,6 +344,7 @@ struct VideoPlayerView: View {
             Image(systemName: toPortrait ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
                 .font(DSFont.toolbarIcon)
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(toPortrait ? localized("轉為直向") : localized("轉為橫向"))
     }
@@ -388,6 +392,7 @@ struct VideoPlayerView: View {
                 Image(systemName: "backward.end.fill")
                     .font(DSFont.title2)
                     .frame(width: DSLayout.videoCenterControlSide, height: DSLayout.videoCenterControlSide)
+                    .accessibilityHidden(true)
             }
             .disabled(!controller.hasPrevious)
             .accessibilityLabel(localized("上一集"))
@@ -396,6 +401,7 @@ struct VideoPlayerView: View {
                 Image(systemName: "forward.end.fill")
                     .font(DSFont.title2)
                     .frame(width: DSLayout.videoCenterControlSide, height: DSLayout.videoCenterControlSide)
+                    .accessibilityHidden(true)
             }
             .disabled(!controller.hasNext)
             .accessibilityLabel(localized("下一集"))
@@ -424,6 +430,7 @@ struct VideoPlayerView: View {
                 Image(systemName: playSymbol(controller.phase))
                     .font(DSFont.largeTitle)
                     .frame(width: DSLayout.videoCenterControlSide, height: DSLayout.videoCenterControlSide)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(controller.phase == .playing ? localized("暫停") : localized("播放"))
         }
@@ -515,6 +522,7 @@ struct VideoTimelineBar: View {
         } label: {
             Image(systemName: forward ? "goforward.10" : "gobackward.10")
                 .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .accessibilityHidden(true)
         }
         .disabled(range == nil)
         .accessibilityLabel(forward ? localized("快轉 10 秒") : localized("倒退 10 秒"))

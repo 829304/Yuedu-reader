@@ -743,6 +743,7 @@ struct NowPlayingPopupContent: View {
         } label: {
             Image(systemName: bar.isPlaying ? "pause.fill" : "play.fill")
                 .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized(bar.isPlaying ? "暫停" : "播放"))
         .accessibilityIdentifier("now_playing_global_play_pause")
@@ -754,6 +755,7 @@ struct NowPlayingPopupContent: View {
             NowPlayingHub.shared.nextChapter()
         } label: {
             Image(systemName: "forward.fill")
+                .accessibilityHidden(true)
         }
         .disabled(!bar.hasNextChapter)
         .accessibilityLabel(localized("下一章"))

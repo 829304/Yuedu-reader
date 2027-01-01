@@ -128,6 +128,7 @@ struct ReaderModernBookCard: View {
                 .imageScale(.small)
                 .foregroundStyle(palette.bottomAccent)
                 .frame(width: chipIconWidth)
+                .accessibilityHidden(true)
             Text(title)
                 .foregroundStyle(palette.panelText.opacity(0.62))
             Text(value)
@@ -255,10 +256,12 @@ struct ReaderModernBookCard: View {
                 .renderingMode(.original)
                 .resizable()
                 .scaledToFit()
+                .accessibilityHidden(true)
         } else {
             Image(systemName: cell.fallbackIcon)
                 .imageScale(.large)
                 .foregroundStyle(palette.bottomAccent)
+                .accessibilityHidden(true)
         }
     }
 }

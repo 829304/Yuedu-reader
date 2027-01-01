@@ -97,7 +97,7 @@ struct MacMainWindow: View {
         .environment(model.onboarding)
         .onChange(of: importDrainer.readerRequest) { _, request in
             guard let request else { return }
-            openWindow(id: MacWindowID.book, value: MacBookWindowTarget.shelfBook(request.bookID))
+            MacWindows.shared.openBook(request.bookID)
             importDrainer.didPresentReader(requestID: request.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .bookSourceRequestedSearch)) { note in

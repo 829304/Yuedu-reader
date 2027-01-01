@@ -715,6 +715,7 @@ struct BookSourceListView: View {
                 showDeleteConfirm = true
             } label: {
                 Image(systemName: "trash")
+                    .accessibilityHidden(true)
             }
             .tint(.red)
             .disabled(model.selectedIDs.isEmpty)
@@ -797,9 +798,13 @@ struct BookSourceListView: View {
                 showsMenuChooser = true
             } label: {
                 Image(systemName: "ellipsis")
+                    .accessibilityHidden(true)
             }
         } else {
-            Menu(content: content) { Image(systemName: "ellipsis") }
+            Menu(content: content) {
+                Image(systemName: "ellipsis")
+                    .accessibilityHidden(true)
+            }
         }
     }
 

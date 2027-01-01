@@ -197,6 +197,7 @@ struct SourceImportConfirmList<Source: ImportableSource, ExtraOptions: View>: Vi
             }
         } label: {
             Image(systemName: "ellipsis")
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized("匯入選項"))
     }
@@ -276,6 +277,7 @@ private struct SourceImportRow: View {
                 Button(action: onEdit) {
                     Image(systemName: "curlybraces")
                         .foregroundColor(DSColor.textSecondary)
+                        .accessibilityHidden(true)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(localized("編輯來源 JSON"))

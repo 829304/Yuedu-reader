@@ -726,6 +726,7 @@ struct RSSListView: View {
                 showLegacyAddChooser = true
             } label: {
                 Image(systemName: "plus")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("新增或匯入"))
         } else {
@@ -749,6 +750,7 @@ struct RSSListView: View {
                 showLegacyTopActionChooser = true
             } label: {
                 Image(systemName: "ellipsis")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("更多"))
         } else {
@@ -913,6 +915,7 @@ private struct RSSHomeSection<Content: View>: View {
                         .font(DSFont.fixed(size: 17, weight: .bold))
                         .foregroundStyle(DSColor.textPrimary)
                         .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 4)
                 .contentShape(Rectangle())
@@ -1035,6 +1038,7 @@ private struct RSSHomeAddMenu: View {
             .disabled(isRefreshingAll || !hasSources)
         } label: {
             Image(systemName: "plus")
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized("新增或匯入"))
     }
@@ -1101,6 +1105,7 @@ private struct RSSHomeTopMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(localized("更多"))
     }
@@ -1273,6 +1278,7 @@ private struct RSSMainFeedSectionHeader: View {
             Image(systemName: "chevron.down")
                 .font(DSFont.fixed(size: 11, weight: .semibold))
                 .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                .accessibilityHidden(true)
 
             Text(title)
                 .font(DSFont.footnote.weight(.semibold))
@@ -1308,6 +1314,7 @@ private struct RSSMainFeedFolderRow: View {
                 .font(DSFont.fixed(size: 20, weight: .semibold))
                 .foregroundStyle(DSColor.accent)
                 .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
 
             Text(title)
                 .font(DSFont.body)
@@ -1327,6 +1334,7 @@ private struct RSSMainFeedFolderRow: View {
                 .foregroundStyle(DSColor.textSecondary)
                 .rotationEffect(.degrees(isExpanded ? 0 : -90))
                 .frame(width: 16)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 24)
         .frame(minHeight: 56)
@@ -1376,6 +1384,7 @@ private struct RSSMainFeedRow: View {
                 .font(DSFont.fixed(size: 24, weight: .regular))
                 .foregroundStyle(tint)
                 .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
         }
     }
 }

@@ -243,6 +243,7 @@ private struct MacPageControl: View {
         let title = localized(step > 0 ? "下一章" : "上一章")
         return Button { book.openChapter(by: step) } label: {
             Image(systemName: toTheRight ? "forward.end" : "backward.end")
+                .accessibilityHidden(true)
         }
         .help(title)
         .accessibilityLabel(title)

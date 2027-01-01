@@ -433,6 +433,7 @@ struct ReaderSettingsView: View {
                     requestStyleImporter(.readerFont)
                 } label: {
                     Image(systemName: "plus")
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(localized("匯入字體..."))
             }

@@ -226,7 +226,9 @@ struct ContentView: View {
                         ToolbarItem(placement: .topBarLeading) {
                             Button { sourceSearchRequest = nil } label: {
                                 Image(systemName: "xmark")
+                                    .accessibilityHidden(true)
                             }
+                            .accessibilityLabel(localized("關閉"))
                             .accessibilityIdentifier("sourceSearch.close")
                         }
                     }
@@ -551,6 +553,7 @@ struct NowPlayingMiniPlayer: View {
                     .frame(width: 48, height: 48)
                     .background(.thinMaterial, in: Circle())
                     .overlay(Circle().stroke(Color.secondary.opacity(0.35), lineWidth: 2))
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized(hub.playbackState == .playing ? "暫停" : "播放"))
             .accessibilityIdentifier("now_playing_reader_play_pause")
@@ -564,6 +567,7 @@ struct NowPlayingMiniPlayer: View {
                     .font(DSFont.fixed(size: 17, weight: .semibold))
                     .foregroundStyle(DSColor.textSecondary)
                     .frame(width: trailingButtonWidth, height: 48)
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("停止播放"))
             .accessibilityIdentifier("now_playing_reader_stop")

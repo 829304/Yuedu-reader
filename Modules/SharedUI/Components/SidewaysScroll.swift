@@ -51,6 +51,7 @@ private struct MacSidewaysScroll: ViewModifier {
                 .frame(width: DSLayout.macSidewaysButtonSize, height: DSLayout.macSidewaysButtonSize)
                 .background(.regularMaterial, in: Circle())
                 .contentShape(Circle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
         .shadow(color: DSColor.shadow, radius: DSSpacing.xs)

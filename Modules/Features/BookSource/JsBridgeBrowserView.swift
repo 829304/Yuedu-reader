@@ -243,6 +243,7 @@ struct JsBridgeBrowserView: View {
                 Image(systemName: "wifi.exclamationmark")
                     .font(DSFont.largeTitle)
                     .foregroundStyle(DSColor.textSecondary)
+                    .accessibilityHidden(true)
                 Text(localized("載入失敗"))
                     .font(DSFont.headline)
                     .foregroundStyle(DSColor.textPrimary)

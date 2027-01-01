@@ -74,6 +74,7 @@ struct ReadingStatsView: View {
                             Image(systemName: "xmark")
                                 .font(DSFont.fixed(size: 15, weight: .semibold))
                                 .foregroundColor(DSColor.textSecondary)
+                                .accessibilityHidden(true)
                         }
                         .accessibilityLabel(localized("關閉"))
                     }
@@ -126,6 +127,7 @@ struct ReadingStatsView: View {
                 Image(systemName: icon)
                     .foregroundColor(DSColor.accent)
                     .font(DSFont.caption)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(DSFont.caption)
                     .foregroundColor(DSColor.textSecondary)
@@ -133,8 +135,7 @@ struct ReadingStatsView: View {
             Text(value)
                 .font(DSFont.headline)
                 .foregroundColor(DSColor.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DSSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)

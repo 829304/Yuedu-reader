@@ -264,6 +264,7 @@ struct CommentCardStyleEditorView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(action: save) {
                     Image(systemName: "checkmark")
+                        .accessibilityHidden(true)
                 }
                 .disabled(svg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel(localized("儲存"))

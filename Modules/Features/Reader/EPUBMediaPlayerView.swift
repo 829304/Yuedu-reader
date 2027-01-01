@@ -49,7 +49,7 @@ struct EPUBMediaPlayerView: View {
 
     private var videoBody: some View {
         ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
+            DSColor.videoPlayerBackground.ignoresSafeArea()
             if let player {
                 VideoPlayer(player: player)
                     .ignoresSafeArea()
@@ -67,6 +67,7 @@ struct EPUBMediaPlayerView: View {
                 Image(systemName: "waveform.circle.fill")
                     .font(DSFont.fixed(size: 72))
                     .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
                 Text(displayTitle)
                     .font(DSFont.headline)
                     .multilineTextAlignment(.center)
@@ -79,7 +80,7 @@ struct EPUBMediaPlayerView: View {
                 if let errorMessage {
                     Text(errorMessage)
                         .font(DSFont.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(DSColor.destructive)
                         .multilineTextAlignment(.center)
                 }
                 Button {
@@ -114,15 +115,16 @@ struct EPUBMediaPlayerView: View {
             if let errorMessage {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(DSFont.fixed(size: 34))
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(DSColor.warning)
+                    .accessibilityHidden(true)
                 Text(errorMessage)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DSColor.textOnFixedFill)
                     .multilineTextAlignment(.center)
             } else {
                 ProgressView()
-                    .tint(.white)
+                    .tint(DSColor.textOnFixedFill)
                 Text(localized("載入中..."))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DSColor.textOnFixedFill)
             }
         }
         .padding()
@@ -132,11 +134,14 @@ struct EPUBMediaPlayerView: View {
         Button { dismiss() } label: {
             Image(systemName: "xmark")
                 .font(DSFont.fixed(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DSColor.textOnFixedFill)
+                .accessibilityHidden(true)
                 .frame(width: 34, height: 34)
-                .background(Color.black.opacity(0.55))
-                .clipShape(Circle())
+                .background(DSColor.videoControlScrim, in: Circle())
+                .frame(width: DSLayout.minimumTapTarget, height: DSLayout.minimumTapTarget)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel(localized("關閉"))
     }
 
     private var displayTitle: String {
@@ -318,4 +323,8 @@ enum EPUBMediaURLResolver {
         try response.data.write(to: dest, options: .atomic)
         return dest
     }
+}
+
+#Preview("EPUB Media Player") {
+    EPUBMediaPlayerView(media: EPUBMediaAttachment(kind: .video, sourceHref: ""))
 }

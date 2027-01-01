@@ -142,6 +142,46 @@ struct RemoteLibraryConnectionTests {
         #expect(BookCoverLoader.cacheKey(for: url, session: first.httpClient(for: updated).session) != firstKey)
     }
 
+    @Test("a local backup restores OPDS catalogs and rejects malformed catalog data")
+    @MainActor func localBackupRestoresOPDSCatalogs() async throws {
+        let sourceDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let targetDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: sourceDirectory)
+            try? FileManager.default.removeItem(at: targetDirectory)
+        }
+        let source = OPDSCatalogStore(storageDirectory: sourceDirectory, importLegacyWebDAV: false)
+        let connection = source.add(
+            name: "Catalog", url: "https://example.com/opds", username: "reader", password: "secret"
+        )
+        defer { source.remove(connection) }
+        let backup = try Data(contentsOf: sourceDirectory.appendingPathComponent("opds_catalogs.json"))
+
+        let target = OPDSCatalogStore(storageDirectory: targetDirectory, importLegacyWebDAV: false)
+        let old = target.add(name: "Old", url: "https://old.example/opds", username: nil, password: nil)
+        await #expect(throws: DecodingError.self) {
+            try await BackupPayload.apply(
+                [BackupPayload.FileName.opdsCatalogs: Data("not json".utf8)],
+                bookStore: nil,
+                opdsCatalogs: target
+            )
+        }
+        #expect(target.connections.map(\.id) == [old.id])
+
+        try await BackupPayload.apply(
+            [BackupPayload.FileName.opdsCatalogs: backup],
+            bookStore: nil,
+            opdsCatalogs: target
+        )
+        #expect(target.connections.map(\.id) == [connection.id])
+        #expect(target.connection(id: connection.id)?.name == "Catalog")
+        #expect(target.connection(id: connection.id)?.username == "reader")
+        #expect(target.password(for: connection) == "secret")
+
+        let reopened = OPDSCatalogStore(storageDirectory: targetDirectory, importLegacyWebDAV: false)
+        #expect(reopened.connections.map(\.id) == [connection.id])
+    }
+
     @Test("legacy OPDS usernames migrate into Keychain without losing login")
     @MainActor func legacyUsernameMigration() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -206,6 +206,7 @@ struct ReaderBookSearchView: View {
         ToolbarItem(placement: .topBarLeading) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("關閉"))
         }
@@ -220,6 +221,7 @@ struct ReaderBookSearchView: View {
                 }
             } label: {
                 Image(systemName: "line.3.horizontal.decrease.circle")
+                    .accessibilityHidden(true)
             }
             .accessibilityLabel(localized("搜尋選項"))
         }

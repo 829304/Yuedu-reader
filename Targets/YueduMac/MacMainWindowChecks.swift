@@ -59,6 +59,7 @@ enum MacMainWindowChecks {
             }
         }
         let open = { (book: ReadingBook) in
+            library.updateLastOpened(bookId: book.id)
             openWindow(id: MacWindowID.book, value: MacBookWindowTarget.shelfBook(book.id))
         }
         if let path = defaults.string(forKey: "mac-import-book") {
@@ -118,7 +119,10 @@ enum MacMainWindowChecks {
             case "online", "shelve":
                 do {
                     let book = try await shelveOnlineBook(named: value, in: library)
-                    if parts[0] == "online" { openWindow(id: MacWindowID.book, value: MacBookWindowTarget.shelfBook(book)) }
+                    if parts[0] == "online" {
+                        library.updateLastOpened(bookId: book)
+                        openWindow(id: MacWindowID.book, value: MacBookWindowTarget.shelfBook(book))
+                    }
                 } catch {
                     AppLogger.error("[MacCheck] online book could not be opened", error: error)
                 }

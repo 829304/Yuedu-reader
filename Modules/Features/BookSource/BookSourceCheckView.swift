@@ -81,6 +81,7 @@ struct BookSourceCheckView: View {
                             checker.cancel()
                         } label: {
                             Image(systemName: "stop.fill")
+                                .accessibilityHidden(true)
                         }
                         .accessibilityLabel(localized("停止"))
                     } else if !checker.items.isEmpty {
@@ -89,6 +90,7 @@ struct BookSourceCheckView: View {
                             Task { await checker.runAll() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
+                                .accessibilityHidden(true)
                         }
                         .accessibilityLabel(localized("重新驗證"))
                     }
@@ -296,14 +298,17 @@ private struct BookSourceCheckResultRow: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundColor(DSColor.success)
                 .font(DSFont.subheadline)
+                .accessibilityHidden(true)
         } else if item.health == .contentError {
             Image(systemName: "doc.text.fill")
                 .foregroundColor(DSColor.warning)
                 .font(DSFont.subheadline)
+                .accessibilityHidden(true)
         } else {
             Image(systemName: "antenna.radiowaves.left.and.right")
                 .foregroundColor(DSColor.warning)
                 .font(DSFont.subheadline)
+                .accessibilityHidden(true)
         }
     }
 
