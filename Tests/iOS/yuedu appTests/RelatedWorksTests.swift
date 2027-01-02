@@ -260,18 +260,9 @@ struct RelatedRowTests {
             if index < 20 { book.lastOpenedDate = Date(timeIntervalSinceReferenceDate: Double(1_000 - index)) }
             store.saveReadingBook(book)
         }
+        store.waitForQueuedWrites()
 
         let clock = ContinuousClock()
-        var longestGap = Duration.zero
-        let ticking = Task { @MainActor in
-            var last = clock.now
-            while !Task.isCancelled {
-                await Task.yield()
-                let now = clock.now
-                longestGap = max(longestGap, now - last)
-                last = now
-            }
-        }
         let provider = ShelfProvider(store: store, webDAVRoots: { [connection.id: URL(string: connection.url)!] })
         var start = clock.now
         let cold = await provider.related(limit: HomeRow.limit)
@@ -279,6 +270,7 @@ struct RelatedRowTests {
         start = clock.now
         let warm = await provider.related(limit: HomeRow.limit)
         let warmTime = clock.now - start
+        let mainActorWork = provider.relatedMainActorWorkForTesting
         let index = await store.workIndex.current()
         let opened = store.books.filter { $0.lastOpenedDate != nil }.sorted { $0.lastOpenedDate! > $1.lastOpenedDate! }
         let continueReading = Set(opened.map { SourceItemKey.copy($0.id) })
@@ -287,11 +279,10 @@ struct RelatedRowTests {
         let pickTime = clock.measure {
             _ = RelatedWorks.pick(in: index, seed: seed, continueReading: continueReading, shown: shown, limit: HomeRow.limit)
         }
-        ticking.cancel()
-        print("⏱ home.related files=20000 copies=300 cold=\(coldTime) warm=\(warmTime) pick=\(pickTime) "
-            + "works=\(index.works.count) mainActorLongestGap=\(longestGap)")
+        print("⏱ home.related files=20000 copies=300 cold=\(coldTime) warm=\(warmTime) "
+            + "works=\(index.works.count) mainActorWork=\(mainActorWork) pick=\(pickTime)")
         #expect(cold.count == HomeRow.limit)
         #expect(warm.count == HomeRow.limit)
-        #expect(longestGap < .milliseconds(100))
+        #expect(mainActorWork < .milliseconds(20))
     }
 }

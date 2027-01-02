@@ -22,26 +22,50 @@ enum RelatedWorks {
     static func pick(in index: WorkIndex, seed: SourceItemKey, continueReading: Set<SourceItemKey>,
                      shown: Set<SourceItemKey>, limit: Int) -> [SourceItemKey] {
         guard limit > 0 else { return [] }
-        var entryAt: [SourceItemKey: Int] = [:]
-        var bySeries: [String: [Int]] = [:]
-        var byAuthor: [String: [Int]] = [:]
-        for (position, entry) in index.entries.enumerated() {
-            entryAt[entry.nodeKey] = position
-            guard shown.contains(entry.nodeKey) else { continue }
-            if let series = entry.seriesKey { bySeries[series, default: []].append(position) }
-            for author in Set(entry.authorKeys) { byAuthor[author, default: []].append(position) }
-        }
-        var workOf: [SourceItemKey: Int] = [:]
-        for (position, work) in index.works.enumerated() {
-            for member in work.members { workOf[member] = position }
-        }
-
         let excluded = continueReading.union([seed])
-        let seedEntry = entryAt[seed].map { index.entries[$0] }
+
+        let seedPosition = entryPosition(of: seed, in: index.entries)
+        let seedEntry = seedPosition.map { index.entries[$0] }
         // The file the seed was downloaded from is the book being read, not a related one.
         let seedSource = seedEntry?.record.key
-        // 繼續閱讀's other copies are left out as whole works, as the seed is.
-        let excludedWorks = Set(excluded.compactMap { workOf[$0] })
+
+        // Only the seed's own series and authors matter; indexing every series and author in a
+        // 20,000-file index made this scan the cost of the row.
+        let seedSeries = seedEntry?.seriesKey
+        let seedAuthors = Set(seedEntry?.authorKeys ?? [])
+        var bySeries: [Int] = []
+        var byAuthor: [String: [Int]] = [:]
+        var candidateKeys: Set<SourceItemKey> = []
+        if seedEntry != nil {
+            for (position, entry) in index.entries.enumerated() where shown.contains(entry.nodeKey) {
+                if let seedSeries, entry.seriesKey == seedSeries {
+                    bySeries.append(position)
+                    candidateKeys.insert(entry.nodeKey)
+                }
+                if !seedAuthors.isEmpty {
+                    var matched: [String] = []
+                    for author in entry.authorKeys where seedAuthors.contains(author) {
+                        if !matched.contains(author) { matched.append(author) }
+                    }
+                    guard !matched.isEmpty else { continue }
+                    candidateKeys.insert(entry.nodeKey)
+                    for author in matched { byAuthor[author, default: []].append(position) }
+                }
+            }
+        }
+
+        // Scan the works once for the seed, the excluded works and the works of the few
+        // candidate entries, instead of indexing every work member in the whole library.
+        var seedWork: Int?
+        var excludedWorks: Set<Int> = []
+        var workOfCandidate: [SourceItemKey: Int] = [:]
+        for (position, work) in index.works.enumerated() {
+            for member in work.members {
+                if member == seed, seedWork == nil { seedWork = position }
+                if excluded.contains(member) { excludedWorks.insert(position) }
+                if candidateKeys.contains(member) { workOfCandidate[member] = position }
+            }
+        }
 
         var picked: [SourceItemKey] = []
         var pickedNodes: Set<SourceItemKey> = []
@@ -53,10 +77,11 @@ enum RelatedWorks {
         }
 
         // 1. The seed's work, from elsewhere.
-        if let work = workOf[seed] {
-            for member in index.works[work].members.sorted(by: { $0.sortKey < $1.sortKey })
+        if let seedWork {
+            for member in index.works[seedWork].members.sorted(by: { $0.sortKey < $1.sortKey })
             where !excluded.contains(member) && shown.contains(member) {
-                guard let at = entryAt[member], index.entries[at].record.key != seedSource else { continue }
+                guard let at = entryPosition(of: member, in: index.entries),
+                      index.entries[at].record.key != seedSource else { continue }
                 if !add(member) { return picked }
             }
         }
@@ -67,7 +92,8 @@ enum RelatedWorks {
             var order: [Int] = []
             for position in candidates {
                 let entry = index.entries[position]
-                guard let work = workOf[entry.nodeKey], !excludedWorks.contains(work), !pickedWorks.contains(work) else { continue }
+                guard let work = workOfCandidate[entry.nodeKey],
+                      !excludedWorks.contains(work), !pickedWorks.contains(work) else { continue }
                 if let current = choice[work] {
                     // A shelf copy stands for its work before an indexed file does.
                     if index.entries[current].record.copyID == nil, entry.record.copyID != nil { choice[work] = position }
@@ -83,13 +109,30 @@ enum RelatedWorks {
             return true
         }
         guard let seedEntry else { return picked }
-        if let series = seedEntry.seriesKey, let candidates = bySeries[series] {
-            if !addWorks(of: candidates.sorted { index.entries[$0].titleKey < index.entries[$1].titleKey }) { return picked }
+        if let seedSeries, seedEntry.seriesKey == seedSeries, !bySeries.isEmpty {
+            if !addWorks(of: bySeries.sorted { index.entries[$0].titleKey < index.entries[$1].titleKey }) { return picked }
         }
         for author in seedEntry.authorKeys {
             guard let candidates = byAuthor[author] else { continue }
             if !addWorks(of: candidates.sorted { index.entries[$0].titleKey < index.entries[$1].titleKey }) { return picked }
         }
         return picked
+    }
+
+    /// The position of `key` in `entries`, which `WorkIndex` keeps sorted by node key.
+    private static func entryPosition(of key: SourceItemKey, in entries: [WorkIndexEntry]) -> Int? {
+        let target = key.sortKey
+        var low = 0
+        var high = entries.count
+        while low < high {
+            let middle = (low + high) / 2
+            if entries[middle].nodeKey.sortKey < target {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        guard low < entries.count, entries[low].nodeKey == key else { return nil }
+        return low
     }
 }

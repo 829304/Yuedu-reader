@@ -98,6 +98,10 @@ final class RemoteRecordStore: @unchecked Sendable {
     /// Connections removed this launch. A crawl's last save can arrive after the removal and
     /// must not bring the file back.
     private var retired: Set<String> = []
+    /// Decoded states on the store's queue, so the work index and the row that reads it do not
+    /// decode a 20,000-file connection again on every refresh in this launch. Every write and
+    /// removal comes through the store and updates this cache on the same queue.
+    private var cachedStates: [String: WebDAVIndexState] = [:]
     private var revisionValue: UInt64 = 0
 
     init(directory: URL) {
@@ -115,7 +119,12 @@ final class RemoteRecordStore: @unchecked Sendable {
     var revision: UInt64 { lock.withLock { revisionValue } }
 
     func state(connectionID: String) -> WebDAVIndexState? {
-        queue.sync { read(fileURL(connectionID), connectionID: connectionID) }
+        queue.sync {
+            if let cached = cachedStates[connectionID] { return cached }
+            guard let state = read(fileURL(connectionID), connectionID: connectionID) else { return nil }
+            cachedStates[connectionID] = state
+            return state
+        }
     }
 
     func save(_ state: WebDAVIndexState) {
@@ -132,6 +141,7 @@ final class RemoteRecordStore: @unchecked Sendable {
                 let data = try encoder.encode(state)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try data.write(to: fileURL(state.connectionID), options: .atomic)
+                cachedStates[state.connectionID] = state
             } catch {
                 AppLogger.cache("⟐ WebDAV index could not be saved", error: error, context: ["connection": state.connectionID])
             }
@@ -145,6 +155,7 @@ final class RemoteRecordStore: @unchecked Sendable {
             retired.insert(connectionID)
         }
         queue.async { [self] in
+            cachedStates.removeValue(forKey: connectionID)
             let url = fileURL(connectionID)
             guard FileManager.default.fileExists(atPath: url.path) else { return }
             do { try FileManager.default.removeItem(at: url) }
@@ -182,7 +193,13 @@ final class RemoteRecordStore: @unchecked Sendable {
             }
             return urls.filter { $0.pathExtension == "json" }
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                .flatMap { read($0, connectionID: $0.deletingPathExtension().lastPathComponent)?.visibleFiles ?? [] }
+                .flatMap { url -> [IndexedFile] in
+                    let id = url.deletingPathExtension().lastPathComponent
+                    if let cached = cachedStates[id] { return cached.visibleFiles }
+                    guard let state = read(url, connectionID: id) else { return [] }
+                    cachedStates[id] = state
+                    return state.visibleFiles
+                }
         }
     }
 

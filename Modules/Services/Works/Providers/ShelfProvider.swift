@@ -16,6 +16,13 @@ final class ShelfProvider: CollectionBrowsing {
     /// The order the 書架 tab sorts by, which 探索's 書架 section follows.
     private let sortOrder: @MainActor () -> BookSortOrder
 
+    #if DEBUG
+    /// Synchronous main-actor work `related` did after the index was ready and around its
+    /// detached pick. The scale test checks this directly; a wall-clock ticker also sees
+    /// unrelated app-launch work.
+    private(set) var relatedMainActorWorkForTesting: Duration = .zero
+    #endif
+
     init(store: BookStore, webDAVRoots: @escaping @MainActor () -> [String: URL] = ShelfProvider.liveWebDAVRoots,
          candidates: ForYouCandidateStore = .shared, sources: @escaping @MainActor () -> [BookSource] = { BookSourceStore.shared.sources },
          sortOrder: @escaping @MainActor () -> BookSortOrder = { BookSortOrder.saved() }) {
@@ -140,15 +147,30 @@ final class ShelfProvider: CollectionBrowsing {
         guard let seed = opened.first.map({ SourceItemKey.copy($0.id) }) else { return [] }
         let started = SourcePerfTrace.now
         let index = await store.workIndex.current()
+        #if DEBUG
+        let mainClock = ContinuousClock()
+        let beforePreparation = mainClock.now
+        #endif
         let files = store.workIndex.indexedFiles
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let shelf = Dictionary(store.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let continueReading = Set(opened.map { SourceItemKey.copy($0.id) })
+        #if DEBUG
+        var mainWork = beforePreparation.duration(to: mainClock.now)
+        #endif
         let picked = await Task.detached(priority: .userInitiated) {
-            RelatedWorks.pick(in: index, seed: seed, continueReading: continueReading, shown: shown, limit: limit)
+            let shown = shelfKeys.union(files.keys)
+            return RelatedWorks.pick(in: index, seed: seed, continueReading: continueReading, shown: shown, limit: limit)
         }.value
+        #if DEBUG
+        let beforeEntries = mainClock.now
+        #endif
         let entries = entries(for: picked, shelf: shelf, files: files)
+        #if DEBUG
+        mainWork += beforeEntries.duration(to: mainClock.now)
+        relatedMainActorWorkForTesting = max(relatedMainActorWorkForTesting, mainWork)
+        #endif
         SourcePerfTrace.record("home.related", "continueReading=\(opened.count) works=\(index.works.count) shown=\(entries.count)",
                                since: started, thresholdMs: 0)
         return entries
@@ -165,10 +187,11 @@ final class ShelfProvider: CollectionBrowsing {
         let files = store.workIndex.indexedFiles
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let shelf = Dictionary(store.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let excluding = Set(versions.map(\.nodeKey))
         let pageNodes = versions.map(\.nodeKey)
         let picked = await Task.detached(priority: .userInitiated) {
+            let shown = shelfKeys.union(files.keys)
             // 同系列 shows the page's series; this row leaves it out.
             let series = SeriesWorks.placement(of: pageNodes, in: index, workOf: index.workPositions())?.placement.key
             return RelatedWorks.byAuthors(in: index, authorKeys: authorKeys, excluding: excluding, shown: shown,
@@ -202,10 +225,11 @@ final class ShelfProvider: CollectionBrowsing {
         let files = store.workIndex.indexedFiles
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let shelf = Dictionary(store.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let excluding = Set(versions.map(\.nodeKey))
         let picked = await Task.detached(priority: .userInitiated) {
-            RelatedWorks.byGenre(in: index, genreKey: key, excluding: excluding, shown: shown, limit: limit)
+            let shown = shelfKeys.union(files.keys)
+            return RelatedWorks.byGenre(in: index, genreKey: key, excluding: excluding, shown: shown, limit: limit)
         }.value
         let entries = entries(for: picked, shelf: shelf, files: files)
         SourcePerfTrace.record("works.detail.genre.shelf", "shown=\(entries.count)", since: started, thresholdMs: 0)
@@ -222,9 +246,10 @@ final class ShelfProvider: CollectionBrowsing {
         let files = store.workIndex.indexedFiles
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let shelf = Dictionary(store.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let picked = await Task.detached(priority: .userInitiated) {
-            RelatedWorks.byAuthorKinds(in: index, authorKeys: [key], shown: shown, limit: limit)
+            let shown = shelfKeys.union(files.keys)
+            return RelatedWorks.byAuthorKinds(in: index, authorKeys: [key], shown: shown, limit: limit)
         }.value
         let found = AuthorShelf(books: entries(for: picked.books, shelf: shelf, files: files),
                                 audiobooks: entries(for: picked.audiobooks, shelf: shelf, files: files))
@@ -247,10 +272,11 @@ final class ShelfProvider: CollectionBrowsing {
         let files = store.workIndex.indexedFiles
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let shelf = Dictionary(store.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let pageNodes = versions.map(\.nodeKey)
         let metadata = store.importedMetadata
         let found = await Task.detached(priority: .userInitiated) { () -> (name: String, number: Double?, volumes: [SeriesWorks.Volume])? in
+            let shown = shelfKeys.union(files.keys)
             let workOf = index.workPositions()
             guard let (entry, placement) = SeriesWorks.placement(of: pageNodes, in: index, workOf: workOf) else { return nil }
             let values: [MetadataValue]
@@ -290,13 +316,14 @@ final class ShelfProvider: CollectionBrowsing {
         // Read after the refresh, so a copy removed meanwhile is not offered.
         let books = store.books
         let shelf = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shown = Set(shelf.keys.map(SourceItemKey.copy)).union(files.keys)
+        let shelfKeys = Set(shelf.keys.map(SourceItemKey.copy))
         let seeds = opened.map { SourceItemKey.copy($0.id) }
         let continueReading = Set(books.filter(\.isInContinueReading).map { SourceItemKey.copy($0.id) })
         let finished = Set(books.filter(\.isReadToEnd).map { SourceItemKey.copy($0.id) })
         let picked = await Task.detached(priority: .userInitiated) {
-            NextInSeries.pick(in: index, seeds: seeds, continueReading: continueReading, finished: finished,
-                              shown: shown, limit: limit)
+            let shown = shelfKeys.union(files.keys)
+            return NextInSeries.pick(in: index, seeds: seeds, continueReading: continueReading, finished: finished,
+                                     shown: shown, limit: limit)
         }.value
         let entries = entries(for: picked, shelf: shelf, files: files)
         SourcePerfTrace.record("home.nextInSeries", "seeds=\(seeds.count) works=\(index.works.count) shown=\(entries.count)",

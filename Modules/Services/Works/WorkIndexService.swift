@@ -28,8 +28,15 @@ final class WorkIndexService {
 
     private(set) var index: WorkIndex?
     private var file: WorkIndexFile?
+    /// The remote-record revision whose files `file`'s `remoteInputs` came from, so a refresh
+    /// with no new crawl reads no connection file again.
+    private var remoteRevisionApplied: UInt64?
     private var loaded = false
     private var writesBlocked = false
+    /// The indexed WebDAV files the current index was built from, by key; empty before the
+    /// first refresh. Built with the index off the main actor and read from memory here, so
+    /// turning index entries into items never rebuilds this dictionary or reads a file again.
+    private(set) var indexedFiles: [SourceItemKey: IndexedFile] = [:]
 
     private let waitForSources: @MainActor () async -> Bool
     private(set) var sourcesRead = false
@@ -117,17 +124,33 @@ final class WorkIndexService {
         let sidecars = store.importedMetadata
         let fileURL = fileURL
         let needsLoad = !loaded
+        let needsIndexedFiles = needsLoad || indexedFiles.isEmpty
         let previous = file
+        let reuseRemoteInputs = remoteRevisionApplied == remoteRevision && previous != nil
 
         let result = await Task.detached(priority: .utility) {
             let load = needsLoad ? Self.load(fileURL) : .unchanged
             var base = previous
             if case .loaded(let file) = load { base = file }
-            let computed = Self.compute(records: records, remoteFiles: remoteRecords.allVisibleFiles(),
-                                        decisions: decisions, previous: base, sidecars: sidecars)
-            return (load, base, computed)
+            let remoteFiles: [IndexedFile]
+            if reuseRemoteInputs, let previous {
+                remoteFiles = previous.remoteInputs
+            } else {
+                remoteFiles = remoteRecords.allVisibleFiles()
+            }
+            let computed = Self.compute(records: records, remoteFiles: remoteFiles,
+                                        decisions: decisions, previous: base, sidecars: sidecars,
+                                        remoteFilesUnchanged: reuseRemoteInputs)
+            let indexed: [SourceItemKey: IndexedFile]?
+            if needsIndexedFiles || computed.changed {
+                indexed = Dictionary(computed.file.remoteInputs.map { ($0.record.key, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+            } else {
+                indexed = nil
+            }
+            return (load, base, computed, indexed)
         }.value
-        let (load, base, computed) = result
+        let (load, base, computed, computedIndexedFiles) = result
 
         if needsLoad {
             loaded = true
@@ -144,15 +167,10 @@ final class WorkIndexService {
         }
         file = computed.file
         index = computed.file.index
+        if let computedIndexedFiles { indexedFiles = computedIndexedFiles }
+        remoteRevisionApplied = remoteRevision
         if computed.changed { save(computed.file) }
         return true
-    }
-
-    /// The indexed WebDAV files the current index was built from, by key; empty before the
-    /// first refresh. Read from memory, so a caller turning index entries into items reads no
-    /// connection's file again.
-    var indexedFiles: [SourceItemKey: IndexedFile] {
-        Dictionary((file?.remoteInputs ?? []).map { ($0.record.key, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The current index's entries for `keys`, by node key; empty before the first refresh.
@@ -238,18 +256,31 @@ final class WorkIndexService {
         remoteFiles: [IndexedFile] = [],
         decisions: [WorkDecision],
         previous: WorkIndexFile?,
-        sidecars: ImportedMetadataStore
+        sidecars: ImportedMetadataStore,
+        remoteFilesUnchanged: Bool = false
     ) -> Computed {
+        let stamps = sidecars.stamps()
+        var inputs: [WorkIndexFile.Input] = []
+        inputs.reserveCapacity(records.count)
+        for record in records {
+            guard let copyID = record.copyID else { continue }
+            inputs.append(WorkIndexFile.Input(record: record, sidecar: stamps[copyID]))
+        }
+        inputs.sort { $0.record.copyID?.uuidString ?? "" < $1.record.copyID?.uuidString ?? "" }
+
+        // The usual repeat: same copies, same sidecars, same decisions and no new WebDAV
+        // crawl. Return before building any lookup table over the remote index.
+        if let previous, remoteFilesUnchanged, inputs == previous.inputs, decisions == previous.decisions {
+            return Computed(file: previous, changed: false)
+        }
+
         let previousInputs = Dictionary((previous?.inputs ?? []).map { ($0.record.copyID, $0) }, uniquingKeysWith: { first, _ in first })
         let previousEntries = Dictionary((previous?.index.entries ?? []).map { ($0.nodeKey, $0) }, uniquingKeysWith: { first, _ in first })
-        var inputs: [WorkIndexFile.Input] = []
         var entries: [WorkIndexEntry] = []
         var reread = 0
-        let stamps = sidecars.stamps()
         for record in records {
             guard let copyID = record.copyID else { continue }
             let stamp = stamps[copyID]
-            inputs.append(WorkIndexFile.Input(record: record, sidecar: stamp))
             if let old = previousInputs[copyID], old.record == record, old.sidecar == stamp,
                let entry = previousEntries[record.copyKey ?? record.key] {
                 entries.append(entry)
@@ -258,35 +289,39 @@ final class WorkIndexService {
                 entries.append(entry(for: record, sidecar: stamp == nil ? nil : sidecars.read(copyID: copyID)))
             }
         }
-        inputs.sort { $0.record.copyID?.uuidString ?? "" < $1.record.copyID?.uuidString ?? "" }
 
         // Records WebDAV indexing found (2d), keyed by their source item. One whose file is
         // unchanged (ETag, date, size) keeps its entry, folded keys included. A record and the
         // shelf copy of the same file join by `sameSourceItem`.
-        let previousRemote = Dictionary((previous?.remoteInputs ?? []).map { ($0.record.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let remoteInputs = remoteFiles.sorted { $0.record.key.sortKey < $1.record.key.sortKey }
-        for file in remoteInputs {
-            if previousRemote[file.record.key] == file, let entry = previousEntries[file.record.key] {
-                entries.append(entry)
-            } else {
-                reread += 1
-                // What 2e read from the package: its identifiers merge works at A-level.
-                let language = (file.values ?? []).lazy.filter { $0.field == .language }.compactMap { value -> LanguageTag? in
-                    switch value.value {
-                    case .text(let text): LanguageTag(text)
-                    case .texts(let texts): texts.lazy.compactMap(LanguageTag.init).first
-                    case .number, .date: nil
-                    }
-                }.first
-                let series = series(in: file.values ?? [], for: file.record)
-                entries.append(WorkIndexEntry(record: file.record, extraIdentifiers: file.identifiers ?? [],
-                                              language: language ?? LanguageTag(file.record.language),
-                                              series: series?.name, seriesIndex: series?.number,
-                                              tags: tags(in: file.values ?? [], for: file.record)))
+        let remoteInputs: [IndexedFile]
+        if remoteFilesUnchanged, let previous {
+            // The same remote snapshot as last time: keep every remote entry as it is,
+            // without sorting, comparing or folding 20,000 files again.
+            remoteInputs = previous.remoteInputs
+            for file in remoteInputs {
+                if let entry = previousEntries[file.record.key] {
+                    entries.append(entry)
+                } else {
+                    reread += 1
+                    entries.append(remoteEntry(for: file))
+                }
+            }
+        } else {
+            let previousRemote = Dictionary((previous?.remoteInputs ?? []).map { ($0.record.key, $0) },
+                                            uniquingKeysWith: { first, _ in first })
+            remoteInputs = remoteFiles.sorted { $0.record.key.sortKey < $1.record.key.sortKey }
+            for file in remoteInputs {
+                if previousRemote[file.record.key] == file, let entry = previousEntries[file.record.key] {
+                    entries.append(entry)
+                } else {
+                    reread += 1
+                    entries.append(remoteEntry(for: file))
+                }
             }
         }
 
-        if let previous, reread == 0, inputs == previous.inputs, remoteInputs == previous.remoteInputs, decisions == previous.decisions {
+        if let previous, reread == 0, inputs == previous.inputs,
+           remoteInputs == previous.remoteInputs, decisions == previous.decisions {
             return Computed(file: previous, changed: false)
         }
         let index = SourcePerfTrace.span("works.index.build", "entries=\(entries.count) reread=\(reread)", thresholdMs: 1) {
@@ -297,6 +332,22 @@ final class WorkIndexService {
                                 decisions: decisions, index: index),
             changed: true
         )
+    }
+
+    /// What 2e read from the package: its identifiers merge works at A-level.
+    nonisolated private static func remoteEntry(for file: IndexedFile) -> WorkIndexEntry {
+        let language = (file.values ?? []).lazy.filter { $0.field == .language }.compactMap { value -> LanguageTag? in
+            switch value.value {
+            case .text(let text): LanguageTag(text)
+            case .texts(let texts): texts.lazy.compactMap(LanguageTag.init).first
+            case .number, .date: nil
+            }
+        }.first
+        let series = series(in: file.values ?? [], for: file.record)
+        return WorkIndexEntry(record: file.record, extraIdentifiers: file.identifiers ?? [],
+                              language: language ?? LanguageTag(file.record.language),
+                              series: series?.name, seriesIndex: series?.number,
+                              tags: tags(in: file.values ?? [], for: file.record))
     }
 
     /// A copy's entry: its record, plus the identifiers and language its sidecar holds.
